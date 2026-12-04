@@ -623,7 +623,11 @@ impl WettekApp {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(title).strong());
+                            ui.label(
+                                RichText::new(truncate(&title, 30))
+                                    .size(theme::T_HEADLINE)
+                                    .strong(),
+                            );
                             if !complete {
                                 ui.label(RichText::new("incomplete").small().color(AMBER));
                             }
@@ -704,7 +708,6 @@ impl eframe::App for WettekApp {
             // Header
             ui.horizontal(|ui| {
                 ui.label(RichText::new("wettek").size(theme::T_TITLE).strong());
-                ui.label(RichText::new("meeting recorder").small().color(FG_DIM));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.small_button("open folder").clicked() {
                         open_path(&self.root);
@@ -767,6 +770,14 @@ impl eframe::App for WettekApp {
     }
 }
 
+fn truncate(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        s.to_string()
+    } else {
+        format!("{}…", s.chars().take(max_chars.saturating_sub(1)).collect::<String>())
+    }
+}
+
 fn device_picker(
     ui: &mut egui::Ui,
     label: &str,
@@ -785,18 +796,22 @@ fn device_picker(
                 .unwrap_or_else(|| "system default".into())
         });
     ui.horizontal(|ui| {
-        ui.label(RichText::new(label).color(FG_DIM));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ComboBox::from_id_salt(label)
-                .selected_text(current)
-                .width(240.0)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(selected, None, "System default");
-                    for d in devices {
-                        ui.selectable_value(selected, Some(d.id.clone()), &d.name);
-                    }
-                });
-        });
+        // Fixed label column so "System audio" never truncates; the picker
+        // gets exactly the remaining width so it never overflows the card.
+        ui.add_sized(
+            Vec2::new(92.0, 18.0),
+            egui::Label::new(RichText::new(label).color(FG_DIM).size(theme::T_BODY)),
+        );
+        let w = (ui.available_width() - 4.0).max(120.0);
+        ComboBox::from_id_salt(label)
+            .selected_text(truncate(&current, 38))
+            .width(w)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(selected, None, "System default");
+                for d in devices {
+                    ui.selectable_value(selected, Some(d.id.clone()), truncate(&d.name, 48));
+                }
+            });
     });
 }
 

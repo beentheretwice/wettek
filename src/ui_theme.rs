@@ -82,6 +82,9 @@ pub fn bold(size: f32) -> egui::FontId {
 
 pub fn apply(ctx: &egui::Context) {
     load_system_fonts(ctx);
+    // Lock dark: egui follows the OS theme by default, which flipped the app
+    // to a half-light/half-dark mix on light-mode systems (craft bug).
+    ctx.set_theme(egui::ThemePreference::Dark);
     let mut v = egui::Visuals::dark();
     v.window_fill = BG_WINDOW;
     v.panel_fill = BG_WINDOW;
@@ -103,7 +106,7 @@ pub fn apply(ctx: &egui::Context) {
     v.widgets.inactive.corner_radius = CornerRadius::same(R_BUTTON);
     v.widgets.hovered.corner_radius = CornerRadius::same(R_BUTTON);
     v.widgets.active.corner_radius = CornerRadius::same(R_BUTTON);
-    ctx.set_visuals(v);
+    ctx.set_visuals_of(egui::Theme::Dark, v);
     // egui 0.38: spacing lives on Style, not Visuals.
     ctx.all_styles_mut(|s| {
         s.spacing.item_spacing = egui::vec2(8.0, 8.0);
