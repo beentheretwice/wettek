@@ -11,6 +11,7 @@
 mod app;
 mod audio;
 mod diarize;
+mod motion;
 mod proc;
 mod error;
 mod recorder;

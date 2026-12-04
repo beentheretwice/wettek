@@ -73,6 +73,7 @@ pub struct WettekApp {
     sel_sys: Option<String>,
 
     levels: HashMap<TrackKind, f32>,
+    levels_smooth: HashMap<TrackKind, f32>,
     progress: HashMap<TrackKind, (f64, u64)>,
     active_devices: HashMap<TrackKind, String>,
     track_errors: HashMap<TrackKind, String>,
@@ -112,6 +113,7 @@ impl WettekApp {
             sel_mic: None,
             sel_sys: None,
             levels: HashMap::new(),
+            levels_smooth: HashMap::new(),
             progress: HashMap::new(),
             active_devices: HashMap::new(),
             track_errors: HashMap::new(),
@@ -388,7 +390,14 @@ impl WettekApp {
             let (chip_text, chip_color) = if paused { ("PAUSED", AMBER) } else { ("REC", RED) };
             // Painted dot instead of a font glyph: always renders.
             let (rect, _) = ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
-            ui.painter().circle_filled(rect.center(), 4.5, chip_color);
+            // Status feedback: the REC dot breathes gently (paused = steady).
+            let alpha = if !paused && crate::motion::animations_enabled() {
+                let time = ui.input(|i| i.time) as f32;
+                0.55 + 0.45 * (0.5 + 0.5 * (time * std::f32::consts::TAU / 1.6).sin())
+            } else {
+                1.0
+            };
+            ui.painter().circle_filled(rect.center(), 4.5, chip_color.gamma_multiply(alpha));
             ui.label(RichText::new(chip_text).color(chip_color).strong());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(
@@ -409,7 +418,17 @@ impl WettekApp {
                 continue;
             }
             if let Some(dev) = self.active_devices.get(&kind) {
-                let level = self.levels.get(&kind).copied().unwrap_or(0.0);
+                let instant = self.levels.get(&kind).copied().unwrap_or(0.0);
+                let level = if crate::motion::animations_enabled() {
+                    let s = crate::motion::meter_step(
+                        self.levels_smooth.get(&kind).copied().unwrap_or(0.0),
+                        instant,
+                    );
+                    self.levels_smooth.insert(kind, s);
+                    s
+                } else {
+                    instant
+                };
                 let bytes = self.progress.get(&kind).map(|(_, b)| *b).unwrap_or(0);
                 track_row(ui, kind, Some((dev.clone(), level)), bytes, None);
             }
@@ -532,6 +551,16 @@ impl WettekApp {
                         ui.label(RichText::new(name).size(theme::T_SUBHEAD));
                         match frac {
                             Some(f) => {
+                                // Smooth the bar toward its target (no jumps).
+                                let f = if crate::motion::animations_enabled() {
+                                    ui.ctx().animate_value_with_time(
+                                        egui::Id::new(("jobprog", dir.clone())),
+                                        f,
+                                        0.25,
+                                    )
+                                } else {
+                                    f
+                                };
                                 ui.add(
                                     egui::ProgressBar::new(f)
                                         .desired_width(120.0)
@@ -695,31 +724,64 @@ impl eframe::App for WettekApp {
         // Take the view out so detail rendering can borrow self mutably.
         let view = std::mem::replace(&mut self.view, View::List);
         if let View::Detail(data) = view {
+            // Entry transition: slide+fade from the right, ease-out (apple-design:
+            // spatial consistency; interruptible — back works mid-flight).
+            let t = if crate::motion::animations_enabled() {
+                let a = ctx.animate_bool_with_time(egui::Id::new("detail-open"), true, 0.22);
+                crate::motion::ease_out_cubic(a)
+            } else {
+                1.0
+            };
             let back = egui::CentralPanel::default()
-                .show(ui, |ui| self.detail_view(ui, &data))
+                .show(ui, |ui| {
+                    ui.multiply_opacity(t);
+                    let offset = (1.0 - t) * 28.0;
+                    ui.horizontal(|ui| {
+                        ui.add_space(offset);
+                        ui.vertical(|ui| {
+                            ui.set_width(ui.available_width());
+                            self.detail_view(ui, &data)
+                        })
+                        .inner
+                    })
+                    .inner
+                })
                 .inner;
             if !back {
                 self.view = View::Detail(data);
             }
             return;
         }
+        // Reset the entry animation while in List so re-entering animates.
+        ctx.animate_bool_with_time(egui::Id::new("detail-open"), false, 0.0);
 
         egui::CentralPanel::default().show(ui, |ui| {
             // Header
             ui.horizontal(|ui| {
                 ui.label(RichText::new("wettek").size(theme::T_TITLE).strong());
+                if self.import_running {
+                    ui.label(RichText::new("importing…").small().color(AMBER));
+                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.small_button("open folder").clicked() {
-                        open_path(&self.root);
-                    }
-                    if self.import_running {
-                        ui.label(RichText::new("importing…").small().color(AMBER));
-                    } else if ui.small_button("import vibe").clicked() {
-                        self.start_import();
-                    }
-                    if ui.small_button("refresh devices").clicked() {
-                        self.recorder.scan_devices_async();
-                    }
+                    // One quiet menu instead of three buttons (progressive
+                    // disclosure — the record action owns the screen).
+                    ui.menu_button(RichText::new("•••").size(theme::T_SUBHEAD), |ui| {
+                        if ui
+                            .add_enabled(!self.import_running, egui::Button::new("Import from Vibe"))
+                            .clicked()
+                        {
+                            self.start_import();
+                            ui.close();
+                        }
+                        if ui.button("Refresh devices").clicked() {
+                            self.recorder.scan_devices_async();
+                            ui.close();
+                        }
+                        if ui.button("Open recordings folder").clicked() {
+                            open_path(&self.root);
+                            ui.close();
+                        }
+                    });
                 });
             });
             ui.add_space(8.0);
