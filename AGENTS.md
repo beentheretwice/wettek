@@ -16,6 +16,13 @@ These are decided. Don't re-litigate them in reviews or plans; follow them.
   `transcript`/`diarize`(parse/assign)=pure logic · `transcribe`/`diarize`
   (runners)=external process orchestration · `app`=rendering glue only.
 
+## Supply-chain policy (company, 2026-12-04)
+
+**Never download executables.** Libraries are OK: crates.io crates, pip
+packages, native *libraries* fetched by the build (e.g. ONNX Runtime DLL via
+`ort`), and model/data files (ONNX, ggml). If a tool only ships as an exe,
+find its library form or reimplement the piece in Rust.
+
 ## Rust-first rule (owner directive 2026-12-04)
 
 The product is a Rust project. A non-Rust component is allowed ONLY when it is
