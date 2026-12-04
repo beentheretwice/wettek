@@ -41,6 +41,12 @@ pub struct WettekApp {
 
     sessions: Vec<Session>,
     banner: Option<String>,
+
+    transcribe_status: HashMap<PathBuf, String>,
+    transcribe_done_rx:
+        std::sync::mpsc::Receiver<(PathBuf, Result<std::path::PathBuf, String>)>,
+    transcribe_done_tx:
+        std::sync::mpsc::Sender<(PathBuf, Result<std::path::PathBuf, String>)>,
 }
 
 impl WettekApp {
@@ -48,6 +54,7 @@ impl WettekApp {
         let recorder = Recorder::new();
         recorder.scan_devices_async();
         let sessions = scan_sessions(&root);
+        let (dtx, drx) = std::sync::mpsc::channel();
         Self {
             recorder,
             root,
@@ -61,10 +68,24 @@ impl WettekApp {
             track_errors: HashMap::new(),
             sessions,
             banner: None,
+            transcribe_status: HashMap::new(),
+            transcribe_done_rx: drx,
+            transcribe_done_tx: dtx,
         }
     }
 
     fn handle_events(&mut self) {
+        while let Ok((dir, result)) = self.transcribe_done_rx.try_recv() {
+            match result {
+                Ok(_) => {
+                    self.transcribe_status.insert(dir, "transcript ready".into());
+                }
+                Err(e) => {
+                    self.banner = Some(format!("transcription failed: {e}"));
+                    self.transcribe_status.remove(&dir);
+                }
+            }
+        }
         for ev in self.recorder.poll() {
             match ev {
                 Event::DevicesScanned { mics, systems } => {
@@ -94,6 +115,22 @@ impl WettekApp {
                 }
             }
         }
+    }
+
+    fn start_transcribe(&mut self, dir: PathBuf) {
+        if self.transcribe_status.contains_key(&dir) {
+            return;
+        }
+        self.transcribe_status.insert(dir.clone(), "transcribing…".into());
+        let tx = self.transcribe_done_tx.clone();
+        std::thread::spawn(move || {
+            let opts = crate::transcribe::TranscribeOptions::default();
+            let mut log = |_line: String| {}; // GUI shows a status, not a log
+            let res = crate::transcribe::transcribe_session(&dir, &opts, None, &mut log)
+                .map(|(md, _)| md)
+                .map_err(|e| e.to_string());
+            let _ = tx.send((dir, res));
+        });
     }
 
     fn start_recording(&mut self) {
@@ -229,10 +266,67 @@ impl WettekApp {
         }
 
         ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
-            for session in &self.sessions {
-                session_row(ui, session);
+            // Clone: rows are small and row rendering needs &mut self (transcribe).
+            for session in self.sessions.clone() {
+                self.session_row(ui, &session);
             }
         });
+    }
+
+    fn session_row(&mut self, ui: &mut egui::Ui, session: &Session) {
+        let (title, duration, complete) = match &session.meta {
+            Some(m) => (pretty_name(&session.name), fmt_duration(m.duration_s()), true),
+            None => (pretty_name(&session.name), "—".into(), false),
+        };
+        egui::Frame::group(ui.style())
+            .fill(BG_CARD)
+            .corner_radius(8.0)
+            .inner_margin(10.0)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(title).strong());
+                            if !complete {
+                                ui.label(RichText::new("incomplete").small().color(AMBER));
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(duration).small().color(FG_DIM));
+                            for (kind, size) in &session.files {
+                                ui.label(
+                                    RichText::new(format!("{} {}", kind.label(), fmt_bytes(*size)))
+                                        .small()
+                                        .color(FG_DIM),
+                                );
+                            }
+                            ui.label(
+                                RichText::new(format!("· total {}", fmt_bytes(session.total_bytes())))
+                                    .small()
+                                    .color(FG_DIM),
+                            );
+                        });
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.small_button("open").clicked() {
+                            open_path(&session.dir);
+                        }
+                        let tpath = session.dir.join("transcript.md");
+                        if tpath.is_file() {
+                            if ui.small_button("transcript").clicked() {
+                                open_path(&tpath);
+                            }
+                        } else if let Some(status) = self.transcribe_status.get(&session.dir) {
+                            ui.label(RichText::new(status).small().color(AMBER));
+                        } else if session.meta.is_some() {
+                            if ui.small_button("transcribe").clicked() {
+                                self.start_transcribe(session.dir.clone());
+                            }
+                        }
+                    });
+                });
+            });
+        ui.add_space(4.0);
     }
 }
 
@@ -288,6 +382,9 @@ impl eframe::App for WettekApp {
             State::Idle => {
                 if self.mics.is_empty() && self.systems.is_empty() {
                     ctx.request_repaint_after(Duration::from_millis(300)); // device scan pending
+                }
+                if self.transcribe_status.values().any(|s| s == "transcribing…") {
+                    ctx.request_repaint_after(Duration::from_millis(500));
                 }
             }
         }
@@ -369,50 +466,6 @@ fn track_row(
             }
         }
     });
-}
-
-fn session_row(ui: &mut egui::Ui, session: &Session) {
-    let (title, duration, complete) = match &session.meta {
-        Some(m) => (pretty_name(&session.name), fmt_duration(m.duration_s()), true),
-        None => (pretty_name(&session.name), "—".into(), false),
-    };
-    egui::Frame::group(ui.style())
-        .fill(BG_CARD)
-        .corner_radius(8.0)
-        .inner_margin(10.0)
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(title).strong());
-                        if !complete {
-                            ui.label(RichText::new("incomplete").small().color(AMBER));
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(duration).small().color(FG_DIM));
-                        for (kind, size) in &session.files {
-                            ui.label(
-                                RichText::new(format!("{} {}", kind.label(), fmt_bytes(*size)))
-                                    .small()
-                                    .color(FG_DIM),
-                            );
-                        }
-                        ui.label(
-                            RichText::new(format!("· total {}", fmt_bytes(session.total_bytes())))
-                                .small()
-                                .color(FG_DIM),
-                        );
-                    });
-                });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.small_button("open").clicked() {
-                        open_path(&session.dir);
-                    }
-                });
-            });
-        });
-    ui.add_space(4.0);
 }
 
 fn pretty_name(name: &str) -> String {
