@@ -156,6 +156,62 @@ fn write_loop(
     Ok((duration_s, bitrate, first_chunk_ms.unwrap_or(0)))
 }
 
+/// Sample rates Opus accepts natively (no resampling needed on import).
+pub const OPUS_RATES: [u32; 5] = [8_000, 12_000, 16_000, 24_000, 48_000];
+
+/// One-shot encode of mono f32 samples into an Ogg Opus file at `rate`
+/// (must be one of OPUS_RATES). Used by imports. Returns (duration_s, bytes).
+pub fn encode_samples_at(
+    kind: TrackKind,
+    path: &std::path::Path,
+    samples: &[f32],
+    rate: u32,
+) -> Result<(f64, u64)> {
+    if !OPUS_RATES.contains(&rate) {
+        return Err(crate::error::Error::Device(format!("unsupported opus rate {rate}")));
+    }
+    let frame_samples = (rate as usize) / 50; // 20 ms
+    let (application, bitrate, signal) = encoder_settings(kind);
+    let mut encoder = OpusEncoder::new(rate as i32, 1, application)?;
+    encoder.bitrate_bps = bitrate;
+    encoder.complexity = 10;
+    encoder.rate_control = RateControl::ConstrainedVbr;
+    encoder.signal_type = Some(signal);
+
+    let head = OpusHead::for_encoder(&encoder, rate);
+    let file = fs::File::create(path)?;
+    let mut ogg = OggOpusWriter::new(BufWriter::new(file), head)?;
+    ogg.set_page_target(PAGE_TARGET_BYTES);
+
+    let mut packet = vec![0u8; MAX_PACKET_BYTES];
+    let mut written: u64 = 0;
+    for frame in samples.chunks_exact(frame_samples) {
+        encode_frame_n(&mut encoder, &mut ogg, frame, &mut packet)?;
+        written += frame_samples as u64;
+    }
+    let rem = samples.len() % frame_samples;
+    if rem > 0 {
+        let mut tail = samples[samples.len() - rem..].to_vec();
+        tail.resize(frame_samples, 0.0);
+        encode_frame_n(&mut encoder, &mut ogg, &tail, &mut packet)?;
+    }
+    let mut sink = ogg.finish()?;
+    sink.flush()?;
+    let bytes = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    Ok((written as f64 / rate as f64, bytes))
+}
+
+fn encode_frame_n(
+    encoder: &mut OpusEncoder,
+    ogg: &mut OggOpusWriter<BufWriter<fs::File>>,
+    frame: &[f32],
+    packet: &mut [u8],
+) -> Result<()> {
+    let n = encoder.encode(frame, frame.len(), packet)?;
+    ogg.write_packet(&packet[..n])?;
+    Ok(())
+}
+
 fn encode_frame(
     encoder: &mut OpusEncoder,
     ogg: &mut OggOpusWriter<BufWriter<fs::File>>,

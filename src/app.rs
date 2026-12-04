@@ -17,13 +17,24 @@ use eframe::egui::{self, Align, Color32, ComboBox, Layout, RichText, ScrollArea,
 
 use crate::audio::DeviceInfo;
 use crate::recorder::{Event, Recorder, State};
-use crate::session::{Session, TrackKind, fmt_bytes, fmt_duration, scan_sessions};
+use crate::session::{Session, SessionMeta, TrackKind, fmt_bytes, fmt_duration, scan_sessions};
+use crate::transcript::Utterance;
+use crate::ui_theme::{self as theme, ACCENT, AMBER, BG_CARD, GREEN, RED};
+use crate::ui_theme::LABEL_SECONDARY as FG_DIM;
 
-const BG_CARD: Color32 = Color32::from_rgb(30, 32, 36);
-const FG_DIM: Color32 = Color32::from_rgb(150, 155, 160);
-const RED: Color32 = Color32::from_rgb(235, 87, 87);
-const GREEN: Color32 = Color32::from_rgb(80, 200, 120);
-const AMBER: Color32 = Color32::from_rgb(230, 180, 60);
+/// Which screen is showing. List = recorder + sessions; Detail = one session.
+enum View {
+    List,
+    Detail(Box<DetailData>),
+}
+
+struct DetailData {
+    dir: PathBuf,
+    title: String,
+    subtitle: String,
+    summary: Option<String>,
+    utterances: Vec<Utterance>,
+}
 
 pub struct WettekApp {
     recorder: Recorder,
@@ -47,6 +58,12 @@ pub struct WettekApp {
         std::sync::mpsc::Receiver<(PathBuf, Result<std::path::PathBuf, String>)>,
     transcribe_done_tx:
         std::sync::mpsc::Sender<(PathBuf, Result<std::path::PathBuf, String>)>,
+
+    view: View,
+
+    import_running: bool,
+    import_done_rx: std::sync::mpsc::Receiver<Result<(usize, usize), String>>,
+    import_done_tx: std::sync::mpsc::Sender<Result<(usize, usize), String>>,
 }
 
 impl WettekApp {
@@ -55,6 +72,7 @@ impl WettekApp {
         recorder.scan_devices_async();
         let sessions = scan_sessions(&root);
         let (dtx, drx) = std::sync::mpsc::channel();
+        let (itx, irx) = std::sync::mpsc::channel();
         Self {
             recorder,
             root,
@@ -71,10 +89,89 @@ impl WettekApp {
             transcribe_status: HashMap::new(),
             transcribe_done_rx: drx,
             transcribe_done_tx: dtx,
+            view: View::List,
+            import_running: false,
+            import_done_rx: irx,
+            import_done_tx: itx,
         }
     }
 
+    fn start_import(&mut self) {
+        if self.import_running {
+            return;
+        }
+        self.import_running = true;
+        let tx = self.import_done_tx.clone();
+        let out = self.root.clone();
+        std::thread::spawn(move || {
+            let src = std::env::var("USERPROFILE")
+                .map(PathBuf::from)
+                .unwrap_or_else(|_| PathBuf::from("."))
+                .join("vibe");
+            let mut log = |_l: String| {};
+            let mut imported = 0usize;
+            let mut skipped = 0usize;
+            for d in crate::vibe::scan_vibe_root(&src) {
+                match crate::vibe::import_session(&d, &out, &mut log) {
+                    Ok(Some(_)) => imported += 1,
+                    Ok(None) => skipped += 1,
+                    Err(e) => {
+                        let _ = tx.send(Err(format!("{}: {e}", d.display())));
+                        return;
+                    }
+                }
+            }
+            let _ = tx.send(Ok((imported, skipped)));
+        });
+    }
+
+    fn open_detail(&mut self, dir: PathBuf) {
+        let meta: Option<SessionMeta> = std::fs::read_to_string(dir.join("meta.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok());
+        let title = meta
+            .as_ref()
+            .and_then(|m| m.title.clone())
+            .unwrap_or_else(|| {
+                pretty_name(&dir.file_name().unwrap_or_default().to_string_lossy())
+            });
+        let subtitle = match &meta {
+            Some(m) => format!(
+                "{} · {}",
+                m.started_at.get(..10).unwrap_or(""),
+                fmt_duration(m.duration_s())
+            ),
+            None => String::new(),
+        };
+        let summary = std::fs::read_to_string(dir.join("summary.md")).ok();
+        let utterances = std::fs::read_to_string(dir.join("transcript.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .and_then(|v| {
+                serde_json::from_value::<Vec<Utterance>>(v.get("utterances")?.clone()).ok()
+            })
+            .unwrap_or_default();
+        self.view = View::Detail(Box::new(DetailData {
+            dir,
+            title,
+            subtitle,
+            summary,
+            utterances,
+        }));
+    }
+
     fn handle_events(&mut self) {
+        if let Ok(result) = self.import_done_rx.try_recv() {
+            self.import_running = false;
+            match result {
+                Ok((imported, skipped)) => {
+                    self.banner =
+                        Some(format!("vibe import: {imported} imported, {skipped} already there"));
+                    self.sessions = scan_sessions(&self.root);
+                }
+                Err(e) => self.banner = Some(format!("vibe import failed: {e}")),
+            }
+        }
         while let Ok((dir, result)) = self.transcribe_done_rx.try_recv() {
             match result {
                 Ok(_) => {
@@ -247,6 +344,72 @@ impl WettekApp {
         });
     }
 
+    /// Session detail: summary + transcript, in-app (returns true on back).
+    fn detail_view(&mut self, ui: &mut egui::Ui, data: &DetailData) -> bool {
+        let mut back = false;
+        ui.horizontal(|ui| {
+            if ui
+                .add(egui::Button::new(
+                    RichText::new("< Recordings").color(ACCENT).size(theme::T_BODY),
+                ))
+                .clicked()
+            {
+                back = true;
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.small_button("open folder").clicked() {
+                    open_path(&data.dir);
+                }
+            });
+        });
+        ui.add_space(4.0);
+        ui.label(RichText::new(&data.title).size(theme::T_LARGE_TITLE).strong());
+        if !data.subtitle.is_empty() {
+            ui.label(RichText::new(&data.subtitle).size(theme::T_SUBHEAD).color(FG_DIM));
+        }
+        ui.add_space(8.0);
+
+        ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            if let Some(summary) = &data.summary {
+                egui::Frame::group(ui.style())
+                    .fill(BG_CARD)
+                    .corner_radius(theme::R_CARD)
+                    .inner_margin(14.0)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        render_light_markdown(ui, summary);
+                    });
+                ui.add_space(12.0);
+            }
+            if data.utterances.is_empty() {
+                ui.label(
+                    RichText::new("no transcript yet — use `transcribe` from the list")
+                        .color(FG_DIM)
+                        .italics(),
+                );
+            }
+            for u in &data.utterances {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(fmt_duration(u.start))
+                            .monospace()
+                            .size(theme::T_FOOTNOTE)
+                            .color(FG_DIM),
+                    );
+                    ui.label(
+                        RichText::new(&u.speaker)
+                            .size(theme::T_SUBHEAD)
+                            .strong()
+                            .color(theme::speaker_color(&u.speaker)),
+                    );
+                });
+                ui.label(RichText::new(&u.text).size(theme::T_BODY));
+                ui.add_space(6.0);
+            }
+        });
+        back
+    }
+
     fn session_list(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Previous recordings").strong());
@@ -275,7 +438,10 @@ impl WettekApp {
 
     fn session_row(&mut self, ui: &mut egui::Ui, session: &Session) {
         let (title, duration, complete) = match &session.meta {
-            Some(m) => (pretty_name(&session.name), fmt_duration(m.duration_s()), true),
+            Some(m) => {
+                let t = m.title.clone().unwrap_or_else(|| pretty_name(&session.name));
+                (t, fmt_duration(m.duration_s()), true)
+            }
             None => (pretty_name(&session.name), "—".into(), false),
         };
         egui::Frame::group(ui.style())
@@ -308,18 +474,26 @@ impl WettekApp {
                         });
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        // Primary action: view inside the app (HIG: direct,
+                        // in-context). Explorer is the secondary escape hatch.
+                        if ui
+                            .add(egui::Button::new(
+                                RichText::new("view").color(ACCENT).size(theme::T_SUBHEAD),
+                            ))
+                            .clicked()
+                        {
+                            self.open_detail(session.dir.clone());
+                        }
                         if ui.small_button("open").clicked() {
                             open_path(&session.dir);
                         }
                         let tpath = session.dir.join("transcript.md");
-                        if tpath.is_file() {
-                            if ui.small_button("transcript").clicked() {
-                                open_path(&tpath);
-                            }
-                        } else if let Some(status) = self.transcribe_status.get(&session.dir) {
-                            ui.label(RichText::new(status).small().color(AMBER));
-                        } else if session.meta.is_some() {
-                            if ui.small_button("transcribe").clicked() {
+                        if !tpath.is_file() {
+                            if let Some(status) = self.transcribe_status.get(&session.dir) {
+                                ui.label(RichText::new(status).small().color(AMBER));
+                            } else if session.meta.is_some()
+                                && ui.small_button("transcribe").clicked()
+                            {
                                 self.start_transcribe(session.dir.clone());
                             }
                         }
@@ -335,14 +509,31 @@ impl eframe::App for WettekApp {
         self.handle_events();
         let ctx = ui.ctx().clone();
 
+        // Take the view out so detail rendering can borrow self mutably.
+        let view = std::mem::replace(&mut self.view, View::List);
+        if let View::Detail(data) = view {
+            let back = egui::CentralPanel::default()
+                .show(ui, |ui| self.detail_view(ui, &data))
+                .inner;
+            if !back {
+                self.view = View::Detail(data);
+            }
+            return;
+        }
+
         egui::CentralPanel::default().show(ui, |ui| {
             // Header
             ui.horizontal(|ui| {
-                ui.label(RichText::new("wettek").size(20.0).strong());
+                ui.label(RichText::new("wettek").size(theme::T_TITLE).strong());
                 ui.label(RichText::new("meeting recorder").small().color(FG_DIM));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.small_button("open folder").clicked() {
                         open_path(&self.root);
+                    }
+                    if self.import_running {
+                        ui.label(RichText::new("importing…").small().color(AMBER));
+                    } else if ui.small_button("import vibe").clicked() {
+                        self.start_import();
                     }
                     if ui.small_button("refresh devices").clicked() {
                         self.recorder.scan_devices_async();
@@ -383,7 +574,9 @@ impl eframe::App for WettekApp {
                 if self.mics.is_empty() && self.systems.is_empty() {
                     ctx.request_repaint_after(Duration::from_millis(300)); // device scan pending
                 }
-                if self.transcribe_status.values().any(|s| s == "transcribing…") {
+                if self.import_running
+                    || self.transcribe_status.values().any(|s| s == "transcribing…")
+                {
                     ctx.request_repaint_after(Duration::from_millis(500));
                 }
             }
@@ -466,6 +659,30 @@ fn track_row(
             }
         }
     });
+}
+
+/// Intentionally minimal markdown: headings + bullets, `**` stripped
+/// (egui has no bold face in LayoutJob; full markdown is out of scope).
+fn render_light_markdown(ui: &mut egui::Ui, md: &str) {
+    for line in md.lines() {
+        let t = line.trim_end();
+        if t.is_empty() {
+            ui.add_space(4.0);
+            continue;
+        }
+        let plain = |s: &str| s.replace("**", "").replace('`', "");
+        if let Some(h) = t.strip_prefix("### ").or_else(|| t.strip_prefix("## ")).or_else(|| t.strip_prefix("# ")) {
+            ui.add_space(4.0);
+            ui.label(RichText::new(plain(h)).size(theme::T_HEADLINE).strong());
+        } else if let Some(b) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("•").color(FG_DIM).size(theme::T_BODY));
+                ui.label(RichText::new(plain(b)).size(theme::T_BODY));
+            });
+        } else {
+            ui.label(RichText::new(plain(t)).size(theme::T_BODY));
+        }
+    }
 }
 
 fn pretty_name(name: &str) -> String {

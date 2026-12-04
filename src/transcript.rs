@@ -39,7 +39,7 @@ pub fn parse_track_json(json: &str) -> Result<TrackTranscript> {
 }
 
 /// One line of the merged transcript.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Utterance {
     pub start: f64,
     pub end: f64,
