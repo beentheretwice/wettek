@@ -51,5 +51,8 @@ Apply to wettek (egui/glow, Rust — adapt, don't cargo-cult):
 
 ## Done queue
 
+- (2026-12-04) Phase 2 speaker diarization — in-process ONNX (ort load-dynamic),
+  pure-Rust fbank, own clustering; merged to master (c49c9fa).
+
 - (2026-12-04) Phase 1 transcription foundation — see
   `docs/plans/2026-12-04-transcription-diarization.md`.
