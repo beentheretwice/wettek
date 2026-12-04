@@ -1,0 +1,68 @@
+# wettek — coding conventions (binding)
+
+These are decided. Don't re-litigate them in reviews or plans; follow them.
+
+## Architecture: functional core, imperative shell
+
+- **Pure core**: parsing, merging, labeling, formatting, state transitions live in
+  modules with NO I/O, NO threads, NO GUI imports (`transcript.rs`, the
+  parse/assign half of `diarize.rs`). Everything in the core is unit-testable
+  with plain `#[test]`.
+- **Thin shell**: WASAPI, files, processes, egui live at the edges
+  (`audio.rs`, `writer.rs`, `transcribe.rs` runners, `app.rs`). Shells
+  translate I/O into core calls and back; they contain no decisions worth testing.
+- Module map (SRP): `audio`=capture · `writer`=encode/mux · `recorder`=session
+  state machine + thread lifecycle · `session`=on-disk format ·
+  `transcript`/`diarize`(parse/assign)=pure logic · `transcribe`/`diarize`
+  (runners)=external process orchestration · `app`=rendering glue only.
+
+## Dependency rule (DIP) — without trait-object ceremony
+
+- Seams are **channels, process boundaries, and pure functions** — not
+  `Box<dyn Trait>` injection. No `mockall`, no hand-written fakes for things an
+  e2e can test for real (SAPI-synthesized speech + real models > mocks).
+- Introduce a trait ONLY when a second real implementation exists
+  (OCP-on-demand, YAGNI until then). When that day comes: small focused traits
+  (ISP) + one shared contract test suite all implementations must pass (LSP).
+- Closed sets = enums + `match` (`TrackKind`, `Event`, `State`). Never a trait
+  for a fixed set.
+
+## Error handling
+
+- `thiserror` typed errors in modules; `String` only after crossing into UI events.
+- No `unwrap`/`expect`/`panic!` outside tests and CLI arg validation.
+- Threads never panic: failures become `Event`s; one dead track must not kill
+  the other; every exit path finalizes files (Ogg EOS page, atomic
+  `meta.json` tmp+rename).
+
+## Responsiveness
+
+- The UI thread never does disk I/O, WASAPI, encoding, or blocking waits.
+- Background work reports through the event channel; audio path uses bounded
+  channels (drop + count, never block capture).
+- Repaint only while something is moving; idle = zero repaints.
+
+## TDD workflow
+
+- Pure logic: red-green — failing test first, minimal code, refactor.
+- Bug fixes start with a failing reproduction test.
+- `cargo test` stays hermetic: no Python, models, network, or ffmpeg. Anything
+  needing real tools is `#[ignore]`d e2e, run explicitly
+  (`cargo test -- --ignored`).
+- Test the line: state machines, parsers, merge/label logic, format conversion
+  = heavy unit tests. Pixel layout, window creation, OS dialogs = thin glue,
+  verified by compile + screenshot, not unit tests.
+- GUI widgets stay dumb: if a widget needs logic, extract it to the core first.
+
+## GUI specifics (egui)
+
+- No font glyphs outside egui default coverage (● ▶ 📂 render as tofu) — text
+  labels + `painter()` shapes.
+- Long dynamic strings (device names) get truncated before they break layouts.
+
+## Commits & repo hygiene
+
+- `feat:` / `fix:` / `chore:` / `docs:` prefixes; commit per plan task.
+- Never commit: `recordings/`, `tools/diarize/`, `tools/models/`, `__pycache__`.
+- Windows-only for now: gate platform code with `cfg(windows)` rather than
+  pretending to be portable.
