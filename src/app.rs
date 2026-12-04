@@ -94,6 +94,12 @@ pub struct WettekApp {
     /// Last time something was copied to the clipboard (drives "copied" hint).
     copied_at: Option<std::time::Instant>,
 
+    settings: crate::settings::Settings,
+    show_settings: bool,
+    sum_status: HashMap<PathBuf, String>,
+    sum_done_rx: std::sync::mpsc::Receiver<(PathBuf, Result<std::path::PathBuf, String>)>,
+    sum_done_tx: std::sync::mpsc::Sender<(PathBuf, Result<std::path::PathBuf, String>)>,
+
     import_running: bool,
     import_done_rx: std::sync::mpsc::Receiver<Result<(usize, usize), String>>,
     import_done_tx: std::sync::mpsc::Sender<Result<(usize, usize), String>>,
@@ -107,6 +113,7 @@ impl WettekApp {
         let (dtx, drx) = std::sync::mpsc::channel();
         let (itx, irx) = std::sync::mpsc::channel();
         let (ptx, prx) = std::sync::mpsc::channel();
+        let (stx, srx) = std::sync::mpsc::channel();
         Self {
             recorder,
             root,
@@ -129,10 +136,30 @@ impl WettekApp {
             transcribe_done_tx: dtx,
             view: View::List,
             copied_at: None,
+            settings: crate::settings::Settings::load(),
+            show_settings: false,
+            sum_status: HashMap::new(),
+            sum_done_rx: srx,
+            sum_done_tx: stx,
             import_running: false,
             import_done_rx: irx,
             import_done_tx: itx,
         }
+    }
+
+    fn start_summarize(&mut self, dir: PathBuf) {
+        if self.sum_status.contains_key(&dir) {
+            return;
+        }
+        self.sum_status.insert(dir.clone(), "summarizing…".into());
+        let tx = self.sum_done_tx.clone();
+        let settings = self.settings.clone();
+        std::thread::spawn(move || {
+            let mut log = |_l: String| {};
+            let res = crate::summarize::summarize_session(&dir, &settings, &mut log)
+                .map_err(|e| e.to_string());
+            let _ = tx.send((dir, res));
+        });
     }
 
     fn start_import(&mut self) {
@@ -200,6 +227,18 @@ impl WettekApp {
     }
 
     fn handle_events(&mut self) {
+        while let Ok((dir, result)) = self.sum_done_rx.try_recv() {
+            self.sum_status.remove(&dir);
+            match result {
+                Ok(_) => {
+                    // Refresh the open detail view so the summary card appears.
+                    if matches!(&self.view, View::Detail(d) if d.dir == dir) {
+                        self.open_detail(dir);
+                    }
+                }
+                Err(e) => self.banner = Some(format!("summarize failed: {e}")),
+            }
+        }
         if let Ok(result) = self.import_done_rx.try_recv() {
             self.import_running = false;
             match result {
@@ -478,6 +517,16 @@ impl WettekApp {
                 if !data.utterances.is_empty() && ui.small_button("copy transcript").clicked() {
                     ui.ctx().copy_text(format_transcript(data));
                     self.copied_at = Some(std::time::Instant::now());
+                }
+                if !data.utterances.is_empty() {
+                    if let Some(status) = self.sum_status.get(&data.dir) {
+                        ui.label(RichText::new(status).small().color(AMBER));
+                    } else {
+                        let label = if data.summary.is_some() { "re-summarize" } else { "summarize" };
+                        if ui.small_button(label).clicked() {
+                            self.start_summarize(data.dir.clone());
+                        }
+                    }
                 }
                 if self.copied_at.map(|t| t.elapsed().as_secs_f32() < 1.5).unwrap_or(false) {
                     ui.label(RichText::new("copied").small().color(GREEN));
@@ -802,6 +851,10 @@ impl eframe::App for WettekApp {
             if !back {
                 self.view = View::Detail(data);
             }
+            // Keep frames coming while a summary is being generated.
+            if !self.sum_status.is_empty() {
+                ctx.request_repaint_after(Duration::from_millis(300));
+            }
             return;
         }
         // Reset the entry animation while in List so re-entering animates.
@@ -833,6 +886,11 @@ impl eframe::App for WettekApp {
                             open_path(&self.root);
                             ui.close();
                         }
+                        ui.separator();
+                        if ui.button("Settings…").clicked() {
+                            self.show_settings = true;
+                            ui.close();
+                        }
                     });
                 });
             });
@@ -856,6 +914,38 @@ impl eframe::App for WettekApp {
                 ui.add_space(8.0);
             }
 
+            if self.show_settings {
+                let mut open = self.show_settings;
+                egui::Window::new("Settings")
+                    .open(&mut open)
+                    .collapsible(false)
+                    .resizable(false)
+                    .show(ui.ctx(), |ui| {
+                        ui.set_width(360.0);
+                        ui.label(RichText::new("Summaries (OpenAI-compatible LLM)").strong());
+                        ui.add_space(4.0);
+                        ui.label(RichText::new("Base URL").small().color(FG_DIM));
+                        ui.add(egui::TextEdit::singleline(&mut self.settings.llm_base_url).desired_width(f32::INFINITY));
+                        ui.label(RichText::new("Model").small().color(FG_DIM));
+                        ui.add(egui::TextEdit::singleline(&mut self.settings.llm_model).desired_width(f32::INFINITY));
+                        ui.label(RichText::new("API key (empty = use pi's kimi-coding key)").small().color(FG_DIM));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.settings.llm_api_key)
+                                .password(true)
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.label(RichText::new("Max transcript chars").small().color(FG_DIM));
+                        ui.add(egui::DragValue::new(&mut self.settings.summary_max_chars).range(10_000..=1_000_000));
+                        ui.add_space(8.0);
+                        if ui.button("Save").clicked() {
+                            match self.settings.save() {
+                                Ok(()) => self.banner = Some("settings saved".into()),
+                                Err(e) => self.banner = Some(format!("settings save failed: {e}")),
+                            }
+                        }
+                    });
+                self.show_settings = open;
+            }
             self.record_card(ui);
             ui.add_space(12.0);
             self.tasks_card(ui);
@@ -871,7 +961,7 @@ impl eframe::App for WettekApp {
                 if self.mics.is_empty() && self.systems.is_empty() {
                     ctx.request_repaint_after(Duration::from_millis(300)); // device scan pending
                 }
-                if self.import_running || !self.jobs.is_empty() {
+                if self.import_running || !self.jobs.is_empty() || !self.sum_status.is_empty() {
                     ctx.request_repaint_after(Duration::from_millis(200));
                 }
             }

@@ -1,0 +1,178 @@
+//! App settings (%APPDATA%/wettek/settings.json) — LLM endpoint for summaries.
+//!
+//! API key resolution order (first hit wins):
+//!   1. inline `llm_api_key` in settings
+//!   2. file at `llm_api_key_file`
+//!   3. pi's auth store `~/.pi/agent/auth.json` -> ["kimi-coding"].key
+//!   4. env `KIMI_API_KEY` or `OPENAI_COMPATIBLE_API_KEY`
+//! So on this machine it works out of the box with zero secret duplication.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::{Error, Result};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Settings {
+    #[serde(default = "default_base_url")]
+    pub llm_base_url: String,
+    #[serde(default = "default_model")]
+    pub llm_model: String,
+    #[serde(default)]
+    pub llm_api_key: String,
+    #[serde(default)]
+    pub llm_api_key_file: String,
+    #[serde(default = "default_max_chars")]
+    pub summary_max_chars: usize,
+}
+
+fn default_base_url() -> String {
+    "https://api.kimi.com/coding/v1".into()
+}
+fn default_model() -> String {
+    "kimi-for-coding".into()
+}
+fn default_max_chars() -> usize {
+    120_000
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            llm_base_url: default_base_url(),
+            llm_model: default_model(),
+            llm_api_key: String::new(),
+            llm_api_key_file: String::new(),
+            summary_max_chars: default_max_chars(),
+        }
+    }
+}
+
+pub fn settings_path() -> PathBuf {
+    let base = std::env::var("APPDATA").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("."));
+    base.join("wettek").join("settings.json")
+}
+
+impl Settings {
+    pub fn load() -> Self {
+        Self::load_from(&settings_path())
+    }
+
+    pub fn load_from(path: &Path) -> Self {
+        fs::read_to_string(path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) -> Result<()> {
+        let path = settings_path();
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let json = serde_json::to_string_pretty(self)
+            .map_err(|e| Error::Device(format!("settings serialize: {e}")))?;
+        fs::write(&path, json)?;
+        Ok(())
+    }
+
+    /// Resolve the API key (see module docs for the order).
+    pub fn resolve_api_key(&self) -> Option<String> {
+        self.resolve_api_key_with(&pi_auth_path())
+    }
+
+    /// Testable core: `pi_auth` is the path of pi's auth.json.
+    pub fn resolve_api_key_with(&self, pi_auth: &Path) -> Option<String> {
+        if !self.llm_api_key.trim().is_empty() {
+            return Some(self.llm_api_key.trim().to_string());
+        }
+        if !self.llm_api_key_file.trim().is_empty() {
+            if let Ok(k) = fs::read_to_string(self.llm_api_key_file.trim()) {
+                let k = k.trim().to_string();
+                if !k.is_empty() {
+                    return Some(k);
+                }
+            }
+        }
+        if let Ok(s) = fs::read_to_string(pi_auth) {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&s) {
+                if let Some(k) = v.get("kimi-coding").and_then(|e| e.get("key")).and_then(|k| k.as_str()) {
+                    let k = k.trim().to_string();
+                    if !k.is_empty() {
+                        return Some(k);
+                    }
+                }
+            }
+        }
+        for var in ["KIMI_API_KEY", "OPENAI_COMPATIBLE_API_KEY"] {
+            if let Ok(k) = std::env::var(var) {
+                let k = k.trim().to_string();
+                if !k.is_empty() {
+                    return Some(k);
+                }
+            }
+        }
+        None
+    }
+}
+
+fn pi_auth_path() -> PathBuf {
+    std::env::var("USERPROFILE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join(".pi")
+        .join("agent")
+        .join("auth.json")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_are_kimi() {
+        let s = Settings::default();
+        assert_eq!(s.llm_base_url, "https://api.kimi.com/coding/v1");
+        assert_eq!(s.llm_model, "kimi-for-coding");
+        assert!(s.summary_max_chars > 10_000);
+    }
+
+    #[test]
+    fn partial_json_gets_defaults() {
+        let s: Settings = serde_json::from_str(r#"{"llm_model":"other"}"#).unwrap();
+        assert_eq!(s.llm_model, "other");
+        assert_eq!(s.llm_base_url, "https://api.kimi.com/coding/v1");
+    }
+
+    #[test]
+    fn key_resolution_order() {
+        let dir = std::env::temp_dir().join(format!("wettek-set-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let pi_auth = dir.join("auth.json");
+        fs::write(&pi_auth, r#"{"kimi-coding":{"key":"pi-key-123"}}"#).unwrap();
+
+        // 1. inline wins
+        let mut s = Settings { llm_api_key: "inline".into(), ..Default::default() };
+        assert_eq!(s.resolve_api_key_with(&pi_auth).as_deref(), Some("inline"));
+        // 2. file
+        let keyfile = dir.join("key.txt");
+        fs::write(&keyfile, "file-key\n").unwrap();
+        s = Settings { llm_api_key_file: keyfile.display().to_string(), ..Default::default() };
+        assert_eq!(s.resolve_api_key_with(&pi_auth).as_deref(), Some("file-key"));
+        // 3. pi auth store
+        s = Settings::default();
+        assert_eq!(s.resolve_api_key_with(&pi_auth).as_deref(), Some("pi-key-123"));
+        // 4. nothing
+        let missing = dir.join("nope.json");
+        let got = s.resolve_api_key_with(&missing);
+        // env vars could exist on a dev box; only assert when they don't.
+        if std::env::var("KIMI_API_KEY").is_err()
+            && std::env::var("OPENAI_COMPATIBLE_API_KEY").is_err()
+        {
+            assert_eq!(got, None);
+        }
+        fs::remove_dir_all(&dir).ok();
+    }
+}
