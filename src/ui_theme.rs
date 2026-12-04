@@ -111,6 +111,7 @@ pub fn apply(ctx: &egui::Context) {
     ctx.all_styles_mut(|s| {
         s.spacing.item_spacing = egui::vec2(8.0, 8.0);
         s.spacing.button_padding = egui::vec2(12.0, 6.0);
+        s.animation_time = 0.12; // hover/press fades: fast, per apple-design
     });
 }
 
