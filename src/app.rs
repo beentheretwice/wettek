@@ -734,16 +734,17 @@ impl eframe::App for WettekApp {
             };
             let back = egui::CentralPanel::default()
                 .show(ui, |ui| {
-                    ui.multiply_opacity(t);
+                    // Slide the whole content rect (layout-preserving child Ui,
+                    // so the ScrollArea keeps its full height during the entry).
                     let offset = (1.0 - t) * 28.0;
-                    ui.horizontal(|ui| {
-                        ui.add_space(offset);
-                        ui.vertical(|ui| {
-                            ui.set_width(ui.available_width());
+                    let rect = ui.available_rect_before_wrap().translate(egui::vec2(offset, 0.0));
+                    ui.scope_builder(
+                        egui::UiBuilder::new().max_rect(rect).layout(*ui.layout()),
+                        |ui| {
+                            ui.multiply_opacity(t);
                             self.detail_view(ui, &data)
-                        })
-                        .inner
-                    })
+                        },
+                    )
                     .inner
                 })
                 .inner;
