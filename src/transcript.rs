@@ -50,7 +50,6 @@ pub struct Utterance {
 
 /// A labeled time span from diarization (seconds).
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[allow(dead_code)] // used from Task 8 (diarization) onward
 pub struct SpeakerSpan {
     pub start: f64,
     pub end: f64,

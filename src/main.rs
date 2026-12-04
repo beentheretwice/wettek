@@ -10,6 +10,7 @@
 
 mod app;
 mod audio;
+mod diarize;
 mod error;
 mod recorder;
 mod session;

@@ -19,4 +19,18 @@ if (-not (Test-Path $emb)) {
     Invoke-WebRequest "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx" -OutFile $emb
 }
 
+# ONNX Runtime shared library (NuGet package = library distribution, no exe).
+$ort = Join-Path $root "onnxruntime.dll"
+if (-not (Test-Path $ort)) {
+    $nupkg = Join-Path $root "ort.nupkg"
+    Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.31.1/microsoft.ml.onnxruntime.1.31.1.nupkg" -OutFile $nupkg
+    $zip = Join-Path $root "ort.zip"
+    Copy-Item $nupkg $zip
+    $extract = Join-Path $root "ort-pkg"
+    Expand-Archive $zip $extract -Force
+    Copy-Item (Join-Path $extract "runtimes\win-x64\native\onnxruntime.dll") $ort
+    Remove-Item $nupkg, $zip -Force
+    Remove-Item $extract -Recurse -Force
+}
+
 Write-Output "models ready in $root"

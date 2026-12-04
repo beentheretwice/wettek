@@ -8,11 +8,10 @@ chrono = "0.4.45"
 crossbeam-channel = "0.5.17"
 eframe = { version = "0.38.0", default-features = false, features = ["default_fonts", "glow", "clipboard", "accesskit"] }
 hound = "3.5.1"
-knf-rs = "0.3.2"
-ndarray = "0.17.2"
 opus-pure = "0.2.6"
-ort = "2.0.0-rc.15"
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "tracing", "load-dynamic"] }
 rubato = "5.1.0"
+rustfft = "6.4.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 thiserror = "2.0.21"
