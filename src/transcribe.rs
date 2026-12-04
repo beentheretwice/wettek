@@ -8,6 +8,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use serde::Serialize;
 
@@ -16,15 +19,68 @@ use crate::error::{Error, Result};
 use crate::session::{SessionMeta, TrackKind};
 use crate::transcript::{self, SpeakerSpan, Utterance};
 
+/// Structured progress for UIs (the string log stays for the CLI).
+#[derive(Debug, Clone)]
+pub enum TranscribeProgress {
+    Stage(String),
+    TrackStart { kind: TrackKind, duration_s: f64 },
+    AsrProgress { secs: f64 },
+}
+
+pub type ProgressTx = std::sync::mpsc::Sender<(PathBuf, TranscribeProgress)>;
+
 #[derive(Debug, Clone)]
 pub struct TranscribeOptions {
     pub model: String, // "small" default; "large-v3-turbo" for quality
     pub language: Option<String>,
+    /// Set to abort: the ASR child is killed, Err("cancelled") returned.
+    pub cancel: Option<Arc<AtomicBool>>,
+    /// Set to pause: the ASR child process is suspended (and between tracks
+    /// we simply wait). Honest semantics: suspension is immediate-ish.
+    pub pause: Option<Arc<AtomicBool>>,
+    pub progress: Option<ProgressTx>,
 }
 
 impl Default for TranscribeOptions {
     fn default() -> Self {
-        Self { model: "small".into(), language: None }
+        // NOT derivable: model must default to "small", not "".
+        Self {
+            model: "small".into(),
+            language: None,
+            cancel: None,
+            pause: None,
+            progress: None,
+        }
+    }
+}
+
+impl TranscribeOptions {
+    fn is_cancelled(&self) -> bool {
+        self.cancel.as_ref().map(|f| f.load(Ordering::Relaxed)).unwrap_or(false)
+    }
+
+    fn is_paused(&self) -> bool {
+        self.pause.as_ref().map(|f| f.load(Ordering::Relaxed)).unwrap_or(false)
+    }
+
+    fn emit(&self, dir: &Path, msg: TranscribeProgress) {
+        if let Some(tx) = &self.progress {
+            let _ = tx.send((dir.to_path_buf(), msg));
+        }
+    }
+
+    /// Block while paused (between tracks); Err on cancel.
+    fn wait_if_paused(&self) -> Result<()> {
+        while self.is_paused() {
+            if self.is_cancelled() {
+                return Err(Error::Device("cancelled".into()));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if self.is_cancelled() {
+            return Err(Error::Device("cancelled".into()));
+        }
+        Ok(())
     }
 }
 
@@ -76,14 +132,55 @@ fn run_asr(
             "cannot start python ('{python}'): {e}. Install Python 3 + `pip install -r requirements.txt`"
         ))
     })?;
-    // Stream stderr progress lines.
+    let pid = child.id();
+
+    // Stderr is read on its own thread; the loop below must never block on it
+    // (a suspended child produces no output — blocking would deadlock resume).
+    let (line_tx, line_rx) = std::sync::mpsc::channel::<String>();
     if let Some(err) = child.stderr.take() {
-        use std::io::{BufRead, BufReader};
-        for line in BufReader::new(err).lines() {
-            if let Ok(l) = line {
+        std::thread::spawn(move || {
+            use std::io::{BufRead, BufReader};
+            for line in BufReader::new(err).lines() {
+                match line {
+                    Ok(l) => {
+                        if line_tx.send(l).is_err() {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+    }
+
+    let mut suspended = false;
+    loop {
+        match line_rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(l) => {
+                if let Some(secs) = l.strip_prefix("progress ").and_then(|s| s.trim().parse::<f64>().ok()) {
+                    opts.emit(input.parent().unwrap_or(input), TranscribeProgress::AsrProgress { secs });
+                }
                 log(l);
             }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break, // child closed stderr
         }
+        if opts.is_cancelled() {
+            if suspended {
+                crate::proc::set_suspended(pid, false);
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Error::Device("cancelled".into()));
+        }
+        let want_pause = opts.is_paused();
+        if want_pause != suspended {
+            crate::proc::set_suspended(pid, want_pause);
+            suspended = want_pause;
+        }
+    }
+    if suspended {
+        crate::proc::set_suspended(pid, false);
     }
     let status = child.wait()?;
     if !status.success() {
@@ -179,11 +276,13 @@ pub fn transcribe_session(
 
     let mut parsed = std::collections::HashMap::new();
     for (kind, tmeta) in &meta.tracks {
+        opts.wait_if_paused()?; // pause between tracks; cancel checked inside
         let audio = dir.join(&tmeta.file);
         if !audio.is_file() {
             log(format!("skipping {kind:?}: {} missing", tmeta.file));
             continue;
         }
+        opts.emit(dir, TranscribeProgress::TrackStart { kind: *kind, duration_s: tmeta.duration_s });
         let out = work.join(format!("{}.json", kind.label()));
         log(format!(
             "transcribing {} ({:.0}s, model {})…",
@@ -229,9 +328,47 @@ pub fn transcribe_session(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn finds_worker_script_from_repo_root() {
         // Tests run with cwd = crate root, where tools/transcribe.py exists.
-        assert!(super::find_worker_script().is_ok());
+        assert!(find_worker_script().is_ok());
+    }
+
+    #[test]
+    fn cancelled_before_start_aborts_immediately() {
+        let dir = std::env::temp_dir().join(format!("wettek-cancel-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("meta.json"),
+            r#"{"app":"t","started_at":"x","stopped_at":"x","paused_s":0.0,"tracks":[["mic",{"file":"mic.opus","device":"d","duration_s":1.0,"bytes":1,"sample_rate":48000,"bitrate_bps":32000,"dropped_chunks":0,"start_offset_ms":0}]]}"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("mic.opus"), b"x").unwrap();
+        let opts = TranscribeOptions {
+            cancel: Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true))),
+            ..Default::default()
+        };
+        let err = transcribe_session(&dir, &opts, None, &mut |_| {}).unwrap_err();
+        assert!(err.to_string().contains("cancelled"), "got: {err}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn paused_blocks_until_cancel() {
+        let opts = TranscribeOptions {
+            pause: Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true))),
+            cancel: Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))),
+            ..Default::default()
+        };
+        let cancel = opts.cancel.clone().unwrap();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+        let t0 = std::time::Instant::now();
+        assert!(opts.wait_if_paused().is_err());
+        assert!(t0.elapsed() >= std::time::Duration::from_millis(140));
     }
 }

@@ -11,6 +11,8 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use eframe::egui::{self, Align, Color32, ComboBox, Layout, RichText, ScrollArea, Vec2};
@@ -18,9 +20,34 @@ use eframe::egui::{self, Align, Color32, ComboBox, Layout, RichText, ScrollArea,
 use crate::audio::DeviceInfo;
 use crate::recorder::{Event, Recorder, State};
 use crate::session::{Session, SessionMeta, TrackKind, fmt_bytes, fmt_duration, scan_sessions};
+use crate::transcribe::TranscribeProgress;
 use crate::transcript::Utterance;
-use crate::ui_theme::{self as theme, ACCENT, AMBER, BG_CARD, GREEN, RED};
+use crate::ui_theme::{self as theme, AMBER, BG_CARD, GREEN, RED};
 use crate::ui_theme::LABEL_SECONDARY as FG_DIM;
+
+const MAX_PARALLEL: usize = 2;
+
+struct Job {
+    cancel: Arc<AtomicBool>,
+    pause: Arc<AtomicBool>,
+    state: JobState,
+}
+
+enum JobState {
+    Queued,
+    Running { base_s: f64, cur_s: f64, total_s: f64, paused: bool },
+}
+
+impl Job {
+    fn fraction(&self) -> Option<f32> {
+        match &self.state {
+            JobState::Running { base_s, cur_s, total_s, .. } if *total_s > 0.0 => {
+                Some(((base_s + cur_s) / total_s).clamp(0.0, 1.0) as f32)
+            }
+            _ => None,
+        }
+    }
+}
 
 /// Which screen is showing. List = recorder + sessions; Detail = one session.
 enum View {
@@ -53,7 +80,10 @@ pub struct WettekApp {
     sessions: Vec<Session>,
     banner: Option<String>,
 
-    transcribe_status: HashMap<PathBuf, String>,
+    jobs: HashMap<PathBuf, Job>,
+    job_queue: Vec<PathBuf>,
+    job_progress_rx: std::sync::mpsc::Receiver<(PathBuf, TranscribeProgress)>,
+    job_progress_tx: std::sync::mpsc::Sender<(PathBuf, TranscribeProgress)>,
     transcribe_done_rx:
         std::sync::mpsc::Receiver<(PathBuf, Result<std::path::PathBuf, String>)>,
     transcribe_done_tx:
@@ -73,6 +103,7 @@ impl WettekApp {
         let sessions = scan_sessions(&root);
         let (dtx, drx) = std::sync::mpsc::channel();
         let (itx, irx) = std::sync::mpsc::channel();
+        let (ptx, prx) = std::sync::mpsc::channel();
         Self {
             recorder,
             root,
@@ -86,7 +117,10 @@ impl WettekApp {
             track_errors: HashMap::new(),
             sessions,
             banner: None,
-            transcribe_status: HashMap::new(),
+            jobs: HashMap::new(),
+            job_queue: Vec::new(),
+            job_progress_rx: prx,
+            job_progress_tx: ptx,
             transcribe_done_rx: drx,
             transcribe_done_tx: dtx,
             view: View::List,
@@ -172,16 +206,28 @@ impl WettekApp {
                 Err(e) => self.banner = Some(format!("vibe import failed: {e}")),
             }
         }
-        while let Ok((dir, result)) = self.transcribe_done_rx.try_recv() {
-            match result {
-                Ok(_) => {
-                    self.transcribe_status.insert(dir, "transcript ready".into());
-                }
-                Err(e) => {
-                    self.banner = Some(format!("transcription failed: {e}"));
-                    self.transcribe_status.remove(&dir);
+        while let Ok((dir, msg)) = self.job_progress_rx.try_recv() {
+            if let Some(job) = self.jobs.get_mut(&dir) {
+                if let JobState::Running { base_s, cur_s, .. } = &mut job.state {
+                    match msg {
+                        TranscribeProgress::TrackStart { .. } => {
+                            *base_s += *cur_s;
+                            *cur_s = 0.0;
+                        }
+                        TranscribeProgress::AsrProgress { secs } => *cur_s = secs,
+                        TranscribeProgress::Stage(_) => {}
+                    }
                 }
             }
+        }
+        while let Ok((dir, result)) = self.transcribe_done_rx.try_recv() {
+            self.jobs.remove(&dir);
+            match result {
+                Ok(_) => {}
+                Err(e) if e.contains("cancelled") => {}
+                Err(e) => self.banner = Some(format!("transcription failed: {e}")),
+            }
+            self.pump_queue();
         }
         for ev in self.recorder.poll() {
             match ev {
@@ -214,20 +260,63 @@ impl WettekApp {
         }
     }
 
+    /// Queue a transcription; at most MAX_PARALLEL run at once.
     fn start_transcribe(&mut self, dir: PathBuf) {
-        if self.transcribe_status.contains_key(&dir) {
+        if self.jobs.contains_key(&dir) {
             return;
         }
-        self.transcribe_status.insert(dir.clone(), "transcribing…".into());
+        let job = Job {
+            cancel: Arc::new(AtomicBool::new(false)),
+            pause: Arc::new(AtomicBool::new(false)),
+            state: JobState::Queued,
+        };
+        self.jobs.insert(dir.clone(), job);
+        if self.running_count() < MAX_PARALLEL {
+            self.spawn_job(dir);
+        } else {
+            self.job_queue.push(dir);
+        }
+    }
+
+    fn running_count(&self) -> usize {
+        self.jobs.values().filter(|j| matches!(j.state, JobState::Running { .. })).count()
+    }
+
+    fn spawn_job(&mut self, dir: PathBuf) {
+        let total_s = std::fs::read_to_string(dir.join("meta.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str::<SessionMeta>(&s).ok())
+            .map(|m| m.tracks.iter().map(|(_, t)| t.duration_s).sum::<f64>())
+            .unwrap_or(0.0);
+        let Some(job) = self.jobs.get_mut(&dir) else { return };
+        job.state = JobState::Running { base_s: 0.0, cur_s: 0.0, total_s, paused: false };
+        let cancel = job.cancel.clone();
+        let pause = job.pause.clone();
         let tx = self.transcribe_done_tx.clone();
+        let ptx = self.job_progress_tx.clone();
         std::thread::spawn(move || {
-            let opts = crate::transcribe::TranscribeOptions::default();
-            let mut log = |_line: String| {}; // GUI shows a status, not a log
+            let opts = crate::transcribe::TranscribeOptions {
+                cancel: Some(cancel),
+                pause: Some(pause),
+                progress: Some(ptx),
+                ..Default::default()
+            };
+            let mut log = |_line: String| {}; // GUI shows progress, not a log
             let res = crate::transcribe::transcribe_session_auto(&dir, &opts, true, &mut log)
                 .map(|(md, _)| md)
                 .map_err(|e| e.to_string());
             let _ = tx.send((dir, res));
         });
+    }
+
+    fn pump_queue(&mut self) {
+        while self.running_count() < MAX_PARALLEL {
+            let Some(next) = self.job_queue.first().cloned() else { break };
+            self.job_queue.retain(|d| d != &next);
+            if self.jobs.contains_key(&next) {
+                self.spawn_job(next);
+            }
+        }
     }
 
     fn start_recording(&mut self) {
@@ -350,7 +439,7 @@ impl WettekApp {
         ui.horizontal(|ui| {
             if ui
                 .add(egui::Button::new(
-                    RichText::new("< Recordings").color(ACCENT).size(theme::T_BODY),
+                    RichText::new("< Recordings").color(theme::ACCENT_TEXT).size(theme::T_BODY),
                 ))
                 .clicked()
             {
@@ -369,7 +458,10 @@ impl WettekApp {
         }
         ui.add_space(8.0);
 
-        ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+            .show(ui, |ui| {
             if let Some(summary) = &data.summary {
                 egui::Frame::group(ui.style())
                     .fill(BG_CARD)
@@ -410,6 +502,82 @@ impl WettekApp {
         back
     }
 
+    /// Long-running tasks: progress, pause/resume, cancel (B2 task center).
+    fn tasks_card(&mut self, ui: &mut egui::Ui) {
+        if self.jobs.is_empty() {
+            return;
+        }
+        let mut dirs: Vec<PathBuf> = self.jobs.keys().cloned().collect();
+        dirs.sort();
+        egui::Frame::group(ui.style())
+            .fill(BG_CARD)
+            .corner_radius(theme::R_CARD)
+            .inner_margin(12.0)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new("Tasks").size(theme::T_HEADLINE).strong());
+                for dir in dirs {
+                    let name = dir
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    let Some(job) = self.jobs.get(&dir) else { continue };
+                    let (frac, paused, queued) = match &job.state {
+                        JobState::Queued => (None, false, true),
+                        JobState::Running { paused, .. } => (job.fraction(), *paused, false),
+                    };
+                    let cancel = job.cancel.clone();
+                    let pause = job.pause.clone();
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(name).size(theme::T_SUBHEAD));
+                        match frac {
+                            Some(f) => {
+                                ui.add(
+                                    egui::ProgressBar::new(f)
+                                        .desired_width(120.0)
+                                        .desired_height(8.0)
+                                        .fill(theme::ACCENT),
+                                );
+                                ui.label(
+                                    RichText::new(format!("{}%", (f * 100.0) as u32))
+                                        .size(theme::T_FOOTNOTE)
+                                        .color(FG_DIM),
+                                );
+                            }
+                            None => {
+                                ui.label(
+                                    RichText::new(if queued { "queued" } else { "working…" })
+                                        .size(theme::T_FOOTNOTE)
+                                        .color(FG_DIM),
+                                );
+                            }
+                        }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.small_button("cancel").clicked() {
+                                cancel.store(true, Ordering::Relaxed);
+                                if queued {
+                                    self.jobs.remove(&dir);
+                                    self.job_queue.retain(|d| d != &dir);
+                                }
+                            }
+                            if !queued {
+                                let label = if paused { "resume" } else { "pause" };
+                                if ui.small_button(label).clicked() {
+                                    pause.store(!paused, Ordering::Relaxed);
+                                    if let Some(j) = self.jobs.get_mut(&dir) {
+                                        if let JobState::Running { paused, .. } = &mut j.state {
+                                            *paused = pause.load(Ordering::Relaxed);
+                                        }
+                                    }
+                                }
+                            }
+                        });
+                    });
+                }
+            });
+        ui.add_space(12.0);
+    }
+
     fn session_list(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Previous recordings").strong());
@@ -428,7 +596,10 @@ impl WettekApp {
             return;
         }
 
-        ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
+        ScrollArea::vertical()
+            .auto_shrink([false, true])
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+            .show(ui, |ui| {
             // Clone: rows are small and row rendering needs &mut self (transcribe).
             for session in self.sessions.clone() {
                 self.session_row(ui, &session);
@@ -478,7 +649,7 @@ impl WettekApp {
                         // in-context). Explorer is the secondary escape hatch.
                         if ui
                             .add(egui::Button::new(
-                                RichText::new("view").color(ACCENT).size(theme::T_SUBHEAD),
+                                RichText::new("view").color(theme::ACCENT_TEXT).size(theme::T_SUBHEAD),
                             ))
                             .clicked()
                         {
@@ -489,8 +660,16 @@ impl WettekApp {
                         }
                         let tpath = session.dir.join("transcript.md");
                         if !tpath.is_file() {
-                            if let Some(status) = self.transcribe_status.get(&session.dir) {
-                                ui.label(RichText::new(status).small().color(AMBER));
+                            if let Some(job) = self.jobs.get(&session.dir) {
+                                let label = match &job.state {
+                                    JobState::Queued => "queued".to_string(),
+                                    JobState::Running { paused: true, .. } => "paused".into(),
+                                    JobState::Running { .. } => match job.fraction() {
+                                        Some(f) => format!("{}%", (f * 100.0) as u32),
+                                        None => "transcribing…".into(),
+                                    },
+                                };
+                                ui.label(RichText::new(label).small().color(AMBER));
                             } else if session.meta.is_some()
                                 && ui.small_button("transcribe").clicked()
                             {
@@ -562,6 +741,7 @@ impl eframe::App for WettekApp {
 
             self.record_card(ui);
             ui.add_space(12.0);
+            self.tasks_card(ui);
             self.session_list(ui);
         });
 
@@ -574,10 +754,8 @@ impl eframe::App for WettekApp {
                 if self.mics.is_empty() && self.systems.is_empty() {
                     ctx.request_repaint_after(Duration::from_millis(300)); // device scan pending
                 }
-                if self.import_running
-                    || self.transcribe_status.values().any(|s| s == "transcribing…")
-                {
-                    ctx.request_repaint_after(Duration::from_millis(500));
+                if self.import_running || !self.jobs.is_empty() {
+                    ctx.request_repaint_after(Duration::from_millis(200));
                 }
             }
         }
