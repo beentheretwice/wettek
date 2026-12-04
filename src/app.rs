@@ -91,6 +91,8 @@ pub struct WettekApp {
         std::sync::mpsc::Sender<(PathBuf, Result<std::path::PathBuf, String>)>,
 
     view: View,
+    /// Last time something was copied to the clipboard (drives "copied" hint).
+    copied_at: Option<std::time::Instant>,
 
     import_running: bool,
     import_done_rx: std::sync::mpsc::Receiver<Result<(usize, usize), String>>,
@@ -126,6 +128,7 @@ impl WettekApp {
             transcribe_done_rx: drx,
             transcribe_done_tx: dtx,
             view: View::List,
+            copied_at: None,
             import_running: false,
             import_done_rx: irx,
             import_done_tx: itx,
@@ -455,6 +458,10 @@ impl WettekApp {
     /// Session detail: summary + transcript, in-app (returns true on back).
     fn detail_view(&mut self, ui: &mut egui::Ui, data: &DetailData) -> bool {
         let mut back = false;
+        // Wayfinding: Esc leaves the detail view.
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            back = true;
+        }
         ui.horizontal(|ui| {
             if ui
                 .add(egui::Button::new(
@@ -467,6 +474,14 @@ impl WettekApp {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.small_button("open folder").clicked() {
                     open_path(&data.dir);
+                }
+                if !data.utterances.is_empty() && ui.small_button("copy transcript").clicked() {
+                    ui.ctx().copy_text(format_transcript(data));
+                    self.copied_at = Some(std::time::Instant::now());
+                }
+                if self.copied_at.map(|t| t.elapsed().as_secs_f32() < 1.5).unwrap_or(false) {
+                    ui.label(RichText::new("copied").small().color(GREEN));
+                    ui.ctx().request_repaint_after(Duration::from_millis(200));
                 }
             });
         });
@@ -482,7 +497,8 @@ impl WettekApp {
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
             .show(ui, |ui| {
             if let Some(summary) = &data.summary {
-                egui::Frame::group(ui.style())
+                let summary_text = summary.clone();
+                let card = egui::Frame::group(ui.style())
                     .fill(BG_CARD)
                     .corner_radius(theme::R_CARD)
                     .inner_margin(14.0)
@@ -490,6 +506,13 @@ impl WettekApp {
                         ui.set_width(ui.available_width());
                         render_light_markdown(ui, summary);
                     });
+                card.response.context_menu(|ui| {
+                    if ui.button("Copy summary").clicked() {
+                        ui.ctx().copy_text(summary_text.clone());
+                        self.copied_at = Some(std::time::Instant::now());
+                        ui.close();
+                    }
+                });
                 ui.add_space(12.0);
             }
             if data.utterances.is_empty() {
@@ -500,21 +523,37 @@ impl WettekApp {
                 );
             }
             for u in &data.utterances {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(fmt_duration(u.start))
-                            .monospace()
-                            .size(theme::T_FOOTNOTE)
-                            .color(FG_DIM),
-                    );
-                    ui.label(
-                        RichText::new(&u.speaker)
-                            .size(theme::T_SUBHEAD)
-                            .strong()
-                            .color(theme::speaker_color(&u.speaker)),
-                    );
+                let row = ui
+                    .scope(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(fmt_duration(u.start))
+                                    .monospace()
+                                    .size(theme::T_FOOTNOTE)
+                                    .color(FG_DIM),
+                            );
+                            ui.label(
+                                RichText::new(&u.speaker)
+                                    .size(theme::T_SUBHEAD)
+                                    .strong()
+                                    .color(theme::speaker_color(&u.speaker)),
+                            );
+                        });
+                        ui.label(RichText::new(&u.text).size(theme::T_BODY));
+                    })
+                    .response;
+                let (text, stamp, speaker) =
+                    (u.text.clone(), fmt_duration(u.start), u.speaker.clone());
+                row.context_menu(|ui| {
+                    if ui.button("Copy line").clicked() {
+                        ui.ctx().copy_text(text.clone());
+                        ui.close();
+                    }
+                    if ui.button("Copy with time and speaker").clicked() {
+                        ui.ctx().copy_text(format!("[{stamp}] {speaker}: {text}"));
+                        ui.close();
+                    }
                 });
-                ui.label(RichText::new(&u.text).size(theme::T_BODY));
                 ui.add_space(6.0);
             }
         });
@@ -644,7 +683,7 @@ impl WettekApp {
             }
             None => (pretty_name(&session.name), "—".into(), false),
         };
-        egui::Frame::group(ui.style())
+        let card = egui::Frame::group(ui.style())
             .fill(BG_CARD)
             .corner_radius(8.0)
             .inner_margin(10.0)
@@ -712,6 +751,18 @@ impl WettekApp {
                     });
                 });
             });
+        // Right-click on a row: the two actions people reach for.
+        let dir = session.dir.clone();
+        card.response.context_menu(|ui| {
+            if ui.button("Open folder").clicked() {
+                open_path(&dir);
+                ui.close();
+            }
+            if ui.button("Copy folder path").clicked() {
+                ui.ctx().copy_text(dir.display().to_string());
+                ui.close();
+            }
+        });
         ui.add_space(4.0);
     }
 }
@@ -939,6 +990,19 @@ fn render_light_markdown(ui: &mut egui::Ui, md: &str) {
             ui.label(RichText::new(plain(t)).size(theme::T_BODY));
         }
     }
+}
+
+/// Plain-text export of a detail view (for "copy transcript").
+fn format_transcript(data: &DetailData) -> String {
+    let mut out = String::new();
+    if let Some(s) = &data.summary {
+        out.push_str(s);
+        out.push_str("\n\n---\n\n");
+    }
+    for u in &data.utterances {
+        out.push_str(&format!("[{}] {}: {}\n", fmt_duration(u.start), u.speaker, u.text));
+    }
+    out
 }
 
 fn pretty_name(name: &str) -> String {

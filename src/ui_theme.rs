@@ -112,6 +112,9 @@ pub fn apply(ctx: &egui::Context) {
         s.spacing.item_spacing = egui::vec2(8.0, 8.0);
         s.spacing.button_padding = egui::vec2(12.0, 6.0);
         s.animation_time = 0.12; // hover/press fades: fast, per apple-design
+        // Text is content: everything readable must be selectable/copyable
+        // (WinUI guidance + the #1 user complaint about non-native UIs).
+        s.interaction.selectable_labels = true;
     });
 }
 
