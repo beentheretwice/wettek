@@ -66,8 +66,6 @@ pub struct SessionMeta {
 }
 
 impl SessionMeta {
-    /// Kept for tests and future per-track UI detail.
-    #[allow(dead_code)]
     pub fn track(&self, kind: TrackKind) -> Option<&TrackMeta> {
         self.tracks.iter().find(|(k, _)| *k == kind).map(|(_, t)| t)
     }

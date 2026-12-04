@@ -13,6 +13,7 @@ mod audio;
 mod error;
 mod recorder;
 mod session;
+mod transcribe;
 mod transcript;
 mod writer;
 
@@ -38,6 +39,28 @@ fn main() -> eframe::Result<()> {
             println!("  {} {}", if d.is_default { "*" } else { " " }, d.name);
         }
         return Ok(());
+    }
+
+    if let Some(pos) = args.iter().position(|a| a == "--transcribe") {
+        let Some(dir) = args.get(pos + 1) else {
+            eprintln!("usage: wettek --transcribe <session-dir> [--model NAME] [--language CODE]");
+            std::process::exit(2);
+        };
+        let opts = transcribe::TranscribeOptions {
+            model: arg_value(&args, "--model").unwrap_or_else(|| "small".into()),
+            language: arg_value(&args, "--language"),
+        };
+        let mut log = |l: String| eprintln!("[transcribe] {l}");
+        return match transcribe::transcribe_session(std::path::Path::new(dir), &opts, None, &mut log) {
+            Ok((md, _)) => {
+                println!("transcript: {}", md.display());
+                Ok(())
+            }
+            Err(e) => {
+                eprintln!("transcription failed: {e}");
+                std::process::exit(1);
+            }
+        };
     }
 
     if let Some(pos) = args.iter().position(|a| a == "--selftest") {
