@@ -66,3 +66,21 @@ Transcribe directly, e.g.:
 
 Tests: `cargo test` covers sample-format conversion, downmix, resampling ratio,
 metadata round-trip, and a full encode→decode Ogg Opus pipeline check.
+
+## Transcription & speakers (local, private)
+
+```
+wettek --transcribe recordings/<session>              # transcript.md + transcript.json
+wettek --transcribe <session> --model large-v3-turbo  # better accuracy, slower
+wettek --transcribe <session> --no-diarize            # skip speaker labels (Me/Them only)
+```
+
+- ASR: faster-whisper (CPU, VAD-filtered, word-level timestamps). `vocab.txt`
+  biases names/jargon (OWI carrier terms included — edit it!).
+- Speakers: mic track = **Me**; system track is diarized into **Speaker 1..N**
+  fully in-process: pyannote segmentation + CAMPPlus embeddings via ONNX
+  Runtime (library, `load-dynamic`), pure-Rust kaldi fbank, and our own
+  agglomerative clustering. No executables, no cloud, no HF tokens.
+  One-time setup: `powershell tools/get-models.ps1` (models + onnxruntime.dll).
+- Outputs land inside the session folder; the GUI's `transcribe`/`transcript`
+  buttons do the same from the session list.
