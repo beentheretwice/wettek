@@ -51,6 +51,12 @@ Apply to wettek (egui/glow, Rust — adapt, don't cargo-cult):
 
 ## Done queue
 
+- (2026-12-04) B1 import half: Vibe import (CLI `--import-vibe` + GUI header
+  button, idempotent, native-rate encode) — merged 469bbf2. Parallel
+  transcription jobs still open under B2.
+- (2026-12-04) B3 first pass: HIG design tokens (`src/ui_theme.rs`) + in-app
+  transcript/summary viewer (view button). Motion/accessibility polish open.
+
 - (2026-12-04) Phase 2 speaker diarization — in-process ONNX (ort load-dynamic),
   pure-Rust fbank, own clustering; merged to master (c49c9fa).
 
