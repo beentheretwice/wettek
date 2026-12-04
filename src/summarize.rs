@@ -1,0 +1,161 @@
+//! Meeting summaries via an OpenAI-compatible LLM (default: Kimi for Coding).
+//!
+//! Pure parts (prompt building, response parsing, transcript truncation) are
+//! unit-tested; the HTTP call is a thin shell (ureq, rustls).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde::Deserialize;
+
+use crate::error::{Error, Result};
+use crate::settings::Settings;
+
+const SYSTEM_PROMPT: &str = "\
+You are a meeting-notes assistant. Produce a concise markdown summary with \
+exactly these sections:\n\
+## Overview\n(2-3 sentences: what this meeting was about)\n\
+## Key Takeaways\n(bullets)\n\
+## Action Items\n(bullets, each starting with the owner's name or speaker \
+label, e.g. \"- Ahmed: send the quote by Friday\"; write \"none\" if there \
+are none)\n\
+## Decisions\n(bullets, or \"none\")\n\
+Rules: be factual, no filler, keep the language of the transcript, attribute \
+statements to the speaker labels given (Me, Speaker 1, …). Never invent \
+content that is not in the transcript.";
+
+/// Truncate a transcript for the context window, keeping head and tail
+/// (openings set context; endings carry action items).
+pub fn truncate_transcript(text: &str, max_chars: usize) -> String {
+    if text.len() <= max_chars {
+        return text.to_string();
+    }
+    let head = max_chars * 2 / 3;
+    let tail = max_chars - head;
+    // Slice on char boundaries.
+    let head_end = text.floor_char_boundary(head);
+    let tail_start = text.ceil_char_boundary(text.len() - tail);
+    format!(
+        "{}\n\n[… {} characters omitted in the middle …]\n\n{}",
+        &text[..head_end],
+        tail_start - head_end,
+        &text[tail_start..]
+    )
+}
+
+pub fn build_user_prompt(title: &str, transcript: &str) -> String {
+    format!("Meeting: {title}\n\nTranscript:\n{transcript}")
+}
+
+#[derive(Debug, Deserialize)]
+struct ChatResponse {
+    choices: Vec<Choice>,
+}
+#[derive(Debug, Deserialize)]
+struct Choice {
+    message: Message,
+}
+#[derive(Debug, Deserialize)]
+struct Message {
+    content: String,
+}
+
+/// Extract the assistant text from a chat/completions response body.
+pub fn parse_chat_response(body: &str) -> Result<String> {
+    let r: ChatResponse = serde_json::from_str(body)
+        .map_err(|e| Error::Device(format!("bad LLM response: {e}")))?;
+    r.choices
+        .into_iter()
+        .next()
+        .map(|c| c.message.content.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| Error::Device("LLM returned no content".into()))
+}
+
+/// Thin shell: POST {base}/chat/completions, return the assistant text.
+fn call_llm(settings: &Settings, api_key: &str, user: &str) -> Result<String> {
+    let url = format!("{}/chat/completions", settings.llm_base_url.trim_end_matches('/'));
+    // No temperature: kimi-for-coding (reasoning model) rejects any value != 1.
+    let payload = serde_json::json!({
+        "model": settings.llm_model,
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": user},
+        ],
+    });
+    let config = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(180)))
+        .http_status_as_error(false) // read error bodies (they say WHY it's a 400)
+        .build();
+    let agent: ureq::Agent = config.into();
+    let mut resp = agent
+        .post(&url)
+        .header("Authorization", &format!("Bearer {api_key}"))
+        .send_json(&payload)
+        .map_err(|e| Error::Device(format!("LLM request failed: {e}")))?;
+    let status = resp.status().as_u16();
+    let body = resp
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| Error::Device(format!("LLM response read: {e}")))?;
+    if status != 200 {
+        let snippet: String = body.chars().take(300).collect();
+        return Err(Error::Device(format!("LLM HTTP {status}: {snippet}")));
+    }
+    parse_chat_response(&body)
+}
+
+/// Summarize one session: reads transcript.md, writes summary.md next to it.
+pub fn summarize_session(dir: &Path, settings: &Settings, log: &mut dyn FnMut(String)) -> Result<PathBuf> {
+    let transcript_path = dir.join("transcript.md");
+    let transcript = fs::read_to_string(&transcript_path).map_err(|_| {
+        Error::Device(format!("no transcript.md in {} — transcribe first", dir.display()))
+    })?;
+    let api_key = settings
+        .resolve_api_key()
+        .ok_or_else(|| Error::Device("no LLM API key (see Settings)".into()))?;
+    let title = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let user = build_user_prompt(&title, &truncate_transcript(&transcript, settings.summary_max_chars));
+    log(format!("summarizing with {} …", settings.llm_model));
+    let summary = call_llm(settings, &api_key, &user)?;
+    let out = dir.join("summary.md");
+    fs::write(&out, &summary)?;
+    log(format!("wrote {}", out.display()));
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truncation_keeps_head_and_tail() {
+        let text: String = ("a".repeat(100) + &"b".repeat(100) + &"c".repeat(100)).repeat(10);
+        let t = truncate_transcript(&text, 900);
+        assert!(t.len() < 1000);
+        assert!(t.starts_with('a'));
+        assert!(t.ends_with('c'));
+        assert!(t.contains("omitted"));
+        // Short text passes through untouched.
+        assert_eq!(truncate_transcript("hello", 100), "hello");
+    }
+
+    #[test]
+    fn parses_openai_shape() {
+        let body = r#"{"choices":[{"message":{"role":"assistant","content":"Overview: Hi."}}]}"#;
+        assert_eq!(parse_chat_response(body).unwrap(), "Overview: Hi.");
+        assert!(parse_chat_response(r#"{"choices":[]}"#).is_err());
+        assert!(parse_chat_response("not json").is_err());
+    }
+
+    #[test]
+    fn prompt_contains_title_and_transcript() {
+        let p = build_user_prompt("Weekly sync", "[00:01] Me: hello");
+        assert!(p.contains("Meeting: Weekly sync"));
+        assert!(p.contains("[00:01] Me: hello"));
+    }
+}

@@ -16,6 +16,8 @@ mod proc;
 mod error;
 mod recorder;
 mod session;
+mod settings;
+mod summarize;
 mod transcribe;
 mod transcript;
 mod ui_theme;
@@ -65,6 +67,26 @@ fn main() -> eframe::Result<()> {
             }
             Err(e) => {
                 eprintln!("transcription failed: {e}");
+                std::process::exit(1);
+            }
+        };
+    }
+
+
+    if let Some(pos) = args.iter().position(|a| a == "--summarize") {
+        let Some(dir) = args.get(pos + 1) else {
+            eprintln!("usage: wettek --summarize <session-dir>");
+            std::process::exit(2);
+        };
+        let st = settings::Settings::load();
+        let mut log = |l: String| eprintln!("[summarize] {l}");
+        return match summarize::summarize_session(std::path::Path::new(dir), &st, &mut log) {
+            Ok(p) => {
+                println!("summary: {}", p.display());
+                Ok(())
+            }
+            Err(e) => {
+                eprintln!("summarize failed: {e}");
                 std::process::exit(1);
             }
         };
