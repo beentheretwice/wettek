@@ -44,7 +44,7 @@ fn main() -> eframe::Result<()> {
 
     if let Some(pos) = args.iter().position(|a| a == "--transcribe") {
         let Some(dir) = args.get(pos + 1) else {
-            eprintln!("usage: wettek --transcribe <session-dir> [--model NAME] [--language CODE]");
+            eprintln!("usage: wettek --transcribe <session-dir> [--model NAME] [--language CODE] [--no-diarize]");
             std::process::exit(2);
         };
         let opts = transcribe::TranscribeOptions {
@@ -52,7 +52,8 @@ fn main() -> eframe::Result<()> {
             language: arg_value(&args, "--language"),
         };
         let mut log = |l: String| eprintln!("[transcribe] {l}");
-        return match transcribe::transcribe_session(std::path::Path::new(dir), &opts, None, &mut log) {
+        let diarize_enabled = !args.iter().any(|a| a == "--no-diarize");
+        return match transcribe::transcribe_session_auto(std::path::Path::new(dir), &opts, diarize_enabled, &mut log) {
             Ok((md, _)) => {
                 println!("transcript: {}", md.display());
                 Ok(())

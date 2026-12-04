@@ -126,7 +126,7 @@ impl WettekApp {
         std::thread::spawn(move || {
             let opts = crate::transcribe::TranscribeOptions::default();
             let mut log = |_line: String| {}; // GUI shows a status, not a log
-            let res = crate::transcribe::transcribe_session(&dir, &opts, None, &mut log)
+            let res = crate::transcribe::transcribe_session_auto(&dir, &opts, true, &mut log)
                 .map(|(md, _)| md)
                 .map_err(|e| e.to_string());
             let _ = tx.send((dir, res));

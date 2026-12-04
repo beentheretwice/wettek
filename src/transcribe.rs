@@ -11,9 +11,10 @@ use std::process::{Command, Stdio};
 
 use serde::Serialize;
 
+use crate::diarize::{self, Diarizer};
 use crate::error::{Error, Result};
 use crate::session::{SessionMeta, TrackKind};
-use crate::transcript::{self, Utterance};
+use crate::transcript::{self, SpeakerSpan, Utterance};
 
 #[derive(Debug, Clone)]
 pub struct TranscribeOptions {
@@ -94,12 +95,75 @@ fn run_asr(
     Ok(())
 }
 
+/// Full pipeline for one session: optionally diarize the system track
+/// (in-process, models from tools/models), then transcribe + merge + write.
+pub fn transcribe_session_auto(
+    dir: &Path,
+    opts: &TranscribeOptions,
+    diarize_enabled: bool,
+    log: &mut dyn FnMut(String),
+) -> Result<(PathBuf, PathBuf)> {
+    let spans = if diarize_enabled {
+        match diarize::find_models_dir() {
+            Some(models) => {
+                let sys_audio = dir.join(TrackKind::System.file_name());
+                if sys_audio.is_file() {
+                    let work = dir.join(".work");
+                    fs::create_dir_all(&work)?;
+                    log("diarizing system track…".to_string());
+                    let samples = decode_to_16k(&sys_audio, &work)?;
+                    let mut d = Diarizer::load(&models)?;
+                    let spans = d.diarize(&samples, None, log)?;
+                    log(format!("diarization: {} spans", spans.len()));
+                    Some(spans)
+                } else {
+                    None
+                }
+            }
+            None => {
+                log("diarization models missing (run tools/get-models.ps1); using Them".to_string());
+                None
+            }
+        }
+    } else {
+        None
+    };
+    transcribe_session(dir, opts, spans.as_deref(), log)
+}
+
+/// Decode any audio file to 16 kHz mono f32 via ffmpeg (pre-installed app)
+/// into a temp wav, then read it back. Used by the diarizer.
+fn decode_to_16k(audio: &Path, work: &Path) -> Result<Vec<f32>> {
+    let wav = work.join(format!(
+        "{}.16k.wav",
+        audio.file_stem().unwrap_or_default().to_string_lossy()
+    ));
+    let status = Command::new("ffmpeg")
+        .args(["-y", "-v", "error", "-i"])
+        .arg(audio)
+        .args(["-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le"])
+        .arg(&wav)
+        .status()
+        .map_err(|e| Error::Device(format!("ffmpeg not runnable: {e}")))?;
+    if !status.success() {
+        return Err(Error::Device(format!("ffmpeg failed on {}", audio.display())));
+    }
+    let mut reader = hound::WavReader::open(&wav)?;
+    let samples: Vec<f32> = reader
+        .samples::<i16>()
+        .filter_map(|s| s.ok())
+        .map(|s| s as f32 / 32768.0)
+        .collect();
+    let _ = fs::remove_file(&wav);
+    Ok(samples)
+}
+
 /// Transcribe every track of a session, write transcript.json + transcript.md.
-/// `diarized_labels`: system-track speaker labels (Phase 2); None = "Them".
+/// `system_spans`: diarization spans for the system track; None = "Them".
 pub fn transcribe_session(
     dir: &Path,
     opts: &TranscribeOptions,
-    diarized_labels: Option<Vec<String>>,
+    system_spans: Option<&[SpeakerSpan]>,
     log: &mut dyn FnMut(String),
 ) -> Result<(PathBuf, PathBuf)> {
     let meta_raw = fs::read_to_string(dir.join("meta.json")).map_err(|_| {
@@ -141,12 +205,13 @@ pub fn transcribe_session(
     };
     let mic = parsed.get(&TrackKind::Mic).unwrap_or(&empty);
     let sys = parsed.get(&TrackKind::System).unwrap_or(&empty);
+    let labels = system_spans.map(|spans| diarize::assign_labels(&sys.segments, spans));
     let merged = transcript::merge(
         mic,
         offset(TrackKind::Mic),
         sys,
         offset(TrackKind::System),
-        diarized_labels.as_deref(),
+        labels.as_deref(),
     );
 
     let title = format!(

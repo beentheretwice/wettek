@@ -26,6 +26,9 @@ pub enum Error {
 
     #[error("i/o: {0}")]
     Io(#[from] std::io::Error),
+
+    #[error("wav: {0}")]
+    Wav(#[from] hound::Error),
 }
 
 impl From<rubato::ResampleError> for Error {
