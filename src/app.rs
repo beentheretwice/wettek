@@ -1,0 +1,443 @@
+//! Minimalist egui front-end.
+//!
+//! Responsiveness rules followed here:
+//! - the UI thread never touches WASAPI, the encoder or the disk (beyond the
+//!   initial session scan); everything arrives via `Recorder::poll()`;
+//! - while idle, egui sleeps (no repaints); while recording we repaint at
+//!   20 Hz for the clock and level meters;
+//! - stop is asynchronous: the UI switches to "Finalizing…" instantly and the
+//!   `Stopped` event flips it back, so the window never freezes.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::Duration;
+
+use eframe::egui::{self, Align, Color32, ComboBox, Layout, RichText, ScrollArea, Vec2};
+
+use crate::audio::DeviceInfo;
+use crate::recorder::{Event, Recorder, State};
+use crate::session::{Session, TrackKind, fmt_bytes, fmt_duration, scan_sessions};
+
+const BG_CARD: Color32 = Color32::from_rgb(30, 32, 36);
+const FG_DIM: Color32 = Color32::from_rgb(150, 155, 160);
+const RED: Color32 = Color32::from_rgb(235, 87, 87);
+const GREEN: Color32 = Color32::from_rgb(80, 200, 120);
+const AMBER: Color32 = Color32::from_rgb(230, 180, 60);
+
+pub struct WettekApp {
+    recorder: Recorder,
+    root: PathBuf,
+
+    mics: Vec<DeviceInfo>,
+    systems: Vec<DeviceInfo>,
+    sel_mic: Option<String>,   // None = system default
+    sel_sys: Option<String>,
+
+    levels: HashMap<TrackKind, f32>,
+    progress: HashMap<TrackKind, (f64, u64)>,
+    active_devices: HashMap<TrackKind, String>,
+    track_errors: HashMap<TrackKind, String>,
+
+    sessions: Vec<Session>,
+    banner: Option<String>,
+}
+
+impl WettekApp {
+    pub fn new(root: PathBuf) -> Self {
+        let recorder = Recorder::new();
+        recorder.scan_devices_async();
+        let sessions = scan_sessions(&root);
+        Self {
+            recorder,
+            root,
+            mics: Vec::new(),
+            systems: Vec::new(),
+            sel_mic: None,
+            sel_sys: None,
+            levels: HashMap::new(),
+            progress: HashMap::new(),
+            active_devices: HashMap::new(),
+            track_errors: HashMap::new(),
+            sessions,
+            banner: None,
+        }
+    }
+
+    fn handle_events(&mut self) {
+        for ev in self.recorder.poll() {
+            match ev {
+                Event::DevicesScanned { mics, systems } => {
+                    self.mics = mics;
+                    self.systems = systems;
+                }
+                Event::TrackStarted(kind, device) => {
+                    self.active_devices.insert(kind, device);
+                    self.track_errors.remove(&kind);
+                }
+                Event::TrackError(kind, msg) => {
+                    self.track_errors.insert(kind, msg);
+                }
+                Event::Level(kind, peak) => {
+                    self.levels.insert(kind, peak);
+                }
+                Event::Progress(kind, secs, bytes) => {
+                    self.progress.insert(kind, (secs, bytes));
+                }
+                Event::TrackFinished(..) => {}
+                Event::Error(msg) => self.banner = Some(msg),
+                Event::Stopped => {
+                    self.levels.clear();
+                    self.progress.clear();
+                    self.active_devices.clear();
+                    self.sessions = scan_sessions(&self.root);
+                }
+            }
+        }
+    }
+
+    fn start_recording(&mut self) {
+        self.track_errors.clear();
+        self.levels.clear();
+        self.progress.clear();
+        if let Err(e) = self
+            .recorder
+            .start(&self.root, self.sel_mic.clone(), self.sel_sys.clone())
+        {
+            self.banner = Some(format!("could not start recording: {e}"));
+        }
+    }
+
+    // ---- UI pieces -------------------------------------------------------
+
+    fn record_card(&mut self, ui: &mut egui::Ui) {
+        let state = self.recorder.state();
+        egui::Frame::group(ui.style())
+            .fill(BG_CARD)
+            .corner_radius(10.0)
+            .inner_margin(16.0)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                match state {
+                    State::Idle => self.idle_controls(ui),
+                    State::Recording { paused } => self.recording_controls(ui, paused),
+                    State::Stopping => {
+                        ui.horizontal(|ui| {
+                            ui.add(egui::Spinner::new());
+                            ui.label(RichText::new("Finalizing files…").color(FG_DIM));
+                        });
+                    }
+                }
+            });
+    }
+
+    fn idle_controls(&mut self, ui: &mut egui::Ui) {
+        let no_devices = self.mics.is_empty() && self.systems.is_empty();
+
+        device_picker(ui, "Microphone", &self.mics, &mut self.sel_mic);
+        device_picker(ui, "System audio", &self.systems, &mut self.sel_sys);
+
+        ui.add_space(10.0);
+        let btn = egui::Button::new(RichText::new("Start recording").size(18.0).color(RED))
+            .corner_radius(8.0)
+            .min_size(Vec2::new(ui.available_width(), 44.0));
+        if ui.add_enabled(!no_devices, btn).clicked() {
+            self.start_recording();
+        }
+        if no_devices {
+            ui.label(RichText::new("looking for audio devices…").small().color(FG_DIM));
+        }
+    }
+
+    fn recording_controls(&mut self, ui: &mut egui::Ui, paused: bool) {
+        // Keyboard: Space toggles pause.
+        if ui.input(|i| i.key_pressed(egui::Key::Space)) {
+            self.recorder.set_paused(!paused);
+        }
+
+        let elapsed = self
+            .progress
+            .values()
+            .map(|(s, _)| *s)
+            .fold(0.0_f64, f64::max);
+
+        ui.horizontal(|ui| {
+            let (chip_text, chip_color) = if paused { ("PAUSED", AMBER) } else { ("REC", RED) };
+            // Painted dot instead of a font glyph: always renders.
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
+            ui.painter().circle_filled(rect.center(), 4.5, chip_color);
+            ui.label(RichText::new(chip_text).color(chip_color).strong());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(
+                    RichText::new(fmt_duration(elapsed))
+                        .size(30.0)
+                        .monospace()
+                        .strong(),
+                );
+            });
+        });
+
+        ui.add_space(6.0);
+
+        // One row per active track: name, live level, size so far.
+        for kind in TrackKind::ALL {
+            if let Some(err) = self.track_errors.get(&kind) {
+                track_row(ui, kind, None, 0, Some(err.clone()));
+                continue;
+            }
+            if let Some(dev) = self.active_devices.get(&kind) {
+                let level = self.levels.get(&kind).copied().unwrap_or(0.0);
+                let bytes = self.progress.get(&kind).map(|(_, b)| *b).unwrap_or(0);
+                track_row(ui, kind, Some((dev.clone(), level)), bytes, None);
+            }
+        }
+
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            let pause_label = if paused { "Resume" } else { "Pause" };
+            let pause_btn = egui::Button::new(RichText::new(pause_label).size(15.0))
+                .corner_radius(8.0)
+                .min_size(Vec2::new(ui.available_width() / 2.0 - 6.0, 38.0));
+            if ui.add(pause_btn).clicked() {
+                self.recorder.set_paused(!paused);
+            }
+            let stop_btn = egui::Button::new(RichText::new("Stop").size(15.0).color(RED))
+                .corner_radius(8.0)
+                .min_size(Vec2::new(ui.available_width(), 38.0));
+            if ui.add(stop_btn).clicked() {
+                self.recorder.stop();
+            }
+        });
+    }
+
+    fn session_list(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Previous recordings").strong());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(
+                    RichText::new("48 kHz mono Opus · transcription-ready")
+                        .small()
+                        .color(FG_DIM),
+                );
+            });
+        });
+        ui.add_space(4.0);
+
+        if self.sessions.is_empty() {
+            ui.label(RichText::new("nothing yet").color(FG_DIM).italics());
+            return;
+        }
+
+        ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
+            for session in &self.sessions {
+                session_row(ui, session);
+            }
+        });
+    }
+}
+
+impl eframe::App for WettekApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.handle_events();
+        let ctx = ui.ctx().clone();
+
+        egui::CentralPanel::default().show(ui, |ui| {
+            // Header
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("wettek").size(20.0).strong());
+                ui.label(RichText::new("meeting recorder").small().color(FG_DIM));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.small_button("open folder").clicked() {
+                        open_path(&self.root);
+                    }
+                    if ui.small_button("refresh devices").clicked() {
+                        self.recorder.scan_devices_async();
+                    }
+                });
+            });
+            ui.add_space(8.0);
+
+            // Error banner
+            if let Some(msg) = self.banner.clone() {
+                egui::Frame::group(ui.style())
+                    .fill(Color32::from_rgb(70, 30, 30))
+                    .corner_radius(8.0)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(msg).color(Color32::from_rgb(255, 180, 180)));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui.small_button("×").clicked() {
+                                    self.banner = None;
+                                }
+                            });
+                        });
+                    });
+                ui.add_space(8.0);
+            }
+
+            self.record_card(ui);
+            ui.add_space(12.0);
+            self.session_list(ui);
+        });
+
+        // Repaint policy: lively while active, asleep when idle.
+        match self.recorder.state() {
+            State::Recording { .. } | State::Stopping => {
+                ctx.request_repaint_after(Duration::from_millis(50));
+            }
+            State::Idle => {
+                if self.mics.is_empty() && self.systems.is_empty() {
+                    ctx.request_repaint_after(Duration::from_millis(300)); // device scan pending
+                }
+            }
+        }
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // Finalize any in-flight recording so files stay valid.
+        self.recorder.shutdown();
+    }
+}
+
+fn device_picker(
+    ui: &mut egui::Ui,
+    label: &str,
+    devices: &[DeviceInfo],
+    selected: &mut Option<String>,
+) {
+    let current = selected
+        .as_ref()
+        .and_then(|id| devices.iter().find(|d| &d.id == id))
+        .map(|d| d.name.clone())
+        .unwrap_or_else(|| {
+            devices
+                .iter()
+                .find(|d| d.is_default)
+                .map(|d| format!("{} (default)", d.name))
+                .unwrap_or_else(|| "system default".into())
+        });
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(label).color(FG_DIM));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ComboBox::from_id_salt(label)
+                .selected_text(current)
+                .width(240.0)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(selected, None, "System default");
+                    for d in devices {
+                        ui.selectable_value(selected, Some(d.id.clone()), &d.name);
+                    }
+                });
+        });
+    });
+}
+
+fn track_row(
+    ui: &mut egui::Ui,
+    kind: TrackKind,
+    live: Option<(String, f32)>,
+    bytes: u64,
+    error: Option<String>,
+) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(kind.label()).monospace().color(FG_DIM));
+        match (live, error) {
+            (_, Some(err)) => {
+                ui.label(RichText::new(format!("× {err}")).small().color(RED));
+            }
+            (Some((dev, level)), None) => {
+                let bar = egui::ProgressBar::new(level.min(1.0))
+                    .desired_width(140.0)
+                    .desired_height(8.0)
+                    .fill(if level > 0.9 { RED } else { GREEN });
+                ui.add(bar);
+                // Long device names must not push the size readout out of the row.
+                let dev: String = if dev.chars().count() > 26 {
+                    format!("{}…", dev.chars().take(25).collect::<String>())
+                } else {
+                    dev
+                };
+                ui.label(RichText::new(dev).small().color(FG_DIM));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if bytes > 0 {
+                        ui.label(RichText::new(fmt_bytes(bytes)).small().color(FG_DIM));
+                    }
+                });
+            }
+            (None, None) => {
+                ui.label(RichText::new("starting…").small().color(FG_DIM));
+            }
+        }
+    });
+}
+
+fn session_row(ui: &mut egui::Ui, session: &Session) {
+    let (title, duration, complete) = match &session.meta {
+        Some(m) => (pretty_name(&session.name), fmt_duration(m.duration_s()), true),
+        None => (pretty_name(&session.name), "—".into(), false),
+    };
+    egui::Frame::group(ui.style())
+        .fill(BG_CARD)
+        .corner_radius(8.0)
+        .inner_margin(10.0)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(title).strong());
+                        if !complete {
+                            ui.label(RichText::new("incomplete").small().color(AMBER));
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(duration).small().color(FG_DIM));
+                        for (kind, size) in &session.files {
+                            ui.label(
+                                RichText::new(format!("{} {}", kind.label(), fmt_bytes(*size)))
+                                    .small()
+                                    .color(FG_DIM),
+                            );
+                        }
+                        ui.label(
+                            RichText::new(format!("· total {}", fmt_bytes(session.total_bytes())))
+                                .small()
+                                .color(FG_DIM),
+                        );
+                    });
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.small_button("open").clicked() {
+                        open_path(&session.dir);
+                    }
+                });
+            });
+        });
+    ui.add_space(4.0);
+}
+
+fn pretty_name(name: &str) -> String {
+    // 2026-12-04_14-32-10 -> 2026-12-04 14:32:10
+    let s = name.replacen('_', " ", 1);
+    match s.split_once(' ') {
+        Some((date, time)) => format!("{date} {}", time.replace('-', ":")),
+        None => s,
+    }
+}
+
+fn open_path(path: &std::path::Path) {
+    // Best effort: Explorer on Windows, sensible defaults elsewhere.
+    #[cfg(target_os = "windows")]
+    let _ = Command::new("explorer").arg(path).spawn();
+    #[cfg(target_os = "macos")]
+    let _ = Command::new("open").arg(path).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let _ = Command::new("xdg-open").arg(path).spawn();
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn pretty_name_formats_timestamp() {
+        assert_eq!(super::pretty_name("2026-12-04_14-32-10"), "2026-12-04 14:32:10");
+    }
+}

@@ -4,3 +4,4 @@ tools/diarize/
 tools/models/
 __pycache__/
 *.pyc
+.pi/
