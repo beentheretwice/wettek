@@ -16,6 +16,8 @@ mod recorder;
 mod session;
 mod transcribe;
 mod transcript;
+mod ui_theme;
+mod vibe;
 mod writer;
 
 use std::path::PathBuf;
@@ -65,6 +67,26 @@ fn main() -> eframe::Result<()> {
         };
     }
 
+    if let Some(pos) = args.iter().position(|a| a == "--import-vibe") {
+        let src = args.get(pos + 1).map(PathBuf::from).unwrap_or_else(default_vibe_root);
+        let mut log = |l: String| println!("[import] {l}");
+        let dirs = vibe::scan_vibe_root(&src);
+        println!("[import] {} vibe session(s) in {}", dirs.len(), src.display());
+        let (mut imported, mut skipped, mut failed) = (0, 0, 0);
+        for d in &dirs {
+            match vibe::import_session(d, &root, &mut log) {
+                Ok(Some(_)) => imported += 1,
+                Ok(None) => skipped += 1,
+                Err(e) => {
+                    eprintln!("[import] FAILED {}: {e}", d.display());
+                    failed += 1;
+                }
+            }
+        }
+        println!("[import] done: {imported} imported, {skipped} skipped, {failed} failed");
+        std::process::exit(if failed > 0 { 1 } else { 0 });
+    }
+
     if let Some(pos) = args.iter().position(|a| a == "--selftest") {
         let secs = args
             .get(pos + 1)
@@ -81,7 +103,10 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "wettek",
         options,
-        Box::new(move |_cc| Ok(Box::new(app::WettekApp::new(root)))),
+        Box::new(move |cc| {
+            ui_theme::apply(&cc.egui_ctx);
+            Ok(Box::new(app::WettekApp::new(root)))
+        }),
     )
 }
 
@@ -90,6 +115,14 @@ fn egui_viewport() -> eframe::egui::ViewportBuilder {
         .with_inner_size([440.0, 620.0])
         .with_min_inner_size([380.0, 460.0])
         .with_title("wettek")
+}
+
+/// Default Vibe data root on this machine: %USERPROFILE%\vibe.
+fn default_vibe_root() -> PathBuf {
+    std::env::var("USERPROFILE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join("vibe")
 }
 
 fn arg_value(args: &[String], flag: &str) -> Option<String> {

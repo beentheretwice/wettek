@@ -63,6 +63,9 @@ pub struct SessionMeta {
     pub stopped_at: String,
     pub paused_s: f64,
     pub tracks: Vec<(TrackKind, TrackMeta)>,
+    /// Human-friendly name (e.g. imported Vibe session names). None = show date.
+    #[serde(default)]
+    pub title: Option<String>,
 }
 
 impl SessionMeta {
@@ -187,6 +190,7 @@ mod tests {
             started_at: "2026-12-04T14:00:00+01:00".into(),
             stopped_at: "2026-12-04T14:10:00+01:00".into(),
             paused_s: 3.5,
+            title: Some("Weekly sync".into()),
             tracks: vec![
                 (TrackKind::Mic, TrackMeta {
                     file: "mic.opus".into(),

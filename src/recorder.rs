@@ -277,6 +277,7 @@ impl Recorder {
                 stopped_at: chrono::Local::now().to_rfc3339(),
                 paused_s: self.paused_total.as_secs_f64(),
                 tracks,
+                title: None,
             };
             if let Err(e) = session::write_meta(&dir, &meta) {
                 let _ = self.events_tx.send(Event::Error(format!("writing meta.json: {e}")));

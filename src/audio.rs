@@ -301,13 +301,13 @@ fn downmix_into(interleaved: &[f32], channels: usize) -> Vec<f32> {
 
 /// Mono resampler to [`OUT_RATE`]. A no-op passthrough when the device already
 /// runs at 48 kHz (the common case), so the hot path costs nothing.
-struct MonoResampler {
+pub(crate) struct MonoResampler {
     inner: Option<Async<f32>>,
     chunk: usize,
 }
 
 impl MonoResampler {
-    fn new(in_rate: usize, out_rate: usize) -> Result<Self> {
+    pub(crate) fn new(in_rate: usize, out_rate: usize) -> Result<Self> {
         if in_rate == out_rate {
             return Ok(Self { inner: None, chunk: 0 });
         }
@@ -332,7 +332,7 @@ impl MonoResampler {
     }
 
     /// Resample every complete chunk available in `pending`, draining them.
-    fn process_complete(&mut self, pending: &mut Vec<f32>, out: &mut Vec<f32>) -> Result<()> {
+    pub(crate) fn process_complete(&mut self, pending: &mut Vec<f32>, out: &mut Vec<f32>) -> Result<()> {
         let Some(rs) = &mut self.inner else {
             out.append(pending);
             return Ok(());
@@ -349,8 +349,41 @@ impl MonoResampler {
         Ok(())
     }
 
+    /// Bulk-process a whole buffer in one call (O(n); used by imports —
+    /// `process_complete` is for small realtime chunks only).
+    pub(crate) fn process_all(&mut self, input: &[f32]) -> Result<Vec<f32>> {
+        let Some(rs) = &mut self.inner else {
+            return Ok(input.to_vec());
+        };
+        let mut out = Vec::with_capacity(input.len() * 3 + 4096);
+        let mut pos = 0;
+        while input.len() - pos >= self.chunk {
+            let bufs = [input[pos..pos + self.chunk].to_vec()];
+            let adapter = SequentialSliceOfVecs::new(&bufs, 1, self.chunk)
+                .map_err(|e| Error::Resample(e.to_string()))?;
+            let resampled = rs.process(&adapter, None)?;
+            out.extend_from_slice(&resampled.take_data());
+            pos += self.chunk;
+        }
+        if pos < input.len() {
+            let frames = input.len() - pos;
+            let bufs = [input[pos..].to_vec()];
+            let adapter = SequentialSliceOfVecs::new(&bufs, 1, frames)
+                .map_err(|e| Error::Resample(e.to_string()))?;
+            let indexing = Indexing {
+                input_offset: 0,
+                output_offset: 0,
+                partial_len: Some(frames),
+                active_channels_mask: None,
+            };
+            let resampled = rs.process(&adapter, Some(&indexing))?;
+            out.extend_from_slice(&resampled.take_data());
+        }
+        Ok(out)
+    }
+
     /// Push whatever is left through the resampler (end of stream).
-    fn flush(&mut self, pending: &mut Vec<f32>, out: &mut Vec<f32>) -> Result<()> {
+    pub(crate) fn flush(&mut self, pending: &mut Vec<f32>, out: &mut Vec<f32>) -> Result<()> {
         let Some(rs) = &mut self.inner else {
             out.append(pending);
             return Ok(());

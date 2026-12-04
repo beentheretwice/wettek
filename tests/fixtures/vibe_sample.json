@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "name": "Onboarding training v1",
+  "sourcePath": "C:\\vibe\\x\\audio.wav",
+  "createdAt": "2026-12-02T10:37:23.000Z",
+  "language": "auto",
+  "modelPath": "m.bin",
+  "audioFile": "audio.wav",
+  "segments": [
+    {"start": 880, "stop": 1071, "text": "Et sinon, toi, ça", "speaker": 0,
+     "words": [{"start": 883, "stop": 905, "text": " Et"}, {"start": 905, "stop": 982, "text": " sinon,"}]},
+    {"start": 1494, "stop": 1850, "text": "Je cherche maintenant.", "speaker": 1, "words": []},
+    {"start": 2000, "stop": 2500, "text": "Unlabeled line.", "words": []}
+  ],
+  "summary": "## Overview\n\nA test summary."
+}
