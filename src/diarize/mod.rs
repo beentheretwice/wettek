@@ -1,0 +1,278 @@
+//! In-process speaker diarization (no external executables — supply-chain
+//! policy): pyannote segmentation + CAMPPlus embeddings via ONNX Runtime
+//! (`ort`, a library), kaldi fbank (`knf-rs`), and our own clustering.
+//!
+//! `segment` and `cluster` are pure logic (fully unit-tested); this module is
+//! the thin shell that runs the two ONNX sessions and stitches the pipeline:
+//!
+//! samples(16k) -> 10 s windows -> powerset masks -> per-speaker regions
+//!   -> <=10 s chunks -> fbank -> CAMPPlus embedding -> clustering
+//!   -> Vec<SpeakerSpan> (+ assign_labels for transcript::merge)
+
+pub mod cluster;
+mod embed;
+mod fbank;
+pub mod segment;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use ort::session::Session;
+use ort::value::Tensor;
+
+use crate::error::{Error, Result};
+use crate::transcript::{Segment, SpeakerSpan};
+
+use segment::{FRAMES_PER_WINDOW, NUM_CLASSES, WINDOW_SAMPLES};
+
+/// Default agglomerative threshold (sherpa-onnx FastClustering default).
+pub const CLUSTER_THRESHOLD: f64 = 0.5;
+/// Regions longer than this are split so each embedding covers <= 10 s.
+const MAX_CHUNK_S: f64 = 10.0;
+
+/// Path of the ONNX Runtime shared library (a *library*, fetched by
+/// tools/get-models.ps1 from NuGet — no executables, per supply-chain policy).
+fn onnxruntime_dll() -> Result<PathBuf> {
+    let mut candidates = vec![PathBuf::from("tools").join("models").join("onnxruntime.dll")];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("onnxruntime.dll"));
+            candidates.push(dir.join("tools").join("models").join("onnxruntime.dll"));
+            candidates.push(dir.join("..").join("..").join("tools").join("models").join("onnxruntime.dll"));
+        }
+    }
+    candidates
+        .into_iter()
+        .find(|p| p.is_file())
+        .ok_or_else(|| Error::Device("onnxruntime.dll not found: run tools/get-models.ps1".into()))
+}
+
+fn onnx_env() -> Result<&'static ort::environment::Environment> {
+    static ENV: OnceLock<ort::environment::Environment> = OnceLock::new();
+    if let Some(env) = ENV.get() {
+        return Ok(env);
+    }
+    let dll = onnxruntime_dll()?;
+    let env = ort::init_from(&dll)
+        .map_err(|e| Error::Device(format!("load {}: {e}", dll.display())))?
+        .build()
+        .map_err(|e| Error::Device(format!("onnx env: {e}")))?;
+    // A racing initializer is harmless: the loser simply uses the winner's env.
+    Ok(ENV.get_or_init(|| env))
+}
+
+/// Locate tools/models next to the exe (installed) or in cwd (development).
+pub fn find_models_dir() -> Option<PathBuf> {
+    let mut candidates = vec![PathBuf::from("tools").join("models")];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("tools").join("models"));
+            candidates.push(dir.join("..").join("..").join("tools").join("models"));
+        }
+    }
+    candidates.into_iter().find(|d| {
+        d.join("pyannote-segmentation-3-0.onnx").is_file()
+            && d.join("3dspeaker_campplus_en.onnx").is_file()
+    })
+}
+
+pub fn models_present() -> bool {
+    find_models_dir().is_some()
+}
+
+pub struct Diarizer {
+    seg: Session,
+    emb: Session,
+}
+
+impl Diarizer {
+    pub fn load(models_dir: &Path) -> Result<Self> {
+        let env = onnx_env()?;
+        let seg = Session::builder(env)
+            .and_then(|mut b| b.commit_from_file(models_dir.join("pyannote-segmentation-3-0.onnx")))
+            .map_err(|e| Error::Device(format!("load segmentation model: {e}")))?;
+        let emb = Session::builder(env)
+            .and_then(|mut b| b.commit_from_file(models_dir.join("3dspeaker_campplus_en.onnx")))
+            .map_err(|e| Error::Device(format!("load embedding model: {e}")))?;
+        Ok(Self { seg, emb })
+    }
+
+    /// Diarize 16 kHz mono f32 samples. `num_speakers` forces a cluster count.
+    pub fn diarize(
+        &mut self,
+        samples: &[f32],
+        num_speakers: Option<usize>,
+        log: &mut dyn FnMut(String),
+    ) -> Result<Vec<SpeakerSpan>> {
+        if samples.is_empty() {
+            return Ok(Vec::new());
+        }
+        let total_s = samples.len() as f64 / segment::SAMPLE_RATE as f64;
+
+        // 1) Segmentation over 10 s windows.
+        let mut masks: Vec<u8> = Vec::new();
+        let n_windows = samples.len().div_ceil(WINDOW_SAMPLES);
+        for w in 0..n_windows {
+            let start = w * WINDOW_SAMPLES;
+            let end = (start + WINDOW_SAMPLES).min(samples.len());
+            let mut window = vec![0.0f32; WINDOW_SAMPLES];
+            window[..end - start].copy_from_slice(&samples[start..end]);
+            let logits = self.run_segmentation(&window)?;
+            let mut frame_masks = segment::decode_powerset(&logits)?;
+            debug_assert_eq!(frame_masks.len(), FRAMES_PER_WINDOW);
+            masks.append(&mut frame_masks);
+        }
+        // Trim frames past the real audio end.
+        let frame_dur = segment::frame_duration_s();
+        let valid_frames = (total_s / frame_dur).ceil() as usize;
+        masks.truncate(valid_frames.min(masks.len()));
+
+        // 2) Regions per local speaker.
+        let mut regions: Vec<(f64, f64)> = Vec::new();
+        for bit in 0..segment::LOCAL_SPEAKERS as u8 {
+            regions.extend(segment::mask_to_regions(
+                &masks,
+                bit,
+                segment::MIN_DURATION_ON_S,
+                segment::MIN_DURATION_OFF_S,
+                total_s,
+            ));
+        }
+        regions.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        if regions.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        // 3) Chunk long regions, embed each chunk.
+        let mut chunks: Vec<(f64, f64)> = Vec::new();
+        for (s, e) in regions {
+            let mut cs = s;
+            while e - cs > MAX_CHUNK_S {
+                chunks.push((cs, cs + MAX_CHUNK_S));
+                cs += MAX_CHUNK_S;
+            }
+            chunks.push((cs, e));
+        }
+        log(format!("embedding {} speech chunks…", chunks.len()));
+        let mut embeddings: Vec<Vec<f32>> = Vec::with_capacity(chunks.len());
+        let sr = segment::SAMPLE_RATE as f64;
+        for &(s, e) in &chunks {
+            let a = (s * sr) as usize;
+            let b = ((e * sr) as usize).min(samples.len());
+            embeddings.push(self.embed(&samples[a..b])?);
+        }
+
+        // 4) Cluster -> spans.
+        let labels = cluster::cluster(&embeddings, CLUSTER_THRESHOLD, num_speakers);
+        let mut spans: Vec<SpeakerSpan> = chunks
+            .iter()
+            .zip(labels.iter())
+            .map(|(&(start, end), &speaker)| SpeakerSpan { start, end, speaker })
+            .collect();
+        spans.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap_or(std::cmp::Ordering::Equal));
+        Ok(spans)
+    }
+
+    fn run_segmentation(&mut self, window: &[f32]) -> Result<Vec<f32>> {
+        debug_assert_eq!(window.len(), WINDOW_SAMPLES);
+        let input = Tensor::from_array((vec![1, 1, WINDOW_SAMPLES as i64], window.to_vec()))
+            .map_err(|e| Error::Device(format!("seg input: {e}")))?;
+        let outputs = self
+            .seg
+            .run(ort::inputs!["x" => input])
+            .map_err(|e| Error::Device(format!("segmentation run: {e}")))?;
+        let (_shape, data) = outputs["y"]
+            .try_extract_tensor::<f32>()
+            .map_err(|e| Error::Device(format!("seg output: {e}")))?;
+        Ok(data.to_vec())
+    }
+
+    fn embed(&mut self, samples: &[f32]) -> Result<Vec<f32>> {
+        let (rows, cols, flat) = embed::fbank_features(samples)?;
+        let input = Tensor::from_array((vec![1, rows as i64, cols as i64], flat))
+            .map_err(|e| Error::Device(format!("emb input: {e}")))?;
+        let outputs = self
+            .emb
+            .run(ort::inputs!["x" => input])
+            .map_err(|e| Error::Device(format!("embedding run: {e}")))?;
+        let (_shape, data) = outputs["embedding"]
+            .try_extract_tensor::<f32>()
+            .map_err(|e| Error::Device(format!("emb output: {e}")))?;
+        let mut v = data.to_vec();
+        embed::l2_normalize(&mut v);
+        Ok(v)
+    }
+}
+
+/// Cluster ids -> stable display names, numbered by first appearance.
+pub fn display_names(spans: &[SpeakerSpan]) -> HashMap<u32, String> {
+    let mut map = HashMap::new();
+    for s in spans {
+        let n = map.len() + 1;
+        map.entry(s.speaker).or_insert_with(|| format!("Speaker {n}"));
+    }
+    map
+}
+
+/// Label each ASR segment with the speaker whose span overlaps it most;
+/// "Them" when diarization has no coverage (e.g. music).
+pub fn assign_labels(segments: &[Segment], spans: &[SpeakerSpan]) -> Vec<String> {
+    let names = display_names(spans);
+    segments
+        .iter()
+        .map(|seg| {
+            let mut best: Option<(u32, f64)> = None;
+            for sp in spans {
+                let overlap = seg.end.min(sp.end) - seg.start.max(sp.start);
+                if overlap > 0.0 && best.map(|(_, b)| overlap > b).unwrap_or(true) {
+                    best = Some((sp.speaker, overlap));
+                }
+            }
+            match best {
+                Some((id, _)) => names[&id].clone(),
+                None => "Them".to_string(),
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seg(start: f64, end: f64) -> Segment {
+        Segment { start, end, text: "x".into(), words: vec![] }
+    }
+
+    #[test]
+    fn labels_by_max_overlap_and_stable_names() {
+        let spans = vec![
+            SpeakerSpan { start: 0.0, end: 5.0, speaker: 7 },
+            SpeakerSpan { start: 5.0, end: 9.0, speaker: 3 },
+            SpeakerSpan { start: 9.0, end: 12.0, speaker: 7 },
+        ];
+        let labels = assign_labels(&[seg(1.0, 4.0), seg(5.5, 8.0), seg(8.5, 11.0)], &spans);
+        assert_eq!(labels, vec!["Speaker 1", "Speaker 2", "Speaker 1"]);
+    }
+
+    #[test]
+    fn uncovered_segment_falls_back_to_them() {
+        let spans = vec![SpeakerSpan { start: 0.0, end: 2.0, speaker: 0 }];
+        assert_eq!(assign_labels(&[seg(10.0, 12.0)], &spans), vec!["Them"]);
+    }
+
+    /// Real model smoke test — needs tools/models/*.onnx (ignored by default).
+    #[test]
+    #[ignore]
+    fn models_load_and_diarize_silence() {
+        let dir = find_models_dir().expect("models missing: run tools/get-models.ps1");
+        let mut d = Diarizer::load(&dir).unwrap();
+        // 12 s of quiet noise -> should not crash; spans likely empty.
+        let samples: Vec<f32> = (0..16_000 * 12).map(|i| ((i * 7919) % 100) as f32 / 5000.0).collect();
+        let spans = d.diarize(&samples, None, &mut |_| {}).unwrap();
+        for s in &spans {
+            assert!(s.end > s.start && s.end <= 12.01);
+        }
+    }
+}

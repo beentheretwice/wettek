@@ -869,428 +869,79 @@ git commit -m "feat: transcribe button + status in session list"
 
 ---
 
-## Phase 2 — Diarization ("Them" → "Speaker 1..N")
+## Phase 2 — Diarization ("Them" -> "Speaker 1..N") — REVISED 2026-12-04
 
-### Task 7: Download sherpa-onnx + models, smoke test
+> **Revision reason:** company policy forbids downloading executables
+> (libraries and model data are allowed). The original prebuilt
+> sherpa-onnx-exe approach was replaced by **in-process Rust diarization**:
+> `ort` (ONNX Runtime bindings; build downloads the ONNX Runtime *library*,
+> owner-approved) + `knf-rs` (pure-Rust kaldi fbank) + our own powerset decode
+> and agglomerative clustering (pure, unit-testable — per AGENTS.md). Models
+> are the already-downloaded ONNX files (data). Reference constants (window
+> sizes, thresholds) come from reading sherpa-onnx source, not running it.
 
-**TDD scenario:** Trivial/env — verified by a smoke run with expected speaker count.
+### Task 7 (revised): Policy + deps + models-only fetch
 
-**Files:**
-- Create: `tools/get-diarization.ps1`
-
-**Step 1: Write the download script**
-
-```powershell
-# tools/get-diarization.ps1 — fetch sherpa-onnx + diarization models (one-time, ~60 MB)
-$ErrorActionPreference = "Stop"
-$root = Join-Path $PSScriptRoot "diarize"
-New-Item -ItemType Directory -Force $root | Out-Null
-
-$pkg = Join-Path $root "sherpa-onnx-v2.0.3-win-x64-static-MD-Release"
-if (-not (Test-Path (Join-Path $pkg "bin\sherpa-onnx-offline-speaker-diarization.exe"))) {
-    $tgz = Join-Path $root "sherpa.tar.bz2"
-    Invoke-WebRequest "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-v2.0.3-win-x64-static-MD-Release.tar.bz2" -OutFile $tgz
-    tar -xf $tgz -C $root
-    Remove-Item $tgz
-}
-
-$seg = Join-Path $root "sherpa-onnx-pyannote-segmentation-3-0"
-if (-not (Test-Path (Join-Path $seg "model.onnx"))) {
-    $tgz = Join-Path $root "seg.tar.bz2"
-    Invoke-WebRequest "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2" -OutFile $tgz
-    tar -xf $tgz -C $root
-    Remove-Item $tgz
-}
-
-$emb = Join-Path $root "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx"
-if (-not (Test-Path $emb)) {
-    Invoke-WebRequest "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx" -OutFile $emb
-}
-
-Write-Output "diarization tools ready in $root"
-```
-
-Run: `powershell -ExecutionPolicy Bypass -File tools/get-diarization.ps1`
-Expected: `diarization tools ready in …\tools\diarize`.
-
-**Step 2: Smoke test with two SAPI voices in ONE file**
-
-```bash
-powershell -Command "Add-Type -AssemblyName System.Speech; \$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; \$s.SetOutputToWaveFile('C:\Users\LPBM7659\AppData\Local\Temp\two.wav'); \$s.SelectVoice('Microsoft Zira Desktop'); \$s.Speak('First speaker talking now about the quarterly results and the roadmap.'); \$s.SelectVoice('Microsoft David Desktop'); \$s.Speak('Second speaker here, I disagree with the timeline and want more testing.'); \$s.SelectVoice('Microsoft Zira Desktop'); \$s.Speak('Fair point, let us schedule a follow up review next week.'); \$s.Dispose()"
-# sherpa wants 16 kHz mono PCM wav:
-ffmpeg -y -v error -i /c/Users/LPBM7659/AppData/Local/Temp/two.wav -ac 1 -ar 16000 -c:a pcm_s16le /c/Users/LPBM7659/AppData/Local/Temp/two16.wav
-D=tools/diarize
-"$D/sherpa-onnx-v2.0.3-win-x64-static-MD-Release/bin/sherpa-onnx-offline-speaker-diarization.exe" \
-  --segmentation-model="$D/sherpa-onnx-pyannote-segmentation-3-0/model.onnx" \
-  --embedding-model="$D/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx" \
-  /c/Users/LPBM7659/AppData/Local/Temp/two16.wav
-```
-Expected: log lines ending with segment lines of the form
-`0.0 -- 5.4 speaker_00` / `5.5 -- 9.8 speaker_01` … and `2 speakers` in the summary. **Capture the exact output format** (line syntax, speaker naming, any summary lines) — Task 8's parser fixture must match reality; if the format differs from `START -- END speaker_NN`, adjust the parser + fixture accordingly and note it in the commit message.
-
-**Step 3: Commit**
-
-```bash
-git add tools/get-diarization.ps1
-git commit -m "chore: sherpa-onnx diarization bootstrap script"
-```
-
----
-
-### Task 8: `src/diarize.rs` — run + parse + label assignment (TDD)
-
-**TDD scenario:** New feature — full TDD cycle on parsing + overlap assignment (fixture from Task 7's real output).
+**TDD scenario:** Trivial/env — verified by a Rust test that loads both models.
 
 **Files:**
-- Create: `src/diarize.rs`
-- Create: `tests/fixtures/diarize_sample.txt` (paste REAL output from Task 7 Step 2)
-- Modify: `src/main.rs` (`mod diarize;`)
+- Modify: `AGENTS.md` (no-downloaded-executables policy)
+- Delete: `tools/get-diarization.ps1`
+- Create: `tools/get-models.ps1` (models only, uses full path to System32 tar.exe)
+- Modify: `Cargo.toml` (add `ort`, `knf-rs`, `ndarray`)
 
-**Step 1: Failing tests**
+**Step 1:** AGENTS.md gains: "Never download executables (company policy).
+Libraries (crates, pip, DLLs via cargo build) and model/data files are OK."
 
-`src/diarize.rs`:
-```rust
-//! Speaker diarization via sherpa-onnx (pyannote segmentation + CAMPPlus
-//! embeddings + clustering, all CPU/ONNX, no cloud, no HF token).
+**Step 2:** move `tools/diarize/*.onnx` -> `tools/models/`; `get-models.ps1`
+downloads segmentation tar.bz2 + embedding onnx into `tools/models/` if absent.
 
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+**Step 3:** `cargo add ort knf-rs ndarray`; smoke test: unit test (ignored)
+that opens both ONNX sessions and prints input/output names+shapes; record
+the shapes in code comments (expected: segmentation in (1,1,160000) out
+(1,589,7); embedding in (1,T,80) out (1,192)).
 
-use crate::error::{Error, Result};
-use crate::transcript::{Segment, SpeakerSpan};
+**Step 4:** Commit "chore: policy + ort/knf-rs deps, models-only fetch".
 
-/// Parse sherpa-onnx-offline-speaker-diarization stdout.
-/// Real format (captured in tests/fixtures/diarize_sample.txt):
-///   `START -- END speaker_NN` per line, log lines interleaved.
-pub fn parse_output(text: &str) -> Vec<SpeakerSpan> {
-    let mut spans = Vec::new();
-    for line in text.lines() {
-        let line = line.trim();
-        let Some((times, spk)) = line.rsplit_once(" speaker_") else { continue };
-        let Some((start_s, end_s)) = times.rsplit_once(" -- ") else { continue };
-        let (Ok(start), Ok(end), Ok(speaker)) = (
-            start_s.trim().parse::<f64>(),
-            end_s.trim().parse::<f64>(),
-            spk.trim().parse::<u32>(),
-        ) else { continue };
-        spans.push(SpeakerSpan { start, end, speaker });
-    }
-    spans.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap_or(std::cmp::Ordering::Equal));
-    spans
-}
+### Task 8 (revised): `src/diarize/` — segmentation, embeddings, clustering (TDD)
 
-/// Cluster ids -> stable display names, numbered by first appearance.
-pub fn display_names(spans: &[SpeakerSpan]) -> std::collections::HashMap<u32, String> {
-    let mut map = std::collections::HashMap::new();
-    for s in spans {
-        let n = map.len() + 1;
-        map.entry(s.speaker).or_insert_with(|| format!("Speaker {n}"));
-    }
-    map
-}
-
-/// Label each segment with the speaker whose span overlaps it most.
-pub fn assign_labels(segments: &[Segment], spans: &[SpeakerSpan]) -> Vec<String> {
-    let names = display_names(spans);
-    segments
-        .iter()
-        .map(|seg| {
-            let mut best: Option<(u32, f64)> = None;
-            for sp in spans {
-                let overlap = seg.end.min(sp.end) - seg.start.max(sp.start);
-                if overlap > 0.0 && best.map(|(_, b)| overlap > b).unwrap_or(true) {
-                    best = Some((sp.speaker, overlap));
-                }
-            }
-            match best {
-                Some((id, _)) => names[&id].clone(),
-                None => "Them".to_string(), // no diarization coverage (e.g. music)
-            }
-        })
-        .collect()
-}
-```
-
-Remove the `#[allow(dead_code)]` from `SpeakerSpan` in `src/transcript.rs`.
-
-Tests (append `#[cfg(test)] mod tests` in `diarize.rs`):
-```rust
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_real_sherpa_output() {
-        let text = include_str!("../tests/fixtures/diarize_sample.txt");
-        let spans = parse_output(text);
-        assert!(spans.len() >= 3, "expected >=3 spans, got {}", spans.len());
-        assert!(spans.windows(2).all(|w| w[0].start <= w[1].start));
-        assert!(spans.iter().all(|s| s.end > s.start));
-    }
-
-    fn seg(start: f64, end: f64) -> Segment {
-        Segment { start, end, text: "x".into(), words: vec![] }
-    }
-
-    #[test]
-    fn labels_by_max_overlap_and_stable_names() {
-        let spans = vec![
-            SpeakerSpan { start: 0.0, end: 5.0, speaker: 7 },
-            SpeakerSpan { start: 5.0, end: 9.0, speaker: 3 },
-            SpeakerSpan { start: 9.0, end: 12.0, speaker: 7 },
-        ];
-        let labels = assign_labels(&[seg(1.0, 4.0), seg(5.5, 8.0), seg(8.5, 11.0)], &spans);
-        // first appearance order: cluster 7 -> "Speaker 1", cluster 3 -> "Speaker 2"
-        assert_eq!(labels, vec!["Speaker 1", "Speaker 2", "Speaker 1"]);
-    }
-
-    #[test]
-    fn uncovered_segment_falls_back_to_them() {
-        let spans = vec![SpeakerSpan { start: 0.0, end: 2.0, speaker: 0 }];
-        let labels = assign_labels(&[seg(10.0, 12.0)], &spans);
-        assert_eq!(labels, vec!["Them"]);
-    }
-}
-```
-
-`tests/fixtures/diarize_sample.txt`: paste the actual stdout from Task 7 Step 2 (must contain ≥3 `START -- END speaker_NN` lines).
-
-Run: `cargo test diarize 2>&1 | tail -5`
-Expected: FAIL — fixture missing (create it), then PASS after pasting real output.
-
-**Step 2: Runner function**
-
-Append to `src/diarize.rs`:
-```rust
-/// Paths of the sherpa-onnx install (see tools/get-diarization.ps1).
-pub struct DiarizeTools {
-    pub exe: PathBuf,
-    pub segmentation_model: PathBuf,
-    pub embedding_model: PathBuf,
-}
-
-pub fn find_tools() -> Option<DiarizeTools> {
-    let mut roots = vec![PathBuf::from("tools").join("diarize")];
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            roots.push(dir.join("tools").join("diarize"));
-            roots.push(dir.join("..").join("..").join("tools").join("diarize"));
-        }
-    }
-    for root in roots {
-        let pkg = root.join("sherpa-onnx-v2.0.3-win-x64-static-MD-Release");
-        let tools = DiarizeTools {
-            exe: pkg.join("bin").join("sherpa-onnx-offline-speaker-diarization.exe"),
-            segmentation_model: root.join("sherpa-onnx-pyannote-segmentation-3-0").join("model.onnx"),
-            embedding_model: root.join("3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx"),
-        };
-        if tools.exe.is_file() && tools.segmentation_model.is_file() && tools.embedding_model.is_file() {
-            return Some(tools);
-        }
-    }
-    None
-}
-
-/// Diarize one audio file (any ffmpeg-readable format) -> speaker spans.
-pub fn diarize(tools: &DiarizeTools, audio: &Path, work: &Path, log: &mut dyn FnMut(String)) -> Result<Vec<SpeakerSpan>> {
-    // sherpa wants 16 kHz mono PCM wav.
-    let wav = work.join(format!("{}.diarize.wav", audio.file_stem().unwrap_or_default().to_string_lossy()));
-    let st = Command::new("ffmpeg")
-        .args(["-y", "-v", "error", "-i"]).arg(audio)
-        .args(["-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le"]).arg(&wav)
-        .status()
-        .map_err(|e| Error::Device(format!("ffmpeg not runnable: {e}")))?;
-    if !st.success() {
-        return Err(Error::Device(format!("ffmpeg failed converting {}", audio.display())));
-    }
-    log("diarizing system track…".into());
-    let out = Command::new(&tools.exe)
-        .arg(format!("--segmentation-model={}", tools.segmentation_model.display()))
-        .arg(format!("--embedding-model={}", tools.embedding_model.display()))
-        .arg(&wav)
-        .stdout(Stdio::piped()).stderr(Stdio::null())
-        .output()
-        .map_err(|e| Error::Device(format!("diarization exe not runnable: {e}")))?;
-    let _ = std::fs::remove_file(&wav);
-    if !out.status.success() {
-        return Err(Error::Device(format!("diarization failed (status {})", out.status)));
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let spans = parse_output(&text);
-    if spans.is_empty() {
-        return Err(Error::Device(format!("diarization produced no spans; raw output:\n{text}")));
-    }
-    Ok(spans)
-}
-```
-
-Add `mod diarize;` to `src/main.rs`.
-
-**Step 3: Run tests**
-
-Run: `cargo test 2>&1 | tail -4`
-Expected: all green (17 unit tests + 5 transcript + 3 diarize = 20+).
-
-**Step 4: Commit**
-
-```bash
-git add src/diarize.rs src/transcript.rs src/main.rs tests/fixtures/diarize_sample.txt
-git commit -m "feat: sherpa-onnx diarization runner + overlap label assignment"
-```
-
----
-
-### Task 9: Wire diarization into `--transcribe` + GUI + e2e
-
-**TDD scenario:** Integration — e2e extension of the Task 5 test.
+**TDD scenario:** New feature — full TDD on all pure parts (decode, spans,
+clustering) with synthetic tensors; ONNX runner covered by ignored tests.
 
 **Files:**
-- Modify: `src/main.rs` (CLI flag `--diarize`)
-- Modify: `src/transcribe.rs` (accept labels — already parameterized; add convenience wrapper)
-- Modify: `src/app.rs` (pass labels when tools present)
-- Modify: `tests/e2e_transcribe.rs` (two-voice system track case)
+- Create: `src/diarize/mod.rs` (pipeline: samples -> Vec<SpeakerSpan>)
+- Create: `src/diarize/segment.rs` (powerset decode, frame activity -> spans)
+- Create: `src/diarize/embed.rs` (fbank via knf-rs + CAMPPlus via ort)
+- Create: `src/diarize/cluster.rs` (agglomerative, cosine, threshold)
 
-**Step 1: Orchestration helper in `src/transcribe.rs`**
+Pipeline (constants verified against sherpa-onnx source, cited in comments):
+1. 16 kHz mono f32 in 10 s windows (160_000 samples, zero-pad tail).
+2. Segmentation ONNX -> per window (589, 7) logits; argmax; powerset classes
+   for max 3 local speakers: [none, s0, s1, s2, s0+s1, s0+s2, s1+s2]
+   -> per-frame active-speaker mask. Frame duration = 10 s / 589.
+3. Per local speaker, group contiguous active frames into regions
+   (min region 0.3 s; split regions > 10 s into <= 10 s chunks).
+4. Per region chunk: knf-rs fbank (80-dim, 16 kHz, 25 ms/10 ms, dither 0)
+   -> CAMPPlus -> L2-normalized embedding.
+5. Agglomerative clustering (average linkage, cosine distance, merge while
+   dist <= threshold, default ~0.5 per sherpa source; optional forced K).
+   Cluster ids -> "Speaker N" by first appearance.
+6. Emit `SpeakerSpan`s + `assign_labels(segments, spans)` (max overlap) for
+   `transcript::merge`.
 
-```rust
-/// Full pipeline for one session: diarize system track (if tools available
-/// and not disabled), transcribe both tracks, merge, write outputs.
-pub fn transcribe_session_auto(
-    dir: &Path,
-    opts: &TranscribeOptions,
-    diarize_enabled: bool,
-    log: &mut dyn FnMut(String),
-) -> Result<(PathBuf, PathBuf)> {
-    let labels = if diarize_enabled {
-        match crate::diarize::find_tools() {
-            Some(tools) => {
-                let work = dir.join(".work");
-                std::fs::create_dir_all(&work)?;
-                let sys_audio = dir.join(TrackKind::System.file_name());
-                if sys_audio.is_file() {
-                    let spans = crate::diarize::diarize(&tools, &sys_audio, &work, log)?;
-                    // Label the ASR segments AFTER transcription -> do it inside:
-                    // we return spans; caller path below re-runs merge with labels.
-                    Some(spans)
-                } else { None }
-            }
-            None => {
-                log("diarization tools not installed (tools/get-diarization.ps1); using Them".into());
-                None
-            }
-        }
-    } else { None };
+Unit tests: powerset decode on synthetic logits; span building incl. gaps;
+clustering recovers 2 synthetic blobs and respects threshold; name stability;
+assign_labels max-overlap. Ignored tests: real model load + shapes.
 
-    // If we have spans, we must assign labels to system ASR segments, which
-    // requires the ASR JSON first. transcribe_session owns ASR; give it a
-    // post-parse hook via labels computed here only when spans exist:
-    match labels {
-        None => transcribe_session(dir, opts, None, log),
-        Some(spans) => {
-            // run ASR first without labels, then re-label and rewrite outputs
-            let (md, json) = transcribe_session(dir, opts, None, log)?;
-            let raw = std::fs::read_to_string(&json)?;
-            let tf: serde_json::Value = serde_json::from_str(&raw)
-                .map_err(|e| Error::Device(format!("re-read transcript json: {e}")))?;
-            let _ = tf; // labels are applied properly below via re-merge
-            // Re-parse system ASR output and re-merge with labels:
-            let sys_json_path = dir.join(".work").join("system.json");
-            let sys = transcript::parse_track_json(&std::fs::read_to_string(&sys_json_path)?)?;
-            let names = crate::diarize::assign_labels(&sys.segments, &spans);
-            let meta_raw = std::fs::read_to_string(dir.join("meta.json"))?;
-            let meta: SessionMeta = serde_json::from_str(&meta_raw)
-                .map_err(|e| Error::Device(format!("corrupt meta.json: {e}")))?;
-            let mic_json_path = dir.join(".work").join("mic.json");
-            let mic = if mic_json_path.is_file() {
-                transcript::parse_track_json(&std::fs::read_to_string(&mic_json_path)?)?
-            } else {
-                transcript::TrackTranscript { language: String::new(), segments: Vec::new() }
-            };
-            let offset = |k: TrackKind| -> f64 {
-                meta.track(k).map(|t| t.start_offset_ms as f64 / 1000.0).unwrap_or(0.0)
-            };
-            let merged = transcript::merge(&mic, offset(TrackKind::Mic), &sys, offset(TrackKind::System), Some(&names));
-            let title = format!("Session {}", dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
-            std::fs::write(&md, transcript::render_markdown(&merged, &title))?;
-            let tf = TranscriptFile { session: title, model: opts.model.clone(), utterances: merged };
-            std::fs::write(&json, serde_json::to_string_pretty(&tf).map_err(|e| Error::Device(e.to_string()))?)?;
-            Ok((md, json))
-        }
-    }
-}
-```
-(Yes this re-reads its own outputs — deliberately simple; the double merge is cheap and keeps `transcribe_session` untouched. Add `use crate::session::TrackKind;` is already imported.)
+### Task 9 (revised): Wire into `--transcribe` + GUI + e2e
 
-**Step 2: CLI + GUI**
+As original Task 9, but: `diarize_enabled` checks `diarize::models_present()`
+(tools/models/*.onnx); the system track is decoded to 16 kHz mono f32 via
+ffmpeg to a temp wav (ffmpeg is a pre-installed app on this machine, not
+something we download), samples read with `hound`, then
+`diarize::diarize_samples()` runs in-process. e2e unchanged: two SAPI voices
+in the system track -> Speaker 1 + Speaker 2 in transcript.md.
 
-`src/main.rs` — in the `--transcribe` block, replace the `transcribe_session(...)` call with:
-```rust
-        let diarize_enabled = !args.iter().any(|a| a == "--no-diarize");
-        return match transcribe::transcribe_session_auto(std::path::Path::new(dir), &opts, diarize_enabled, &mut log) {
-```
-
-`src/app.rs` — in `start_transcribe`, call `transcribe_session_auto(&dir, &opts, true, &mut log)`.
-
-**Step 3: e2e — two voices in the SYSTEM track**
-
-Append to `tests/e2e_transcribe.rs`:
-```rust
-#[test]
-#[ignore]
-fn diarizes_two_speakers_in_system_track() {
-    if super::tools_missing() { eprintln!("diarization tools missing, skipping"); return; }
-    let root = std::env::temp_dir().join(format!("wettek-e2e-dia-{}", std::process::id()));
-    let dir = root.join("2026-12-04_13-00-00");
-    fs::create_dir_all(&dir).unwrap();
-
-    // system track: Zira, then David, then Zira (one continuous file)
-    let sys_wav = root.join("sys.wav");
-    let script = "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; \
-        $s.SetOutputToWaveFile('OUT'); \
-        $s.SelectVoice('Microsoft Zira Desktop'); $s.Speak('First speaker talking now about the quarterly results and the roadmap.'); \
-        $s.SelectVoice('Microsoft David Desktop'); $s.Speak('Second speaker here, I disagree with the timeline and want more testing.'); \
-        $s.SelectVoice('Microsoft Zira Desktop'); $s.Speak('Fair point, let us schedule a follow up review next week.'); $s.Dispose()";
-    ps(&script.replace("OUT", &sys_wav.display().to_string()));
-    to_opus(&sys_wav, &dir.join("system.opus"));
-    // silent-ish mic track so meta has both
-    to_opus(&sys_wav, &dir.join("mic.opus")); // content irrelevant for this test
-    fs::write(dir.join("meta.json"), r#"{"app":"wettek-test","started_at":"2026-12-04T13:00:00+00:00","stopped_at":"2026-12-04T13:00:30+00:00","paused_s":0.0,
-        "tracks":[["system",{"file":"system.opus","device":"sapi","duration_s":20.0,"bytes":1,"sample_rate":48000,"bitrate_bps":48000,"dropped_chunks":0,"start_offset_ms":0}]]}"#).unwrap();
-
-    let status = Command::new(env!("CARGO_BIN_EXE_wettek"))
-        .arg("--transcribe").arg(&dir).arg("--model").arg("small")
-        .status().expect("run wettek");
-    assert!(status.success());
-
-    let md = fs::read_to_string(dir.join("transcript.md")).unwrap();
-    assert!(md.contains("Speaker 1"), "no Speaker 1:\n{md}");
-    assert!(md.contains("Speaker 2"), "no Speaker 2:\n{md}");
-    fs::remove_dir_all(&root).ok();
-}
-```
-Add helper at top of the file:
-```rust
-fn tools_missing() -> bool {
-    !Path::new("tools/diarize/sherpa-onnx-v2.0.3-win-x64-static-MD-Release/bin/sherpa-onnx-offline-speaker-diarization.exe").is_file()
-}
-```
-(also change `fn ps`/`fn synth`/`fn to_opus` visibility: prefix with `pub(crate)` or duplicate — simplest: keep them private and put both tests in the same file, no `super::` needed; drop the `super::` prefix accordingly.)
-
-Run: `cargo test --test e2e_transcribe -- --ignored --nocapture 2>&1 | tail -8`
-Expected: both e2e tests pass; the diarization one shows `Speaker 1` and `Speaker 2` lines (SAPI Zira vs David are acoustically distinct; if clustering merges them, raise `--clustering-threshold`? No — lower it, e.g. `--clustering.threshold=0.5`, in `diarize()`; re-run. Record any threshold change in the commit message).
-
-**Step 4: Real-world check**
-
-Run on the user's real session: `./target/debug/wettek.exe --transcribe recordings/2026-12-04_15-21-12` → open `transcript.md`, verify Me/Them/Speaker labels look sane.
-
-**Step 5: Commit**
-
-```bash
-git add src/transcribe.rs src/main.rs src/app.rs tests/e2e_transcribe.rs
-git commit -m "feat: speaker diarization in transcribe pipeline (Speaker 1..N)"
-```
-
----
 
 ### Task 10: Docs + final validation + merge
 

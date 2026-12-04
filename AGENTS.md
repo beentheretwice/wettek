@@ -16,6 +16,21 @@ These are decided. Don't re-litigate them in reviews or plans; follow them.
   `transcript`/`diarize`(parse/assign)=pure logic · `transcribe`/`diarize`
   (runners)=external process orchestration · `app`=rendering glue only.
 
+## Supply-chain policy (company, 2026-12-04)
+
+**Never download executables.** Libraries are OK: crates.io crates, pip
+packages, native *libraries* fetched by the build (e.g. ONNX Runtime DLL via
+`ort`), and model/data files (ONNX, ggml). If a tool only ships as an exe,
+find its library form or reimplement the piece in Rust.
+
+## Rust-first rule (owner directive 2026-12-04)
+
+The product is a Rust project. A non-Rust component is allowed ONLY when it is
+demonstrably best-in-class for its job (today: faster-whisper for local ASR,
+sherpa-onnx binaries for diarization) — and always behind a process boundary
+(audio in → files out), never linked into the app. Anything that can be Rust
+without a quality/feasibility loss IS Rust.
+
 ## Dependency rule (DIP) — without trait-object ceremony
 
 - Seams are **channels, process boundaries, and pure functions** — not
