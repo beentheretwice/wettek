@@ -26,7 +26,13 @@ def main() -> int:
     if args.prompt_file:
         try:
             with open(args.prompt_file, encoding="utf-8") as f:
-                prompt = f.read().strip() or None
+                # '#' comment lines and blanks are for humans; join the rest.
+                terms = [
+                    line.strip().rstrip(",")
+                    for line in f
+                    if line.strip() and not line.lstrip().startswith("#")
+                ]
+                prompt = ", ".join(t for t in terms if t) or None
         except OSError:
             prompt = None
 
