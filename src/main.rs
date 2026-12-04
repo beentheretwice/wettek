@@ -11,6 +11,7 @@
 mod app;
 mod audio;
 mod diarize;
+mod proc;
 mod error;
 mod recorder;
 mod session;
@@ -52,6 +53,7 @@ fn main() -> eframe::Result<()> {
         let opts = transcribe::TranscribeOptions {
             model: arg_value(&args, "--model").unwrap_or_else(|| "small".into()),
             language: arg_value(&args, "--language"),
+            ..Default::default()
         };
         let mut log = |l: String| eprintln!("[transcribe] {l}");
         let diarize_enabled = !args.iter().any(|a| a == "--no-diarize");

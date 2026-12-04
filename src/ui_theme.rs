@@ -11,7 +11,12 @@ pub const SEPARATOR: Color32 = Color32::from_rgb(0x3A, 0x3A, 0x3C);
 pub const LABEL: Color32 = Color32::WHITE;
 pub const LABEL_SECONDARY: Color32 = Color32::from_rgba_premultiplied(235, 235, 245, 153);
 pub const ACCENT: Color32 = Color32::from_rgb(0x0A, 0x84, 0xFF);
-pub const RED: Color32 = Color32::from_rgb(0xFF, 0x45, 0x3A);
+/// Text-level accent: Apple system blue fails AA on cards (3.8:1); this
+/// lighter variant reaches 4.9:1 on cards / 6.0:1 on the window.
+pub const ACCENT_TEXT: Color32 = Color32::from_rgb(0x40, 0x9C, 0xFF);
+/// Apple's #FF453A fails AA as text on cards (4.1:1); this lighter red
+/// reaches 5.0:1 while staying in the same family.
+pub const RED: Color32 = Color32::from_rgb(0xFF, 0x6B, 0x61);
 pub const GREEN: Color32 = Color32::from_rgb(0x30, 0xD1, 0x58);
 pub const AMBER: Color32 = Color32::from_rgb(0xFF, 0xD6, 0x0A);
 
@@ -25,7 +30,58 @@ pub const T_FOOTNOTE: f32 = 11.5;
 pub const R_CARD: u8 = 10;
 pub const R_BUTTON: u8 = 8;
 
+/// WCAG relative luminance of a color (sRGB, 0..=1).
+pub fn relative_luminance(c: Color32) -> f64 {
+    let f = |v: u8| {
+        let s = v as f64 / 255.0;
+        if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * f(c.r()) + 0.7152 * f(c.g()) + 0.0722 * f(c.b())
+}
+
+/// WCAG contrast ratio between two opaque colors (1..=21).
+pub fn contrast_ratio(a: Color32, b: Color32) -> f64 {
+    let (la, lb) = (relative_luminance(a), relative_luminance(b));
+    let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// Alpha-blend `fg` over `bg` (what the eye actually sees for translucent text).
+pub fn blend_over(fg: Color32, bg: Color32) -> Color32 {
+    let a = fg.a() as f64 / 255.0;
+    let ch = |f: u8, b: u8| (f as f64 * a + b as f64 * (1.0 - a)).round() as u8;
+    Color32::from_rgb(ch(fg.r(), bg.r()), ch(fg.g(), bg.g()), ch(fg.b(), bg.b()))
+}
+
+/// Load Segoe UI (the Windows system face — Apple's SF analog here) with a
+/// real bold; fall back to egui defaults when missing. HIG: system typeface.
+fn load_system_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    let load = |path: &str| std::fs::read(path).ok();
+    if let Some(regular) = load(r"C:\Windows\Fonts\segoeui.ttf") {
+        fonts
+            .font_data
+            .insert("segoe".into(), egui::FontData::from_owned(regular).into());
+        fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "segoe".into());
+    }
+    if let Some(bold) = load(r"C:\Windows\Fonts\segoeuib.ttf") {
+        fonts
+            .font_data
+            .insert("segoe-bold".into(), egui::FontData::from_owned(bold).into());
+        fonts
+            .families
+            .insert(egui::FontFamily::Name("Bold".into()), vec!["segoe-bold".into()]);
+    }
+    ctx.set_fonts(fonts);
+}
+
+/// Font id for real-bold text (falls back to proportional if not loaded).
+pub fn bold(size: f32) -> egui::FontId {
+    egui::FontId::new(size, egui::FontFamily::Name("Bold".into()))
+}
+
 pub fn apply(ctx: &egui::Context) {
+    load_system_fonts(ctx);
     let mut v = egui::Visuals::dark();
     v.window_fill = BG_WINDOW;
     v.panel_fill = BG_WINDOW;
@@ -80,6 +136,38 @@ mod tests {
     fn speaker_color_is_stable() {
         assert_eq!(speaker_color("Speaker 1"), speaker_color("Speaker 1"));
         assert_eq!(speaker_color("Me"), speaker_color("Me"));
+    }
+
+    /// Apple HIG / WCAG AA: text must reach 4.5:1 on its background.
+    #[test]
+    fn text_tokens_meet_aa_contrast() {
+        for bg in [BG_WINDOW, BG_CARD] {
+            assert!(
+                contrast_ratio(LABEL, bg) >= 4.5,
+                "LABEL on {bg:?}: {:.2}",
+                contrast_ratio(LABEL, bg)
+            );
+            let secondary = blend_over(LABEL_SECONDARY, bg);
+            assert!(
+                contrast_ratio(secondary, bg) >= 4.5,
+                "LABEL_SECONDARY on {bg:?}: {:.2}",
+                contrast_ratio(secondary, bg)
+            );
+            for accent in [ACCENT_TEXT, RED, GREEN, AMBER] {
+                // (ACCENT itself is fills-only, exempt as non-text)
+                assert!(
+                    contrast_ratio(accent, bg) >= 4.5,
+                    "accent {accent:?} on {bg:?}: {:.2}",
+                    contrast_ratio(accent, bg)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn contrast_math_is_sane() {
+        assert!((contrast_ratio(Color32::WHITE, Color32::BLACK) - 21.0).abs() < 0.1);
+        assert!((contrast_ratio(Color32::WHITE, Color32::WHITE) - 1.0).abs() < 0.01);
     }
 
     #[test]
