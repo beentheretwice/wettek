@@ -96,6 +96,16 @@ pub struct WettekApp {
 
     settings: crate::settings::Settings,
     show_settings: bool,
+
+    // Search + filters (library level)
+    query: String,
+    filters: crate::search::Filters,
+    content_index: Option<std::sync::Arc<crate::search::ContentIndex>>,
+    content_hits: Vec<(PathBuf, usize)>,
+    index_building: bool,
+    index_rx: std::sync::mpsc::Receiver<std::sync::Arc<crate::search::ContentIndex>>,
+    index_tx: std::sync::mpsc::Sender<std::sync::Arc<crate::search::ContentIndex>>,
+    find_query: String,
     sum_status: HashMap<PathBuf, String>,
     sum_done_rx: std::sync::mpsc::Receiver<(PathBuf, Result<std::path::PathBuf, String>)>,
     sum_done_tx: std::sync::mpsc::Sender<(PathBuf, Result<std::path::PathBuf, String>)>,
@@ -114,6 +124,7 @@ impl WettekApp {
         let (itx, irx) = std::sync::mpsc::channel();
         let (ptx, prx) = std::sync::mpsc::channel();
         let (stx, srx) = std::sync::mpsc::channel();
+        let (itx2, irx2) = std::sync::mpsc::channel();
         Self {
             recorder,
             root,
@@ -138,6 +149,14 @@ impl WettekApp {
             copied_at: None,
             settings: crate::settings::Settings::load(),
             show_settings: false,
+            query: String::new(),
+            filters: crate::search::Filters::default(),
+            content_index: None,
+            content_hits: Vec::new(),
+            index_building: false,
+            index_rx: irx2,
+            index_tx: itx2,
+            find_query: String::new(),
             sum_status: HashMap::new(),
             sum_done_rx: srx,
             sum_done_tx: stx,
@@ -227,14 +246,20 @@ impl WettekApp {
     }
 
     fn handle_events(&mut self) {
+        while let Ok(index) = self.index_rx.try_recv() {
+            self.index_building = false;
+            self.content_index = Some(index);
+            self.refresh_content_hits();
+        }
         while let Ok((dir, result)) = self.sum_done_rx.try_recv() {
             self.sum_status.remove(&dir);
             match result {
                 Ok(_) => {
                     // Refresh the open detail view so the summary card appears.
                     if matches!(&self.view, View::Detail(d) if d.dir == dir) {
-                        self.open_detail(dir);
+                        self.open_detail(dir.clone());
                     }
+                    self.invalidate_index();
                 }
                 Err(e) => self.banner = Some(format!("summarize failed: {e}")),
             }
@@ -246,6 +271,7 @@ impl WettekApp {
                     self.banner =
                         Some(format!("vibe import: {imported} imported, {skipped} already there"));
                     self.sessions = scan_sessions(&self.root);
+                    self.invalidate_index();
                 }
                 Err(e) => self.banner = Some(format!("vibe import failed: {e}")),
             }
@@ -299,6 +325,7 @@ impl WettekApp {
                     self.progress.clear();
                     self.active_devices.clear();
                     self.sessions = scan_sessions(&self.root);
+                    self.invalidate_index();
                 }
             }
         }
@@ -541,6 +568,38 @@ impl WettekApp {
         }
         ui.add_space(8.0);
 
+        // Find-in-transcript: instant filter + highlight (researched must-have:
+        // keyword search that jumps straight to the moment).
+        let find_terms = crate::search::split_terms(&self.find_query);
+        let lines: Vec<(String, String)> = data
+            .utterances
+            .iter()
+            .map(|u| (u.speaker.clone(), u.text.clone()))
+            .collect();
+        let matches = crate::search::find_utterance_matches(&lines, &find_terms);
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.find_query)
+                    .desired_width(160.0)
+                    .hint_text("find in transcript"),
+            );
+            if !find_terms.is_empty() {
+                ui.label(
+                    RichText::new(format!(
+                        "{} match{}",
+                        matches.len(),
+                        if matches.len() == 1 { "" } else { "es" }
+                    ))
+                    .small()
+                    .color(FG_DIM),
+                );
+                if ui.small_button("clear").clicked() {
+                    self.find_query.clear();
+                }
+            }
+        });
+        ui.add_space(4.0);
+
         ScrollArea::vertical()
             .auto_shrink([false, false])
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
@@ -571,7 +630,10 @@ impl WettekApp {
                         .italics(),
                 );
             }
-            for u in &data.utterances {
+            for (i, u) in data.utterances.iter().enumerate() {
+                if !find_terms.is_empty() && !matches.contains(&i) {
+                    continue;
+                }
                 let row = ui
                     .scope(|ui| {
                         ui.horizontal(|ui| {
@@ -588,7 +650,7 @@ impl WettekApp {
                                     .color(theme::speaker_color(&u.speaker)),
                             );
                         });
-                        ui.label(RichText::new(&u.text).size(theme::T_BODY));
+                        highlighted_text(ui, &u.text, &find_terms);
                     })
                     .response;
                 let (text, stamp, speaker) =
@@ -607,6 +669,68 @@ impl WettekApp {
             }
         });
         back
+    }
+
+    fn invalidate_index(&mut self) {
+        self.content_index = None;
+        self.content_hits.clear();
+        self.index_building = false;
+    }
+
+    /// Recompute content-search hits from the (already built) index.
+    fn refresh_content_hits(&mut self) {
+        let terms = crate::search::split_terms(&self.query);
+        self.content_hits = self
+            .content_index
+            .as_ref()
+            .map(|idx| crate::search::search_content(idx, &terms))
+            .unwrap_or_default();
+    }
+
+    /// Build the transcript+summary text index on a background thread (once).
+    fn ensure_index(&mut self) {
+        if self.content_index.is_some() || self.index_building {
+            return;
+        }
+        self.index_building = true;
+        let tx = self.index_tx.clone();
+        let root = self.root.clone();
+        std::thread::spawn(move || {
+            let mut index = crate::search::ContentIndex::new();
+            if let Ok(rd) = std::fs::read_dir(&root) {
+                for entry in rd.flatten() {
+                    let dir = entry.path();
+                    if !dir.is_dir() {
+                        continue;
+                    }
+                    let mut text = String::new();
+                    for name in ["transcript.md", "summary.md"] {
+                        if let Ok(t) = std::fs::read_to_string(dir.join(name)) {
+                            text.push_str(&t.to_lowercase());
+                            text.push('\n');
+                        }
+                    }
+                    if !text.is_empty() {
+                        index.insert(dir, text);
+                    }
+                }
+            }
+            let _ = tx.send(std::sync::Arc::new(index));
+        });
+    }
+
+    /// Should this session row be visible under the current query + filters?
+    fn session_visible(&self, session: &Session) -> bool {
+        let terms = crate::search::split_terms(&self.query);
+        if !crate::search::title_matches(session, &terms) {
+            return false;
+        }
+        crate::search::matches_filters(
+            session.meta.as_ref(),
+            session.dir.join("transcript.md").is_file(),
+            session.dir.join("summary.md").is_file(),
+            &self.filters,
+        )
     }
 
     /// Long-running tasks: progress, pause/resume, cancel (B2 task center).
@@ -695,7 +819,72 @@ impl WettekApp {
         ui.add_space(12.0);
     }
 
+    fn search_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.query)
+                    .desired_width(170.0)
+                    .hint_text("search titles or \"term + term\""),
+            );
+            // Common filters as toggle chips.
+            let chip = |ui: &mut egui::Ui, on: bool, label: &str| {
+                let text = RichText::new(label).size(theme::T_FOOTNOTE);
+                let btn = if on {
+                    egui::Button::new(text.color(theme::ACCENT_TEXT))
+                } else {
+                    egui::Button::new(text.color(FG_DIM))
+                };
+                ui.add(btn.corner_radius(20.0)).clicked()
+            };
+            if chip(ui, self.filters.transcribed, "transcribed") {
+                self.filters.transcribed = !self.filters.transcribed;
+            }
+            if chip(ui, self.filters.summarized, "summarized") {
+                self.filters.summarized = !self.filters.summarized;
+            }
+            if chip(ui, self.filters.imported, "imported") {
+                self.filters.imported = !self.filters.imported;
+            }
+        });
+        // Content search (transcripts + summaries) once the query is concrete.
+        let terms = crate::search::split_terms(&self.query);
+        if terms.join(" ").len() >= 2 {
+            if self.content_index.is_none() && !self.index_building {
+                self.ensure_index();
+            }
+            self.refresh_content_hits();
+            if !self.content_hits.is_empty() {
+                ui.add_space(2.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new("in transcripts:")
+                            .small()
+                            .color(FG_DIM),
+                    );
+                    for (dir, count) in self.content_hits.clone().into_iter().take(8) {
+                        let name = dir
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default();
+                        let label = format!("{name} ({count})");
+                        if ui
+                            .add(egui::Button::new(RichText::new(label).small().color(theme::ACCENT_TEXT)))
+                            .clicked()
+                        {
+                            self.open_detail(dir);
+                        }
+                    }
+                    if self.index_building {
+                        ui.label(RichText::new("indexing…").small().color(AMBER));
+                    }
+                });
+            }
+        }
+        ui.add_space(6.0);
+    }
+
     fn session_list(&mut self, ui: &mut egui::Ui) {
+        self.search_bar(ui);
         ui.horizontal(|ui| {
             ui.label(RichText::new("Previous recordings").strong());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1080,6 +1269,58 @@ fn render_light_markdown(ui: &mut egui::Ui, md: &str) {
             ui.label(RichText::new(plain(t)).size(theme::T_BODY));
         }
     }
+}
+
+/// Render text with search terms highlighted in the accent color.
+fn highlighted_text(ui: &mut egui::Ui, text: &str, terms: &[String]) {
+    use eframe::egui::text::LayoutJob;
+    if terms.is_empty() {
+        ui.label(RichText::new(text).size(theme::T_BODY));
+        return;
+    }
+    let lower = text.to_lowercase();
+    let mut job = LayoutJob::default();
+    let mut i = 0usize;
+    let bytes = lower.as_bytes();
+    while i < text.len() {
+        // Longest term first at this position.
+        let hit = terms
+            .iter()
+            .filter_map(|t| {
+                let tb = t.as_bytes();
+                (bytes.len() - i >= tb.len() && &bytes[i..i + tb.len()] == tb).then_some(tb.len())
+            })
+            .max();
+        let (chunk, color) = match hit {
+            Some(n) => (&text[i..i + n], theme::ACCENT_TEXT),
+            None => {
+                // Accumulate until the next match start (or end).
+                let mut j = i + 1;
+                while j < text.len() {
+                    let starts = terms.iter().any(|t| {
+                        let tb = t.as_bytes();
+                        bytes.len() - j >= tb.len() && &bytes[j..j + tb.len()] == tb
+                    });
+                    if starts {
+                        break;
+                    }
+                    j += 1;
+                }
+                (&text[i..j], theme::LABEL)
+            }
+        };
+        job.append(
+            chunk,
+            0.0,
+            eframe::egui::TextFormat {
+                font_id: eframe::egui::FontId::proportional(theme::T_BODY),
+                color,
+                ..Default::default()
+            },
+        );
+        i += chunk.len();
+    }
+    ui.label(job);
 }
 
 /// Plain-text export of a detail view (for "copy transcript").
