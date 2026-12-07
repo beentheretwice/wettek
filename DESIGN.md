@@ -34,17 +34,19 @@ row-level accent links and the tasks progress bar currently overuse it
 
 ## Type scale
 
-`T_LARGE_TITLE` 26 · `T_TITLE` 20 · `T_HEADLINE` 15 · `T_BODY` 14 ·
-`T_SUBHEAD` 13 · `T_FOOTNOTE` 11.5. Deviation note: this is 6 tiers vs the
-4-tier standard (audit W5 — collapse planned; 13/14pt are visually
-identical). Live numbers (clock, timestamps) render in Monospace
+4 tiers per egui-design-craft: Title 22 (`T_LARGE_TITLE`/`T_TITLE`) ·
+Section 15 (`T_HEADLINE`) · Body 14 (`T_BODY`) · Caption 12 (`T_SUBHEAD`/
+`T_FOOTNOTE`). Constant names predate the collapse and are kept for
+stability. Live numbers (clock, timestamps) render in Monospace
 (tabular) — `fmt_duration` is always `.monospace()`.
 
 ## Geometry
 
 4 px spacing grid (`item_spacing 8/8`, button padding 12/6).
-Radii: `R_CARD` 10 (surfaces), `R_BUTTON` 8 (controls). Known deviation:
-filter chips use a 20 px pill (audit I2 — promote to an `R_PILL` token).
+Radii: `R_CARD` 10 (surfaces), `R_BUTTON` 8 (controls), `R_PILL` 20
+(filter chips). Padding tokens: `PAD_WINDOW` 16, `PAD_CARD` 12,
+`PAD_SUMMARY` 14, `PAD_ROW` 10 — numeric `Margin` literals are banned in
+views (egui-design-craft Rule 1).
 
 ## Surfaces & elevation
 

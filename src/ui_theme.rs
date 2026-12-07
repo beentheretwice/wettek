@@ -24,15 +24,26 @@ pub const AMBER: Color32 = Color32::from_rgb(0xFF, 0xD6, 0x0A);
 pub const BG_DANGER: Color32 = Color32::from_rgb(0x46, 0x1E, 0x1E);
 pub const TEXT_DANGER: Color32 = Color32::from_rgb(0xFF, 0xB4, 0xB4);
 
-pub const T_LARGE_TITLE: f32 = 26.0;
-pub const T_TITLE: f32 = 20.0;
-pub const T_HEADLINE: f32 = 15.0;
-pub const T_BODY: f32 = 14.0;
-pub const T_SUBHEAD: f32 = 13.0;
-pub const T_FOOTNOTE: f32 = 11.5;
+// 4-tier scale per egui-design-craft: Title / Section / Body / Caption.
+// Names kept for call-site stability; values collapsed (13/14 and 11.5/12 were
+// visually identical pairs).
+pub const T_LARGE_TITLE: f32 = 22.0; // Title
+pub const T_TITLE: f32 = 22.0; // Title
+pub const T_HEADLINE: f32 = 15.0; // Section
+pub const T_BODY: f32 = 14.0; // Body
+pub const T_SUBHEAD: f32 = 12.0; // Caption
+pub const T_FOOTNOTE: f32 = 12.0; // Caption
 
 pub const R_CARD: u8 = 10;
 pub const R_BUTTON: u8 = 8;
+/// Pill shape for toggle chips.
+pub const R_PILL: u8 = 20;
+
+// Card/section padding (Margin tokens — no numeric literals in views).
+pub const PAD_CARD: f32 = 12.0;
+pub const PAD_ROW: f32 = 10.0;
+pub const PAD_SUMMARY: f32 = 14.0;
+pub const PAD_WINDOW: f32 = 16.0;
 
 /// WCAG relative luminance of a color (sRGB, 0..=1).
 pub fn relative_luminance(c: Color32) -> f64 {

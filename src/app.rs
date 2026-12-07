@@ -106,6 +106,10 @@ pub struct WettekApp {
     index_rx: std::sync::mpsc::Receiver<std::sync::Arc<crate::search::ContentIndex>>,
     index_tx: std::sync::mpsc::Sender<std::sync::Arc<crate::search::ContentIndex>>,
     find_query: String,
+    /// Ordinal of the current find-match (drives prev/next + scroll-to).
+    find_sel: usize,
+    /// Turn rects from the previous detail frame (parallel to filtered order).
+    detail_turn_rects: Vec<egui::Rect>,
     sum_status: HashMap<PathBuf, String>,
     sum_done_rx: std::sync::mpsc::Receiver<(PathBuf, Result<std::path::PathBuf, String>)>,
     sum_done_tx: std::sync::mpsc::Sender<(PathBuf, Result<std::path::PathBuf, String>)>,
@@ -157,6 +161,8 @@ impl WettekApp {
             index_rx: irx2,
             index_tx: itx2,
             find_query: String::new(),
+            find_sel: 0,
+            detail_turn_rects: Vec::new(),
             sum_status: HashMap::new(),
             sum_done_rx: srx,
             sum_done_tx: stx,
@@ -221,11 +227,20 @@ impl WettekApp {
                 pretty_name(&dir.file_name().unwrap_or_default().to_string_lossy())
             });
         let subtitle = match &meta {
-            Some(m) => format!(
-                "{} · {}",
-                m.started_at.get(..10).unwrap_or(""),
-                fmt_duration(m.duration_s())
-            ),
+            Some(m) => {
+                let devices = m
+                    .tracks
+                    .iter()
+                    .map(|(_, t)| t.device.clone())
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                format!(
+                    "{} · {}{}",
+                    m.started_at.get(..10).unwrap_or(""),
+                    fmt_duration(m.duration_s()),
+                    if devices.is_empty() { String::new() } else { format!(" · {devices}") }
+                )
+            }
             None => String::new(),
         };
         let summary = std::fs::read_to_string(dir.join("summary.md")).ok();
@@ -408,8 +423,8 @@ impl WettekApp {
         let state = self.recorder.state();
         egui::Frame::group(ui.style())
             .fill(BG_CARD)
-            .corner_radius(10.0)
-            .inner_margin(16.0)
+            .corner_radius(theme::R_CARD)
+            .inner_margin(theme::PAD_WINDOW)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 match state {
@@ -428,8 +443,10 @@ impl WettekApp {
     fn idle_controls(&mut self, ui: &mut egui::Ui) {
         let no_devices = self.mics.is_empty() && self.systems.is_empty();
 
-        device_picker(ui, "Microphone", &self.mics, &mut self.sel_mic);
-        device_picker(ui, "System audio", &self.systems, &mut self.sel_sys);
+        egui::Grid::new("devices").num_columns(2).spacing([8.0, 8.0]).show(ui, |ui| {
+            device_picker(ui, "Microphone", &self.mics, &mut self.sel_mic);
+            device_picker(ui, "System audio", &self.systems, &mut self.sel_sys);
+        });
 
         ui.add_space(10.0);
         let btn = egui::Button::new(RichText::new("Start recording").size(18.0).color(RED))
@@ -506,10 +523,10 @@ impl WettekApp {
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             let pause_label = if paused { "Resume" } else { "Pause" };
-            let pause_btn = egui::Button::new(RichText::new(pause_label).size(15.0))
-                .corner_radius(8.0)
+            let pause_btn = egui::Button::new(RichText::new(format!("{pause_label} (Space)")).size(theme::T_SUBHEAD))
+                .corner_radius(theme::R_BUTTON)
                 .min_size(Vec2::new(ui.available_width() / 2.0 - 6.0, 38.0));
-            if ui.add(pause_btn).clicked() {
+            if ui.add(pause_btn).on_hover_text("Toggle pause (Space)").clicked() {
                 self.recorder.set_paused(!paused);
             }
             let stop_btn = egui::Button::new(RichText::new("Stop").size(15.0).color(RED))
@@ -585,32 +602,52 @@ impl WettekApp {
                     .hint_text("find in transcript"),
             );
             if !find_terms.is_empty() {
-                ui.label(
-                    RichText::new(format!(
-                        "{} match{}",
-                        matches.len(),
-                        if matches.len() == 1 { "" } else { "es" }
-                    ))
-                    .small()
-                    .color(FG_DIM),
-                );
+                if matches.is_empty() {
+                    ui.label(RichText::new("no matches").small().color(FG_DIM));
+                } else {
+                    self.find_sel = self.find_sel.min(matches.len() - 1);
+                    ui.label(
+                        RichText::new(format!("{}/{}", self.find_sel + 1, matches.len()))
+                            .small()
+                            .color(FG_DIM),
+                    );
+                    if ui.small_button("prev").clicked() {
+                        self.find_sel = self.find_sel.saturating_sub(1);
+                    }
+                    if ui.small_button("next").clicked() {
+                        self.find_sel = (self.find_sel + 1).min(matches.len() - 1);
+                    }
+                }
                 if ui.small_button("clear").clicked() {
                     self.find_query.clear();
+                    self.find_sel = 0;
                 }
+            } else {
+                self.find_sel = 0;
             }
         });
         ui.add_space(4.0);
 
+        let scroll_target = if !find_terms.is_empty() && !matches.is_empty() {
+            self.detail_turn_rects.get(matches[self.find_sel.min(matches.len() - 1)]).copied()
+        } else {
+            None
+        };
+        let mut turn_rects: Vec<egui::Rect> = Vec::new();
         ScrollArea::vertical()
             .auto_shrink([false, false])
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
             .show(ui, |ui| {
+            // egui 0.38: scroll_to_rect lives on Ui, applied to the enclosing ScrollArea.
+            if let Some(rect) = scroll_target {
+                ui.scroll_to_rect(rect, Some(Align::Center));
+            }
             if let Some(summary) = &data.summary {
                 let summary_text = summary.clone();
                 let card = egui::Frame::group(ui.style())
                     .fill(BG_CARD)
                     .corner_radius(theme::R_CARD)
-                    .inner_margin(14.0)
+                    .inner_margin(theme::PAD_SUMMARY)
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         render_light_markdown(ui, summary);
@@ -654,6 +691,9 @@ impl WettekApp {
                         highlighted_text(ui, &u.text, &find_terms);
                     })
                     .response;
+                if find_terms.is_empty() || matches.contains(&i) {
+                    turn_rects.push(row.rect);
+                }
                 let (text, stamp, speaker) =
                     (u.text.clone(), fmt_duration(u.start), u.speaker.clone());
                 row.context_menu(|ui| {
@@ -668,6 +708,7 @@ impl WettekApp {
                 });
                 ui.add_space(6.0);
             }
+            self.detail_turn_rects = turn_rects;
         });
         back
     }
@@ -744,7 +785,7 @@ impl WettekApp {
         egui::Frame::group(ui.style())
             .fill(BG_CARD)
             .corner_radius(theme::R_CARD)
-            .inner_margin(12.0)
+            .inner_margin(theme::PAD_CARD)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(RichText::new("Tasks").size(theme::T_HEADLINE).strong());
@@ -778,7 +819,7 @@ impl WettekApp {
                                     egui::ProgressBar::new(f)
                                         .desired_width(120.0)
                                         .desired_height(8.0)
-                                        .fill(theme::ACCENT),
+                                        .fill(theme::GREEN),
                                 );
                                 ui.label(
                                     RichText::new(format!("{}%", (f * 100.0) as u32))
@@ -824,8 +865,9 @@ impl WettekApp {
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.query)
+                    .id(egui::Id::new("search-field"))
                     .desired_width(170.0)
-                    .hint_text("search titles or \"term + term\""),
+                    .hint_text("search titles or \"term + term\" (Ctrl+F)"),
             );
             // Common filters as toggle chips.
             let chip = |ui: &mut egui::Ui, on: bool, label: &str| {
@@ -835,7 +877,7 @@ impl WettekApp {
                 } else {
                     egui::Button::new(text.color(FG_DIM))
                 };
-                ui.add(btn.corner_radius(20.0)).clicked()
+                ui.add(btn.corner_radius(theme::R_PILL)).clicked()
             };
             if chip(ui, self.filters.transcribed, "transcribed") {
                 self.filters.transcribed = !self.filters.transcribed;
@@ -845,6 +887,11 @@ impl WettekApp {
             }
             if chip(ui, self.filters.imported, "imported") {
                 self.filters.imported = !self.filters.imported;
+            }
+            if !self.filters.is_empty()
+                && chip(ui, false, "clear")
+            {
+                self.filters = crate::search::Filters::default();
             }
         });
         // Content search (transcripts + summaries) once the query is concrete.
@@ -862,6 +909,7 @@ impl WettekApp {
                             .small()
                             .color(FG_DIM),
                     );
+                    let total_hits = self.content_hits.len();
                     for (dir, count) in self.content_hits.clone().into_iter().take(8) {
                         let name = dir
                             .file_name()
@@ -874,6 +922,9 @@ impl WettekApp {
                         {
                             self.open_detail(dir);
                         }
+                    }
+                    if total_hits > 8 {
+                        ui.label(RichText::new(format!("+{} more", total_hits - 8)).small().color(FG_DIM));
                     }
                     if self.index_building {
                         ui.label(RichText::new("indexing…").small().color(AMBER));
@@ -943,8 +994,8 @@ impl WettekApp {
         };
         let card = egui::Frame::group(ui.style())
             .fill(BG_CARD)
-            .corner_radius(8.0)
-            .inner_margin(10.0)
+            .corner_radius(theme::R_CARD)
+            .inner_margin(theme::PAD_ROW)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
@@ -977,16 +1028,10 @@ impl WettekApp {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         // Primary action: view inside the app (HIG: direct,
                         // in-context). Explorer is the secondary escape hatch.
-                        if ui
-                            .add(egui::Button::new(
-                                RichText::new("view").color(theme::ACCENT_TEXT).size(theme::T_SUBHEAD),
-                            ))
-                            .clicked()
-                        {
+                        // Neutral secondary action (accent is reserved for
+                        // active/primary states — egui-design-craft Rule 2).
+                        if ui.small_button("view").clicked() {
                             self.open_detail(session.dir.clone());
-                        }
-                        if ui.small_button("open").clicked() {
-                            open_path(&session.dir);
                         }
                         let tpath = session.dir.join("transcript.md");
                         if !tpath.is_file() {
@@ -1029,6 +1074,19 @@ impl eframe::App for WettekApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.handle_events();
         let ctx = ui.ctx().clone();
+
+        // Global shortcuts (Ctrl on Windows/Linux, Cmd on macOS).
+        let cmd = ui.input(|i| i.modifiers.command);
+        if cmd && ui.input(|i| i.key_pressed(egui::Key::R)) {
+            match self.recorder.state() {
+                State::Idle => self.start_recording(),
+                State::Recording { .. } => self.recorder.stop(),
+                State::Stopping => {}
+            }
+        }
+        if cmd && ui.input(|i| i.key_pressed(egui::Key::F)) {
+            ui.ctx().memory_mut(|m| m.request_focus(egui::Id::new("search-field")));
+        }
 
         // Take the view out so detail rendering can borrow self mutably.
         let view = std::mem::replace(&mut self.view, View::List);
@@ -1079,7 +1137,7 @@ impl eframe::App for WettekApp {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     // One quiet menu instead of three buttons (progressive
                     // disclosure — the record action owns the screen).
-                    ui.menu_button(RichText::new("•••").size(theme::T_SUBHEAD), |ui| {
+                    let menu_btn = ui.menu_button(RichText::new("•••").size(theme::T_SUBHEAD), |ui| {
                         if ui
                             .add_enabled(!self.import_running, egui::Button::new("Import from Vibe"))
                             .clicked()
@@ -1101,6 +1159,7 @@ impl eframe::App for WettekApp {
                             ui.close();
                         }
                     });
+                    menu_btn.response.on_hover_text("Import from Vibe · Refresh devices · Open folder · Settings");
                 });
             });
             ui.add_space(8.0);
@@ -1213,24 +1272,18 @@ fn device_picker(
                 .map(|d| format!("{} (default)", d.name))
                 .unwrap_or_else(|| "system default".into())
         });
-    ui.horizontal(|ui| {
-        // Fixed label column so "System audio" never truncates; the picker
-        // gets exactly the remaining width so it never overflows the card.
-        ui.add_sized(
-            Vec2::new(92.0, 18.0),
-            egui::Label::new(RichText::new(label).color(FG_DIM).size(theme::T_BODY)),
-        );
-        let w = (ui.available_width() - 4.0).max(120.0);
-        ComboBox::from_id_salt(label)
-            .selected_text(truncate(&current, 38))
-            .width(w)
-            .show_ui(ui, |ui| {
-                ui.selectable_value(selected, None, "System default");
-                for d in devices {
-                    ui.selectable_value(selected, Some(d.id.clone()), truncate(&d.name, 48));
-                }
-            });
-    });
+    ui.label(RichText::new(label).color(FG_DIM).size(theme::T_BODY));
+    let w = (ui.available_width() - 4.0).max(120.0);
+    ComboBox::from_id_salt(label)
+        .selected_text(truncate(&current, 38))
+        .width(w)
+        .show_ui(ui, |ui| {
+            ui.selectable_value(selected, None, "System default");
+            for d in devices {
+                ui.selectable_value(selected, Some(d.id.clone()), truncate(&d.name, 48));
+            }
+        });
+    ui.end_row();
 }
 
 fn track_row(
