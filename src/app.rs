@@ -568,11 +568,12 @@ impl WettekApp {
         }
         ui.add_space(8.0);
 
+        // Display merged turns (ASR micro-fragments -> readable paragraphs).
+        let turns = crate::transcript::merge_turns(&data.utterances, 2.0);
         // Find-in-transcript: instant filter + highlight (researched must-have:
         // keyword search that jumps straight to the moment).
         let find_terms = crate::search::split_terms(&self.find_query);
-        let lines: Vec<(String, String)> = data
-            .utterances
+        let lines: Vec<(String, String)> = turns
             .iter()
             .map(|u| (u.speaker.clone(), u.text.clone()))
             .collect();
@@ -630,7 +631,7 @@ impl WettekApp {
                         .italics(),
                 );
             }
-            for (i, u) in data.utterances.iter().enumerate() {
+            for (i, u) in turns.iter().enumerate() {
                 if !find_terms.is_empty() && !matches.contains(&i) {
                     continue;
                 }

@@ -95,10 +95,32 @@ pub fn merge(
     out
 }
 
+/// Merge consecutive same-speaker utterances separated by at most `max_gap_s`
+/// into single turns (paragraph-by-turn). ASR (Whisper on sparse audio,
+/// Vibe imports) emits 1-2-word micro-segments; readers want sentences.
+/// Pure; applied at display/export time so raw segments stay on disk.
+pub fn merge_turns(us: &[Utterance], max_gap_s: f64) -> Vec<Utterance> {
+    let mut out: Vec<Utterance> = Vec::with_capacity(us.len());
+    for u in us {
+        if let Some(last) = out.last_mut() {
+            if last.speaker == u.speaker && u.start - last.end <= max_gap_s {
+                last.text = format!("{} {}", last.text, u.text);
+                last.end = u.end;
+                last.words.extend(u.words.clone());
+                continue;
+            }
+        }
+        out.push(u.clone());
+    }
+    out
+}
+
 /// `**[mm:ss] Speaker:** text` per line, with a small header.
+/// Renders merged turns (see `merge_turns`).
 pub fn render_markdown(utterances: &[Utterance], title: &str) -> String {
+    let turns = merge_turns(utterances, 2.0);
     let mut md = format!("# {title}\n\n");
-    for u in utterances {
+    for u in &turns {
         let s = u.start.max(0.0).round() as u64;
         let (h, m, sec) = (s / 3600, (s % 3600) / 60, s % 60);
         let stamp = if h > 0 { format!("{h}:{m:02}:{sec:02}") } else { format!("{m:02}:{sec:02}") };
@@ -165,6 +187,41 @@ mod tests {
         let merged = merge(&mic, 0.0, &sys, 0.0, Some(&labels));
         assert_eq!(merged[1].speaker, "Speaker 2"); // first system segment
         assert_eq!(merged[2].speaker, "Speaker 1");
+    }
+
+    fn u(start: f64, end: f64, speaker: &str, text: &str) -> Utterance {
+        Utterance {
+            start,
+            end,
+            speaker: speaker.into(),
+            text: text.into(),
+            words: vec![],
+        }
+    }
+
+    #[test]
+    fn merge_turns_joins_micro_segments() {
+        let us = vec![
+            u(0.0, 0.5, "Speaker 1", "to"),
+            u(0.6, 1.0, "Speaker 1", "Nordin"),
+            u(1.1, 1.5, "Speaker 1", "for the"),
+            u(4.0, 4.5, "Speaker 1", "room"), // gap > 2s -> new turn
+            u(4.6, 5.0, "Speaker 2", "no"),   // speaker change -> new turn
+            u(5.1, 5.5, "Speaker 2", "this one"),
+        ];
+        let m = merge_turns(&us, 2.0);
+        assert_eq!(m.len(), 3);
+        assert_eq!(m[0].text, "to Nordin for the");
+        assert_eq!((m[0].start, m[0].end), (0.0, 1.5));
+        assert_eq!(m[1].text, "room");
+        assert_eq!(m[2].text, "no this one");
+    }
+
+    #[test]
+    fn merge_turns_empty_and_single() {
+        assert!(merge_turns(&[], 2.0).is_empty());
+        let one = vec![u(0.0, 1.0, "Me", "hi")];
+        assert_eq!(merge_turns(&one, 2.0).len(), 1);
     }
 
     #[test]
