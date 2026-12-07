@@ -1,0 +1,15 @@
+# Feature Map — wettek (desktop)
+
+Contract between code and verification: `verify-cli drive --uia-name` selectors
+come from these files. Update in the same commit as the feature; delete with it.
+
+| File | Feature | Reachable via | Proven by |
+|---|---|---|---|
+| [record.md](record.md) | Two-track recording (mic + system) | List view, "Start recording" | mic.opus + system.opus + meta.json in a new session dir |
+| [library-list.md](library-list.md) | Session list, search, filter chips | List view (default) | Rows render; chips filter; title search narrows |
+| [session-detail.md](session-detail.md) | In-app detail: summary + transcript | Row "view" button | Title, summary card, speaker-colored transcript lines |
+| [find-in-transcript.md](find-in-transcript.md) | Find bar: filter/highlight/navigate | Detail view find field | n/N counter; prev/next scrolls to match |
+| [tasks.md](tasks.md) | Task center: parallel transcribe jobs | Row "transcribe" | Tasks card with progress %, pause, cancel |
+| [summarize.md](summarize.md) | LLM summary (Kimi for Coding) | Detail "summarize" | summary.md written; card appears on reload |
+| [settings.md](settings.md) | LLM settings window | "•••" menu → "Settings…" | Editable endpoint/model/key; Save persists |
+| [import-vibe.md](import-vibe.md) | Vibe session import | "•••" menu → "Import from Vibe" | Imported sessions listed with titles |

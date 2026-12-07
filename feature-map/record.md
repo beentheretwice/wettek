@@ -1,0 +1,19 @@
+# Feature: record
+
+## User Path
+Launch `wettek` → List view → "Start recording" → speak/play audio →
+"Pause (Space)" / "Resume" → "Stop". Or `wettek --selftest 8` headless.
+
+## Keyboard Shortcuts
+- Ctrl+R → start recording (Idle) / stop (Recording)
+- Space → pause/resume while recording
+
+## Deterministic Selectors / Accessibility Labels
+- UIA name: `Start recording` (process `wettek`)
+- UIA name: `Pause (Space)` / `Resume (Space)` (recording state)
+- UIA name: `Stop`
+- UIA name: `REC` / `PAUSED` chip; painted dot (no text)
+
+## What Proves It Works
+Session dir `recordings/<ts>/` with `mic.opus`, `system.opus`, `meta.json`;
+meta durations > 0, `dropped_chunks` 0; ffprobe reports opus/48k/mono.
