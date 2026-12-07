@@ -1,11 +1,11 @@
-//! Suspend/resume every thread of a child process (pause for long tasks).
-//! Windows: Toolhelp32 thread snapshot. Elsewhere: no-op (returns false).
+
 
 #[cfg(windows)]
 pub fn set_suspended(pid: u32, suspend: bool) -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
     use windows_sys::Win32::System::Threading::*;
+    // SAFETY: handles checked against 0/INVALID_HANDLE_VALUE before use; snapshot and thread handles always closed.
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
         if snap == 0 || snap == INVALID_HANDLE_VALUE {

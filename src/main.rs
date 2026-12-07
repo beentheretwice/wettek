@@ -1,10 +1,4 @@
-//! wettek — minimalist two-track meeting recorder (mic + system audio).
-//!
-//! Usage:
-//!   wettek                  GUI
-//!   wettek --selftest [s]   record N seconds (default 5) headless, print stats
-//!   wettek --list-devices   print capture/render devices
-//!   wettek --dir PATH       use PATH as the recordings root (default ./recordings)
+
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -72,7 +66,6 @@ fn main() -> eframe::Result<()> {
             }
         };
     }
-
 
     if let Some(pos) = args.iter().position(|a| a == "--summarize") {
         let Some(dir) = args.get(pos + 1) else {
@@ -165,7 +158,6 @@ fn selftest(root: &PathBuf, secs: u64) -> i32 {
     let mut rec = Recorder::new();
     rec.scan_devices_async();
 
-    // Wait for the device scan so we can print what we found.
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut devices_seen = false;
     while Instant::now() < deadline && !devices_seen {
@@ -189,8 +181,7 @@ fn selftest(root: &PathBuf, secs: u64) -> i32 {
         eprintln!("[selftest] FAILED to start: {e}");
         return 1;
     }
-    // Exercise the pause path too: pause at 40%, resume 1.5 s later. Written
-    // durations must then be ~1.5 s shorter than wall time.
+
     let pause_plan = if secs >= 4 {
         Some((Duration::from_secs_f64(secs as f64 * 0.4), Duration::from_millis(1500)))
     } else {
@@ -277,7 +268,7 @@ fn selftest(root: &PathBuf, secs: u64) -> i32 {
                     meta.tracks.iter().map(|(k, t)| (*k, t.duration_s)).collect::<Vec<_>>()
                 );
                 if pause_plan.is_some() {
-                    // Wall time minus the ~1.5 s pause, with 1 s of slack.
+
                     let expected = secs as f64 - 1.5;
                     for (_, t) in &meta.tracks {
                         if (t.duration_s - expected).abs() > 1.0 {

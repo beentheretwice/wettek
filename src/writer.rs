@@ -1,16 +1,4 @@
-//! Encoder/writer thread: mono f32 chunks in, `.opus` (Ogg Opus) file out.
-//!
-//! One writer per track. It owns the encoder, the Ogg muxer and the file, so
-//! encoding cost and disk I/O never touch the audio callback path. The thread
-//! ends when the capture side drops its sender; it then flushes the last
-//! partial frame, writes the end-of-stream page (making the file a valid,
-//! seekable Ogg Opus stream) and reports `TrackFinished` with real stats.
-//!
-//! Format choice: 48 kHz mono Opus, constrained VBR. Opus is the most
-//! disk-efficient high-quality speech codec that every transcription tool
-//! (whisper.cpp, faster-whisper, Vibe, ffmpeg) reads natively: ~14 MB/hour at
-//! 32 kbps versus ~350 MB/hour for 48 kHz/16-bit PCM, at transparent quality
-//! for speech.
+
 
 use std::fs;
 use std::io::{BufWriter, Write};
@@ -29,16 +17,16 @@ use crate::recorder::Event;
 use crate::session::{TrackKind, TrackMeta};
 
 /// Opus frame duration: 20 ms is the sweet spot for speech quality/bitrate.
-const FRAME_SAMPLES: usize = (OUT_RATE as usize) / 50; // 960
+const FRAME_SAMPLES: usize = (OUT_RATE as usize) / 50;
 /// Ask the muxer to flush pages early (~0.3-0.7 s of audio): a crash then
 /// loses well under a second instead of a full default-sized page.
 const PAGE_TARGET_BYTES: usize = 2048;
 
 fn encoder_settings(kind: TrackKind) -> (Application, i32, Signal) {
     match kind {
-        // Speech-optimized: SILK-leaning mode decisions, narrower excursions.
+
         TrackKind::Mic => (Application::Voip, 32_000, Signal::Voice),
-        // System audio may carry music or shared video: keep full bandwidth.
+
         TrackKind::System => (Application::Audio, 48_000, Signal::Music),
     }
 }
@@ -68,7 +56,7 @@ pub fn run_writer(
         }
         Err(e) => {
             let _ = events.send(Event::TrackError(kind, e.to_string()));
-            // Best effort: the file is still valid up to the last flushed page.
+
             let bytes = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
             TrackMeta {
                 file: kind.file_name().to_string(),
@@ -95,7 +83,7 @@ fn write_loop(
     let (application, bitrate, signal) = encoder_settings(kind);
     let mut encoder = OpusEncoder::new(OUT_RATE as i32, 1, application)?;
     encoder.bitrate_bps = bitrate;
-    encoder.complexity = 10; // mono 48 kHz is cheap; take the quality
+    encoder.complexity = 10;
     encoder.rate_control = RateControl::ConstrainedVbr;
     encoder.signal_type = Some(signal);
 
@@ -113,12 +101,11 @@ fn write_loop(
 
     let mut first_chunk_ms: Option<u64> = None;
 
-    // `recv` blocks; the channel disconnects when capture exits -> finalize.
     while let Ok(chunk) = rx.recv() {
         if first_chunk_ms.is_none() {
             first_chunk_ms = Some(session_start.elapsed().as_millis() as u64);
         }
-        // Live input level for the UI, ~15 Hz.
+
         if last_level.elapsed() >= Duration::from_millis(66) {
             let peak = chunk.iter().fold(0.0f32, |a, &b| a.max(b.abs()));
             let _ = events.send(Event::Level(kind, peak));
@@ -141,14 +128,12 @@ fn write_loop(
         }
     }
 
-    // Final partial frame: zero-pad to one full frame (<= 20 ms of silence).
     if !pending.is_empty() {
         pending.resize(FRAME_SAMPLES, 0.0);
         encode_frame(&mut encoder, &mut ogg, &pending, &mut packet)?;
         pending.clear();
     }
 
-    // End-of-stream page; without this the file is a truncated stream.
     let mut sink = ogg.finish()?;
     sink.flush()?;
 
@@ -170,7 +155,7 @@ pub fn encode_samples_at(
     if !OPUS_RATES.contains(&rate) {
         return Err(crate::error::Error::Device(format!("unsupported opus rate {rate}")));
     }
-    let frame_samples = (rate as usize) / 50; // 20 ms
+    let frame_samples = (rate as usize) / 50;
     let (application, bitrate, signal) = encoder_settings(kind);
     let mut encoder = OpusEncoder::new(rate as i32, 1, application)?;
     encoder.bitrate_bps = bitrate;
@@ -228,7 +213,7 @@ fn encode_frame(
 /// `write_packet`, so estimate conservatively for the live size readout.
 /// Real sizes come from `fs::metadata` at finish time.
 fn packet_len_estimate(_packet: &[u8]) -> usize {
-    // 32-48 kbps at 50 packets/s -> 80-120 B/packet; use 100 B as the average.
+
     100
 }
 
@@ -250,22 +235,20 @@ mod tests {
         let dropped = Arc::new(AtomicU64::new(0));
         let path2 = path.clone();
         let t0 = std::time::Instant::now();
-        std::thread::sleep(std::time::Duration::from_millis(120)); // fake init delay
+        std::thread::sleep(std::time::Duration::from_millis(120));
         let handle = std::thread::spawn(move || {
             run_writer(TrackKind::Mic, path2, "test-mic".into(), rx, etx, dropped, t0);
         });
 
-        // 1 s of 440 Hz sine at 48 kHz, in 100 ms chunks.
         let samples: Vec<f32> = (0..48_000)
             .map(|i| (i as f32 * 440.0 * 2.0 * std::f32::consts::PI / 48_000.0).sin() * 0.4)
             .collect();
         for chunk in samples.chunks(4_800) {
             tx.send(chunk.to_vec()).unwrap();
         }
-        drop(tx); // capture ended -> writer finalizes
+        drop(tx);
         handle.join().unwrap();
 
-        // Collect the TrackFinished meta.
         let mut meta = None;
         while let Ok(ev) = erx.try_recv() {
             if let Event::TrackFinished(TrackKind::Mic, m) = ev {
@@ -281,7 +264,6 @@ mod tests {
             meta.start_offset_ms
         );
 
-        // Decode it back.
         let file = fs::File::open(&path).unwrap();
         let mut reader = opus_pure::OggOpusReader::new(std::io::BufReader::new(file)).unwrap();
         let mut decoder = opus_pure::OpusDecoder::new(48_000, 1).unwrap();

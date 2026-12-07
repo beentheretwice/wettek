@@ -1,14 +1,4 @@
-//! Import Vibe (thewh1teagle/vibe) sessions as first-class wettek sessions.
-//!
-//! Vibe layout (investigated 2026-12-04): `<root>/<Name>-<yyyymmdd-hhmmss>/`
-//! with `audio.wav` (16 kHz mono PCM16, MIXED both sides) and
-//! `transcript.vibe.json` `{name, createdAt, segments: [{start, stop, text,
-//! speaker, words}], summary?}` — times in milliseconds, speaker = int id.
-//!
-//! Import = new session dir (timestamped from createdAt, titled with the Vibe
-//! name), audio re-encoded to system.opus (48 kHz mono, our standard), Vibe's
-//! own transcript converted to transcript.md/json (speaker ids -> "Speaker N"),
-//! and summary -> summary.md. Sessions with empty segments import audio only.
+
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -34,8 +24,8 @@ pub struct VibeTranscript {
 
 #[derive(Debug, Deserialize)]
 pub struct VibeSegment {
-    pub start: u64, // ms
-    pub stop: u64,  // ms
+    pub start: u64,
+    pub stop: u64,
     pub text: String,
     #[serde(default)]
     pub speaker: Option<i64>,
@@ -118,7 +108,6 @@ pub fn import_session(
         return Ok(None);
     }
 
-    // Session dir named from createdAt (falls back to now).
     let started = chrono::DateTime::parse_from_rfc3339(&vt.created_at)
         .map(|d| d.with_timezone(&chrono::Local))
         .unwrap_or_else(|_| chrono::Local::now());
@@ -131,7 +120,6 @@ pub fn import_session(
     }
     fs::create_dir_all(&dir)?;
 
-    // Audio: wav (any rate, mono/stereo) -> mono f32 -> 48 kHz -> system.opus.
     let wav_path = vibe_dir.join("audio.wav");
     if !wav_path.is_file() {
         return Err(Error::Device(format!("no audio.wav in {}", vibe_dir.display())));
@@ -153,9 +141,7 @@ pub fn import_session(
     } else {
         raw.chunks_exact(channels).map(|f| f.iter().sum::<f32>() / channels as f32).collect()
     };
-    // Encode at the native rate when Opus supports it (Vibe records 16 kHz —
-    // resampling to 48 kHz dominated import time and adds nothing for ASR);
-    // resample to 48 kHz only for exotic rates.
+
     let (samples_enc, rate) = if OPUS_RATES.contains(&spec.sample_rate) {
         (mono, spec.sample_rate)
     } else {
@@ -187,7 +173,6 @@ pub fn import_session(
     };
     write_meta(&dir, &meta)?;
 
-    // Transcript + summary, if Vibe has them.
     let utterances = to_utterances(&vt);
     if !utterances.is_empty() {
         let tf = crate::transcribe::TranscriptFile {
@@ -246,7 +231,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("wettek-vibe-{}", std::process::id()));
         let vdir = root.join("vibe-src").join("Test call-20261202-103723");
         fs::create_dir_all(&vdir).unwrap();
-        // 1 s 16 kHz mono sine wav.
+
         let mut w = hound::WavWriter::create(
             vdir.join("audio.wav"),
             hound::WavSpec {
@@ -266,7 +251,7 @@ mod tests {
 
         let out = root.join("recordings");
         let dir = import_session(&vdir, &out, &mut |_| {}).unwrap().expect("imported");
-        // Second import of the same recording is a no-op.
+
         assert!(import_session(&vdir, &out, &mut |_| {}).unwrap().is_none());
 
         assert!(dir.join("system.opus").is_file());
@@ -277,7 +262,7 @@ mod tests {
         assert_eq!(meta.title.as_deref(), Some("Onboarding training v1"));
         let dur = meta.track(TrackKind::System).unwrap().duration_s;
         assert!((dur - 1.0).abs() < 0.1, "duration {dur}");
-        // Opus is decodable.
+
         let f = fs::File::open(dir.join("system.opus")).unwrap();
         assert!(opus_pure::OggOpusReader::new(std::io::BufReader::new(f)).is_ok());
 

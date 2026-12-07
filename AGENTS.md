@@ -81,6 +81,13 @@ without a quality/feasibility loss IS Rust.
   call MUST verify each anchor landed (grep for every new call site) — silent
   no-op anchors shipped a dead filter once (2026-12-07).
 
+## Comment discipline (owner-mandated, 2026-12-07)
+
+No inline comments or suppressions in committed code. Survivors: API docs
+(`///`, `//!`), `// SAFETY:`, `// EXTERNAL:`. The `check-comments` gate runs
+at pre-commit — never `--no-verify`. Knowledge lives in DESIGN.md, this
+file, and the `rust-win-audio` skill — not in code comments.
+
 ## Commits & repo hygiene
 
 - `feat:` / `fix:` / `chore:` / `docs:` prefixes; commit per plan task.

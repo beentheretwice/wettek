@@ -1,9 +1,4 @@
-//! Search + filters over recordings and transcripts (pure logic, TDD'd).
-//!
-//! Researched expectations (Otter/Fireflies/Granola-style viewers): instant
-//! case-insensitive search, multi-keyword AND ("a + b"), match counts,
-//! highlight + jump, and library filters (transcribed / summarized /
-//! imported). All of it lives here as pure functions; the GUI is thin glue.
+
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -139,7 +134,7 @@ mod tests {
         let t = terms("roaming + ipx");
         assert!(text_matches("we discussed roaming over ipx today", &t));
         assert!(!text_matches("we discussed roaming only", &t));
-        assert!(text_matches("anything", &[])); // no terms = match
+        assert!(text_matches("anything", &[]));
     }
 
     #[test]
@@ -152,19 +147,19 @@ mod tests {
             tracks: vec![],
             title: None,
         };
-        // transcribed filter needs a transcript
+
         assert!(!matches_filters(Some(&meta), false, false, &Filters { transcribed: true, ..Default::default() }));
         assert!(matches_filters(Some(&meta), true, false, &Filters { transcribed: true, ..Default::default() }));
-        // summarized
+
         assert!(matches_filters(Some(&meta), true, true, &Filters { summarized: true, ..Default::default() }));
         assert!(!matches_filters(Some(&meta), true, false, &Filters { summarized: true, ..Default::default() }));
-        // imported matches only vibe-import app value
+
         assert!(matches_filters(Some(&meta), false, false, &Filters { imported: true, ..Default::default() }));
         let native = SessionMeta { app: "wettek 0.1.0".into(), ..meta.clone() };
         assert!(!matches_filters(Some(&native), false, false, &Filters { imported: true, ..Default::default() }));
-        // combined: needs both
+
         assert!(!matches_filters(Some(&meta), true, false, &Filters { transcribed: true, summarized: true, ..Default::default() }));
-        // empty filters pass everything
+
         assert!(matches_filters(None, false, false, &Filters::default()));
     }
 
@@ -176,7 +171,7 @@ mod tests {
         idx.insert(PathBuf::from("c"), "unrelated".into());
         let hits = search_content(&idx, &terms("roaming"));
         assert_eq!(hits.len(), 2);
-        assert_eq!(hits[0].0, PathBuf::from("a")); // 2 matches first
+        assert_eq!(hits[0].0, PathBuf::from("a"));
         assert_eq!(hits[0].1, 2);
         let hits = search_content(&idx, &terms("roaming + ipx"));
         assert_eq!(hits.len(), 1);

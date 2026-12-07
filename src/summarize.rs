@@ -1,7 +1,4 @@
-//! Meeting summaries via an OpenAI-compatible LLM (default: Kimi for Coding).
-//!
-//! Pure parts (prompt building, response parsing, transcript truncation) are
-//! unit-tested; the HTTP call is a thin shell (ureq, rustls).
+
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -33,7 +30,7 @@ pub fn truncate_transcript(text: &str, max_chars: usize) -> String {
     }
     let head = max_chars * 2 / 3;
     let tail = max_chars - head;
-    // Slice on char boundaries.
+
     let head_end = text.floor_char_boundary(head);
     let tail_start = text.ceil_char_boundary(text.len() - tail);
     format!(
@@ -76,7 +73,7 @@ pub fn parse_chat_response(body: &str) -> Result<String> {
 /// Thin shell: POST {base}/chat/completions, return the assistant text.
 fn call_llm(settings: &Settings, api_key: &str, user: &str) -> Result<String> {
     let url = format!("{}/chat/completions", settings.llm_base_url.trim_end_matches('/'));
-    // No temperature: kimi-for-coding (reasoning model) rejects any value != 1.
+
     let payload = serde_json::json!({
         "model": settings.llm_model,
         "messages": [
@@ -86,7 +83,7 @@ fn call_llm(settings: &Settings, api_key: &str, user: &str) -> Result<String> {
     });
     let config = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(180)))
-        .http_status_as_error(false) // read error bodies (they say WHY it's a 400)
+        .http_status_as_error(false)
         .build();
     let agent: ureq::Agent = config.into();
     let mut resp = agent
@@ -140,7 +137,7 @@ mod tests {
         assert!(t.starts_with('a'));
         assert!(t.ends_with('c'));
         assert!(t.contains("omitted"));
-        // Short text passes through untouched.
+
         assert_eq!(truncate_transcript("hello", 100), "hello");
     }
 

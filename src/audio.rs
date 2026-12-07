@@ -1,18 +1,4 @@
-//! Audio capture: one thread per track, WASAPI shared mode.
-//!
-//! Design notes (responsiveness & robustness):
-//! - Every thread initializes its own COM apartment and creates its WASAPI
-//!   objects locally; nothing COM-related crosses a thread boundary.
-//! - Capture is event-driven with a 200 ms wait timeout so the stop flag is
-//!   always noticed promptly and threads can never hang shutdown.
-//! - While paused, samples are still drained from the WASAPI buffer (so it
-//!   never overflows) but discarded before encoding.
-//! - Output contract: mono f32 at [`OUT_RATE`] Hz, in chunks of a few tens of
-//!   milliseconds, sent over a bounded channel. A stalled writer must not
-//!   block the audio callback path, so sends are non-blocking and drops are
-//!   counted instead.
-//! - Any failure sends `Event::TrackError` and exits the thread; the sibling
-//!   track keeps recording.
+
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -45,7 +31,7 @@ pub struct DeviceInfo {
 /// Enumerate capture (mic) and render (system/loopback) devices.
 /// Runs on a background thread: driver calls can occasionally block.
 pub fn scan_devices() -> (Vec<DeviceInfo>, Vec<DeviceInfo>) {
-    // COM is per-thread; without this the enumerator comes up empty.
+
     let hr = wasapi::initialize_mta();
     if hr.is_err() {
         return (Vec::new(), Vec::new());
@@ -64,7 +50,7 @@ pub fn scan_devices() -> (Vec<DeviceInfo>, Vec<DeviceInfo>) {
         for i in 0..count {
             let Ok(dev) = collection.get_device_at_index(i) else { continue };
             let Ok(id) = dev.get_id() else { continue };
-            // Skip disabled/unplugged devices; loopback targets must be active.
+
             let name = dev
                 .get_friendlyname()
                 .unwrap_or_else(|_| "Unknown device".to_string());
@@ -101,7 +87,7 @@ pub fn run_capture(
             let _ = events.send(Event::TrackError(kind, e.to_string()));
         }
     }
-    // Dropping `tx` here is what tells the writer thread to finalize the file.
+
 }
 
 fn capture_inner(
@@ -111,7 +97,7 @@ fn capture_inner(
     tx: &crossbeam_channel::Sender<Vec<f32>>,
     events: &std::sync::mpsc::Sender<Event>,
 ) -> Result<()> {
-    // COM apartment for this thread. RPC_E_CHANGED_MODE (already STA) is fine.
+
     let hr = wasapi::initialize_mta();
     if hr.is_err() {
         return Err(Error::Device(format!("COM init failed: {hr:?}")));
@@ -120,8 +106,7 @@ fn capture_inner(
     let enumerator = DeviceEnumerator::new()?;
     let direction = match kind {
         TrackKind::Mic => Direction::Capture,
-        // Loopback = capture from a render device; the crate sets
-        // AUDCLNT_STREAMFLAGS_LOOPBACK automatically for this combination.
+
         TrackKind::System => Direction::Render,
     };
     let device = match &device_id {
@@ -135,13 +120,13 @@ fn capture_inner(
     let mut client = device.get_iaudioclient()?;
     let format = client.get_mixformat()?;
     let (def_period, min_period) = client.get_device_period()?;
-    // ~20 ms buffer, never below what the driver supports.
+
     let buffer_hns = def_period.max(min_period).max(200_000);
     let mode = StreamMode::EventsShared {
         autoconvert: false,
         buffer_duration_hns: buffer_hns,
     };
-    // Native mix format: always accepted in shared mode, no driver resample.
+
     client.initialize_client(&format, Direction::Capture, mode, None)?;
 
     let event = client.set_get_eventhandle()?;
@@ -153,7 +138,7 @@ fn capture_inner(
     let converter = SampleConverter::new(&format)?;
 
     client.start_stream()?;
-    let _guard = StreamStopGuard(&client); // stop_stream on every exit path
+    let _guard = StreamStopGuard(&client);
 
     let _ = events.send(Event::TrackStarted(kind, device_name));
 
@@ -168,25 +153,22 @@ fn capture_inner(
         }
         match event.wait_for_event(WAIT_TIMEOUT_MS) {
             Ok(()) => {}
-            Err(wasapi::WasapiError::EventTimeout) => continue, // re-check stop flag
+            Err(wasapi::WasapiError::EventTimeout) => continue,
             Err(e) => return Err(Error::Wasapi(e)),
         }
 
         capture.read_from_device_to_deque(&mut byte_queue)?;
 
-        // Bytes -> interleaved f32 -> mono.
         converter.convert_into(&mut byte_queue, channels, &mut interleaved);
         let mono = downmix_into(&interleaved, channels);
         mono_pending.extend_from_slice(&mono);
 
         if control.paused.load(Ordering::Relaxed) {
-            // Keep draining the device but drop the audio; also drop whatever
-            // was mid-accumulation so resume starts on a clean boundary.
+
             mono_pending.clear();
             continue;
         }
 
-        // Resample + send complete chunks.
         let mut out: Vec<f32> = Vec::with_capacity(mono_pending.len() * 2);
         resampler.process_complete(&mut mono_pending, &mut out)?;
         if out.is_empty() {
@@ -201,7 +183,6 @@ fn capture_inner(
         }
     }
 
-    // Flush the resampler tail so the file ends where the audio ended.
     if !control.paused.load(Ordering::Relaxed) {
         let mut tail: Vec<f32> = Vec::new();
         resampler.flush(&mut mono_pending, &mut tail)?;
@@ -282,7 +263,7 @@ impl SampleConverter {
                 Self::Int16 => i16::from_le_bytes([chunk[0], chunk[1]]) as f32 / 32_768.0,
                 Self::UInt8 => (chunk[0] as f32 - 128.0) / 128.0,
             };
-            // Guard against NaN/inf from a misbehaving driver reaching the encoder.
+
             out.push(if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 });
         }
     }
@@ -451,8 +432,8 @@ mod tests {
 
         let conv = SampleConverter::new(&fmt(24, false, 1, 48_000)).unwrap();
         let mut q: VecDeque<u8> = VecDeque::new();
-        q.extend([0xFF, 0xFF, 0x7F]); // max positive 24-bit
-        q.extend([0x00, 0x00, 0x80]); // max negative 24-bit
+        q.extend([0xFF, 0xFF, 0x7F]);
+        q.extend([0x00, 0x00, 0x80]);
         let mut out = Vec::new();
         conv.convert_into(&mut q, 1, &mut out);
         assert!((out[0] - 1.0).abs() < 1e-2, "got {}", out[0]);
@@ -483,7 +464,7 @@ mod tests {
     #[test]
     fn resampler_44k1_to_48k_ratio() {
         let mut rs = MonoResampler::new(44_100, 48_000).unwrap();
-        // 3 s of a 440 Hz sine at 44.1 kHz.
+
         let input: Vec<f32> = (0..44_100 * 3)
             .map(|i| (i as f32 * 440.0 * 2.0 * std::f32::consts::PI / 44_100.0).sin() * 0.5)
             .collect();
@@ -494,7 +475,7 @@ mod tests {
         let expected = 48_000 * 3;
         let err = (out.len() as i64 - expected as i64).abs();
         assert!(err < 1_500, "got {} samples, expected ~{expected}", out.len());
-        // Signal must survive: peak stays near 0.5 (no silence/garbage).
+
         let peak = out.iter().fold(0.0f32, |a, &b| a.max(b.abs()));
         assert!(peak > 0.4 && peak <= 0.55, "peak {peak}");
     }

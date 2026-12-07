@@ -1,4 +1,3 @@
-# tools/get-models.ps1 — fetch diarization MODELS only (data files, no executables).
 $ErrorActionPreference = "Stop"
 $root = Join-Path $PSScriptRoot "models"
 New-Item -ItemType Directory -Force $root | Out-Null
@@ -18,8 +17,6 @@ $emb = Join-Path $root "3dspeaker_campplus_en.onnx"
 if (-not (Test-Path $emb)) {
     Invoke-WebRequest "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx" -OutFile $emb
 }
-
-# ONNX Runtime shared library (NuGet package = library distribution, no exe).
 $ort = Join-Path $root "onnxruntime.dll"
 if (-not (Test-Path $ort)) {
     $nupkg = Join-Path $root "ort.nupkg"

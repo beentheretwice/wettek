@@ -1,11 +1,4 @@
-//! App settings (%APPDATA%/wettek/settings.json) — LLM endpoint for summaries.
-//!
-//! API key resolution order (first hit wins):
-//!   1. inline `llm_api_key` in settings
-//!   2. file at `llm_api_key_file`
-//!   3. pi's auth store `~/.pi/agent/auth.json` -> ["kimi-coding"].key
-//!   4. env `KIMI_API_KEY` or `OPENAI_COMPATIBLE_API_KEY`
-//! So on this machine it works out of the box with zero secret duplication.
+
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -153,21 +146,20 @@ mod tests {
         let pi_auth = dir.join("auth.json");
         fs::write(&pi_auth, r#"{"kimi-coding":{"key":"pi-key-123"}}"#).unwrap();
 
-        // 1. inline wins
         let mut s = Settings { llm_api_key: "inline".into(), ..Default::default() };
         assert_eq!(s.resolve_api_key_with(&pi_auth).as_deref(), Some("inline"));
-        // 2. file
+
         let keyfile = dir.join("key.txt");
         fs::write(&keyfile, "file-key\n").unwrap();
         s = Settings { llm_api_key_file: keyfile.display().to_string(), ..Default::default() };
         assert_eq!(s.resolve_api_key_with(&pi_auth).as_deref(), Some("file-key"));
-        // 3. pi auth store
+
         s = Settings::default();
         assert_eq!(s.resolve_api_key_with(&pi_auth).as_deref(), Some("pi-key-123"));
-        // 4. nothing
+
         let missing = dir.join("nope.json");
         let got = s.resolve_api_key_with(&missing);
-        // env vars could exist on a dev box; only assert when they don't.
+
         if std::env::var("KIMI_API_KEY").is_err()
             && std::env::var("OPENAI_COMPATIBLE_API_KEY").is_err()
         {

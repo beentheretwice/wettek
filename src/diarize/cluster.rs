@@ -1,8 +1,4 @@
-//! Speaker clustering: average-linkage agglomerative over cosine distance.
-//! Pure logic, mirrors sherpa-onnx FastClustering semantics: merge closest
-//! clusters while their distance is <= threshold (default 0.5), or down to a
-//! forced cluster count. Distance matrix + Lance-Williams style update keeps
-//! it fast enough for meeting-sized inputs (hundreds of segments).
+
 
 /// Cosine distance in [0, 2]; 0 for identical direction. Zero vectors are
 /// maximally distant from everything (they carry no speaker information).
@@ -32,7 +28,7 @@ pub fn cluster(embeddings: &[Vec<f32>], threshold: f64, num_speakers: Option<usi
     if n == 0 {
         return Vec::new();
     }
-    // Distance matrix (full, symmetric; diagonal unused).
+
     let mut dist = vec![vec![0.0f64; n]; n];
     for i in 0..n {
         for j in (i + 1)..n {
@@ -50,7 +46,7 @@ pub fn cluster(embeddings: &[Vec<f32>], threshold: f64, num_speakers: Option<usi
                 break;
             }
         }
-        // Closest alive pair.
+
         let mut best = (f64::INFINITY, 0usize, 0usize);
         for i in 0..n {
             if !alive[i] {
@@ -69,8 +65,7 @@ pub fn cluster(embeddings: &[Vec<f32>], threshold: f64, num_speakers: Option<usi
         if num_speakers.is_none() && d > threshold {
             break;
         }
-        // Merge j into i with average-linkage update:
-        // d(i∪j, k) = (|i|*d(i,k) + |j|*d(j,k)) / (|i|+|j|)
+
         let (ni, nj) = (members[i].len() as f64, members[j].len() as f64);
         for k in 0..n {
             if k != i && k != j && alive[k] {
@@ -84,7 +79,6 @@ pub fn cluster(embeddings: &[Vec<f32>], threshold: f64, num_speakers: Option<usi
         alive[j] = false;
     }
 
-    // Label by first appearance of each surviving cluster's earliest member.
     let mut order: Vec<(usize, usize)> = members
         .iter()
         .enumerate()
@@ -119,7 +113,7 @@ mod tests {
 
     #[test]
     fn two_blobs_become_two_clusters() {
-        // Blob A around [1,0,0], blob B around [0,1,0] — orthogonal.
+
         let embs = vec![
             unit(&[1.0, 0.01, 0.0]),
             unit(&[0.99, 0.0, 0.02]),
@@ -136,7 +130,7 @@ mod tests {
     fn threshold_prevents_merging_distant_clusters() {
         let embs = vec![unit(&[1.0, 0.0]), unit(&[0.0, 1.0])];
         assert_eq!(cluster(&embs, 0.5, None), vec![0, 1]);
-        // Huge threshold merges everything.
+
         assert_eq!(cluster(&embs, 1.5, None), vec![0, 0]);
     }
 
@@ -148,14 +142,14 @@ mod tests {
             unit(&[0.0, 0.0, 1.0]),
         ];
         let labels = cluster(&embs, 0.5, Some(2));
-        assert_eq!(labels.iter().max().unwrap(), &1); // exactly 2 clusters
-        // Orthogonal singletons: first two merge by first-appearance order.
+        assert_eq!(labels.iter().max().unwrap(), &1);
+
         assert_eq!(labels[0], 0);
     }
 
     #[test]
     fn labels_follow_first_appearance() {
-        // B-like point first, then A-like, then B, then A.
+
         let embs = vec![
             unit(&[0.0, 1.0]),
             unit(&[1.0, 0.0]),

@@ -1,13 +1,4 @@
-//! In-process speaker diarization (no external executables — supply-chain
-//! policy): pyannote segmentation + CAMPPlus embeddings via ONNX Runtime
-//! (`ort`, a library), kaldi fbank (`knf-rs`), and our own clustering.
-//!
-//! `segment` and `cluster` are pure logic (fully unit-tested); this module is
-//! the thin shell that runs the two ONNX sessions and stitches the pipeline:
-//!
-//! samples(16k) -> 10 s windows -> powerset masks -> per-speaker regions
-//!   -> <=10 s chunks -> fbank -> CAMPPlus embedding -> clustering
-//!   -> Vec<SpeakerSpan> (+ assign_labels for transcript::merge)
+
 
 pub mod cluster;
 mod embed;
@@ -58,7 +49,7 @@ fn onnx_env() -> Result<&'static ort::environment::Environment> {
         .map_err(|e| Error::Device(format!("load {}: {e}", dll.display())))?
         .build()
         .map_err(|e| Error::Device(format!("onnx env: {e}")))?;
-    // A racing initializer is harmless: the loser simply uses the winner's env.
+
     Ok(ENV.get_or_init(|| env))
 }
 
@@ -110,7 +101,6 @@ impl Diarizer {
         }
         let total_s = samples.len() as f64 / segment::SAMPLE_RATE as f64;
 
-        // 1) Segmentation over 10 s windows.
         let mut masks: Vec<u8> = Vec::new();
         let n_windows = samples.len().div_ceil(WINDOW_SAMPLES);
         for w in 0..n_windows {
@@ -123,12 +113,11 @@ impl Diarizer {
             debug_assert_eq!(frame_masks.len(), FRAMES_PER_WINDOW);
             masks.append(&mut frame_masks);
         }
-        // Trim frames past the real audio end.
+
         let frame_dur = segment::frame_duration_s();
         let valid_frames = (total_s / frame_dur).ceil() as usize;
         masks.truncate(valid_frames.min(masks.len()));
 
-        // 2) Regions per local speaker.
         let mut regions: Vec<(f64, f64)> = Vec::new();
         for bit in 0..segment::LOCAL_SPEAKERS as u8 {
             regions.extend(segment::mask_to_regions(
@@ -144,7 +133,6 @@ impl Diarizer {
             return Ok(Vec::new());
         }
 
-        // 3) Chunk long regions, embed each chunk.
         let mut chunks: Vec<(f64, f64)> = Vec::new();
         for (s, e) in regions {
             let mut cs = s;
@@ -163,7 +151,6 @@ impl Diarizer {
             embeddings.push(self.embed(&samples[a..b])?);
         }
 
-        // 4) Cluster -> spans.
         let labels = cluster::cluster(&embeddings, CLUSTER_THRESHOLD, num_speakers);
         let mut spans: Vec<SpeakerSpan> = chunks
             .iter()
@@ -268,7 +255,7 @@ mod tests {
     fn models_load_and_diarize_silence() {
         let dir = find_models_dir().expect("models missing: run tools/get-models.ps1");
         let mut d = Diarizer::load(&dir).unwrap();
-        // 12 s of quiet noise -> should not crash; spans likely empty.
+
         let samples: Vec<f32> = (0..16_000 * 12).map(|i| ((i * 7919) % 100) as f32 / 5000.0).collect();
         let spans = d.diarize(&samples, None, &mut |_| {}).unwrap();
         for s in &spans {

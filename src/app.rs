@@ -1,12 +1,4 @@
-//! Minimalist egui front-end.
-//!
-//! Responsiveness rules followed here:
-//! - the UI thread never touches WASAPI, the encoder or the disk (beyond the
-//!   initial session scan); everything arrives via `Recorder::poll()`;
-//! - while idle, egui sleeps (no repaints); while recording we repaint at
-//!   20 Hz for the clock and level meters;
-//! - stop is asynchronous: the UI switches to "Finalizing…" instantly and the
-//!   `Stopped` event flips it back, so the window never freezes.
+
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -69,7 +61,7 @@ pub struct WettekApp {
 
     mics: Vec<DeviceInfo>,
     systems: Vec<DeviceInfo>,
-    sel_mic: Option<String>,   // None = system default
+    sel_mic: Option<String>,
     sel_sys: Option<String>,
 
     levels: HashMap<TrackKind, f32>,
@@ -97,7 +89,6 @@ pub struct WettekApp {
     settings: crate::settings::Settings,
     show_settings: bool,
 
-    // Search + filters (library level)
     query: String,
     filters: crate::search::Filters,
     content_index: Option<std::sync::Arc<crate::search::ContentIndex>>,
@@ -270,7 +261,7 @@ impl WettekApp {
             self.sum_status.remove(&dir);
             match result {
                 Ok(_) => {
-                    // Refresh the open detail view so the summary card appears.
+
                     if matches!(&self.view, View::Detail(d) if d.dir == dir) {
                         self.open_detail(dir.clone());
                     }
@@ -387,7 +378,7 @@ impl WettekApp {
                 progress: Some(ptx),
                 ..Default::default()
             };
-            let mut log = |_line: String| {}; // GUI shows progress, not a log
+            let mut log = |_line: String| {};
             let res = crate::transcribe::transcribe_session_auto(&dir, &opts, true, &mut log)
                 .map(|(md, _)| md)
                 .map_err(|e| e.to_string());
@@ -416,8 +407,6 @@ impl WettekApp {
             self.banner = Some(format!("could not start recording: {e}"));
         }
     }
-
-    // ---- UI pieces -------------------------------------------------------
 
     fn record_card(&mut self, ui: &mut egui::Ui) {
         let state = self.recorder.state();
@@ -461,7 +450,7 @@ impl WettekApp {
     }
 
     fn recording_controls(&mut self, ui: &mut egui::Ui, paused: bool) {
-        // Keyboard: Space toggles pause.
+
         if ui.input(|i| i.key_pressed(egui::Key::Space)) {
             self.recorder.set_paused(!paused);
         }
@@ -474,9 +463,9 @@ impl WettekApp {
 
         ui.horizontal(|ui| {
             let (chip_text, chip_color) = if paused { ("PAUSED", AMBER) } else { ("REC", RED) };
-            // Painted dot instead of a font glyph: always renders.
+
             let (rect, _) = ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
-            // Status feedback: the REC dot breathes gently (paused = steady).
+
             let alpha = if !paused && crate::motion::animations_enabled() {
                 let time = ui.input(|i| i.time) as f32;
                 0.55 + 0.45 * (0.5 + 0.5 * (time * std::f32::consts::TAU / 1.6).sin())
@@ -497,7 +486,6 @@ impl WettekApp {
 
         ui.add_space(6.0);
 
-        // One row per active track: name, live level, size so far.
         for kind in TrackKind::ALL {
             if let Some(err) = self.track_errors.get(&kind) {
                 track_row(ui, kind, None, 0, Some(err.clone()));
@@ -541,7 +529,7 @@ impl WettekApp {
     /// Session detail: summary + transcript, in-app (returns true on back).
     fn detail_view(&mut self, ui: &mut egui::Ui, data: &DetailData) -> bool {
         let mut back = false;
-        // Wayfinding: Esc leaves the detail view.
+
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             back = true;
         }
@@ -585,10 +573,8 @@ impl WettekApp {
         }
         ui.add_space(8.0);
 
-        // Display merged turns (ASR micro-fragments -> readable paragraphs).
         let turns = crate::transcript::merge_turns(&data.utterances, 2.0);
-        // Find-in-transcript: instant filter + highlight (researched must-have:
-        // keyword search that jumps straight to the moment).
+
         let find_terms = crate::search::split_terms(&self.find_query);
         let lines: Vec<(String, String)> = turns
             .iter()
@@ -638,7 +624,7 @@ impl WettekApp {
             .auto_shrink([false, false])
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
             .show(ui, |ui| {
-            // egui 0.38: scroll_to_rect lives on Ui, applied to the enclosing ScrollArea.
+
             if let Some(rect) = scroll_target {
                 ui.scroll_to_rect(rect, Some(Align::Center));
             }
@@ -805,7 +791,7 @@ impl WettekApp {
                         ui.label(RichText::new(name).size(theme::T_SUBHEAD));
                         match frac {
                             Some(f) => {
-                                // Smooth the bar toward its target (no jumps).
+
                                 let f = if crate::motion::animations_enabled() {
                                     ui.ctx().animate_value_with_time(
                                         egui::Id::new(("jobprog", dir.clone())),
@@ -869,7 +855,7 @@ impl WettekApp {
                     .desired_width(170.0)
                     .hint_text("search titles or \"term + term\" (Ctrl+F)"),
             );
-            // Common filters as toggle chips.
+
             let chip = |ui: &mut egui::Ui, on: bool, label: &str| {
                 let text = RichText::new(label).size(theme::T_FOOTNOTE);
                 let btn = if on {
@@ -894,7 +880,7 @@ impl WettekApp {
                 self.filters = crate::search::Filters::default();
             }
         });
-        // Content search (transcripts + summaries) once the query is concrete.
+
         let terms = crate::search::split_terms(&self.query);
         if terms.join(" ").len() >= 2 {
             if self.content_index.is_none() && !self.index_building {
@@ -977,7 +963,7 @@ impl WettekApp {
             .auto_shrink([false, true])
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
             .show(ui, |ui| {
-            // Clone: rows are small and row rendering needs &mut self (transcribe).
+
             for session in visible {
                 self.session_row(ui, &session);
             }
@@ -1026,10 +1012,7 @@ impl WettekApp {
                         });
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        // Primary action: view inside the app (HIG: direct,
-                        // in-context). Explorer is the secondary escape hatch.
-                        // Neutral secondary action (accent is reserved for
-                        // active/primary states — egui-design-craft Rule 2).
+
                         if ui.small_button("view").clicked() {
                             self.open_detail(session.dir.clone());
                         }
@@ -1054,7 +1037,7 @@ impl WettekApp {
                     });
                 });
             });
-        // Right-click on a row: the two actions people reach for.
+
         let dir = session.dir.clone();
         card.response.context_menu(|ui| {
             if ui.button("Open folder").clicked() {
@@ -1075,7 +1058,6 @@ impl eframe::App for WettekApp {
         self.handle_events();
         let ctx = ui.ctx().clone();
 
-        // Global shortcuts (Ctrl on Windows/Linux, Cmd on macOS).
         let cmd = ui.input(|i| i.modifiers.command);
         if cmd && ui.input(|i| i.key_pressed(egui::Key::R)) {
             match self.recorder.state() {
@@ -1088,11 +1070,9 @@ impl eframe::App for WettekApp {
             ui.ctx().memory_mut(|m| m.request_focus(egui::Id::new("search-field")));
         }
 
-        // Take the view out so detail rendering can borrow self mutably.
         let view = std::mem::replace(&mut self.view, View::List);
         if let View::Detail(data) = view {
-            // Entry transition: slide+fade from the right, ease-out (apple-design:
-            // spatial consistency; interruptible — back works mid-flight).
+
             let t = if crate::motion::animations_enabled() {
                 let a = ctx.animate_bool_with_time(egui::Id::new("detail-open"), true, 0.22);
                 crate::motion::ease_out_cubic(a)
@@ -1101,8 +1081,7 @@ impl eframe::App for WettekApp {
             };
             let back = egui::CentralPanel::default()
                 .show(ui, |ui| {
-                    // Slide the whole content rect (layout-preserving child Ui,
-                    // so the ScrollArea keeps its full height during the entry).
+
                     let offset = (1.0 - t) * 28.0;
                     let rect = ui.available_rect_before_wrap().translate(egui::vec2(offset, 0.0));
                     ui.scope_builder(
@@ -1118,25 +1097,24 @@ impl eframe::App for WettekApp {
             if !back {
                 self.view = View::Detail(data);
             }
-            // Keep frames coming while a summary is being generated.
+
             if !self.sum_status.is_empty() {
                 ctx.request_repaint_after(Duration::from_millis(300));
             }
             return;
         }
-        // Reset the entry animation while in List so re-entering animates.
+
         ctx.animate_bool_with_time(egui::Id::new("detail-open"), false, 0.0);
 
         egui::CentralPanel::default().show(ui, |ui| {
-            // Header
+
             ui.horizontal(|ui| {
                 ui.label(RichText::new("wettek").size(theme::T_TITLE).strong());
                 if self.import_running {
                     ui.label(RichText::new("importing…").small().color(AMBER));
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    // One quiet menu instead of three buttons (progressive
-                    // disclosure — the record action owns the screen).
+
                     let menu_btn = ui.menu_button(RichText::new("•••").size(theme::T_SUBHEAD), |ui| {
                         if ui
                             .add_enabled(!self.import_running, egui::Button::new("Import from Vibe"))
@@ -1164,7 +1142,6 @@ impl eframe::App for WettekApp {
             });
             ui.add_space(8.0);
 
-            // Error banner
             if let Some(msg) = self.banner.clone() {
                 let shown: String = msg.chars().take(120).collect();
                 let clipped = shown.len() < msg.len();
@@ -1225,14 +1202,13 @@ impl eframe::App for WettekApp {
             self.session_list(ui);
         });
 
-        // Repaint policy: lively while active, asleep when idle.
         match self.recorder.state() {
             State::Recording { .. } | State::Stopping => {
                 ctx.request_repaint_after(Duration::from_millis(50));
             }
             State::Idle => {
                 if self.mics.is_empty() && self.systems.is_empty() {
-                    ctx.request_repaint_after(Duration::from_millis(300)); // device scan pending
+                    ctx.request_repaint_after(Duration::from_millis(300));
                 }
                 if self.import_running || !self.jobs.is_empty() || !self.sum_status.is_empty() {
                     ctx.request_repaint_after(Duration::from_millis(200));
@@ -1242,7 +1218,7 @@ impl eframe::App for WettekApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        // Finalize any in-flight recording so files stay valid.
+
         self.recorder.shutdown();
     }
 }
@@ -1305,7 +1281,7 @@ fn track_row(
                     .desired_height(8.0)
                     .fill(if level > 0.9 { RED } else { GREEN });
                 ui.add(bar);
-                // Long device names must not push the size readout out of the row.
+
                 let dev: String = if dev.chars().count() > 26 {
                     format!("{}…", dev.chars().take(25).collect::<String>())
                 } else {
@@ -1361,7 +1337,7 @@ fn highlighted_text(ui: &mut egui::Ui, text: &str, terms: &[String]) {
     let mut i = 0usize;
     let bytes = lower.as_bytes();
     while i < text.len() {
-        // Longest term first at this position.
+
         let hit = terms
             .iter()
             .filter_map(|t| {
@@ -1372,7 +1348,7 @@ fn highlighted_text(ui: &mut egui::Ui, text: &str, terms: &[String]) {
         let (chunk, color) = match hit {
             Some(n) => (&text[i..i + n], theme::ACCENT_TEXT),
             None => {
-                // Accumulate until the next match start (or end).
+
                 let mut j = i + 1;
                 while j < text.len() {
                     let starts = terms.iter().any(|t| {
@@ -1415,7 +1391,7 @@ fn format_transcript(data: &DetailData) -> String {
 }
 
 fn pretty_name(name: &str) -> String {
-    // 2026-12-04_14-32-10 -> 2026-12-04 14:32:10
+
     let s = name.replacen('_', " ", 1);
     match s.split_once(' ') {
         Some((date, time)) => format!("{date} {}", time.replace('-', ":")),
@@ -1424,7 +1400,7 @@ fn pretty_name(name: &str) -> String {
 }
 
 fn open_path(path: &std::path::Path) {
-    // Best effort: Explorer on Windows, sensible defaults elsewhere.
+
     #[cfg(target_os = "windows")]
     let _ = Command::new("explorer").arg(path).spawn();
     #[cfg(target_os = "macos")]

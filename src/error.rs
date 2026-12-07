@@ -1,9 +1,4 @@
-//! Typed error handling for wettek.
-//!
-//! Every subsystem returns [`Error`] (or a plain `String` once it crosses a
-//! thread boundary into a UI event). Nothing in the capture or writer threads
-//! is allowed to panic: a failure must surface as an event so the other track
-//! keeps recording and already-captured audio is finalized to disk.
+
 
 use thiserror::Error;
 

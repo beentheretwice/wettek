@@ -1,13 +1,4 @@
-//! Pure-Rust kaldi-compatible fbank (replaces the bindgen-dependent knf-rs,
-//! per the no-heavy-toolchain supply-chain policy). Verified against the
-//! reference `kaldi-native-fbank` python package via tests/fixtures/fbank_ref.json.
-//!
-//! Kaldi defaults, as used by sherpa-onnx speaker embedding:
-//! 16 kHz, 25 ms window (400 samples), 10 ms shift (160), snip_edges=true,
-//! per-frame DC removal, pre-emphasis 0.97, Povey window (hanning^0.85),
-//! 512-point FFT, power spectrum, 80 HTK-mel triangular bins 20 Hz..8 kHz,
-//! natural log with epsilon floor, input scaled to int16 range, and
-//! per-utterance mean normalization (CMN) applied at the end.
+
 
 use std::sync::OnceLock;
 
@@ -17,8 +8,8 @@ use rustfft::num_complex::Complex32;
 use crate::error::{Error, Result};
 
 const SAMPLE_RATE: usize = 16_000;
-const WINDOW_LEN: usize = 400; // 25 ms
-const WINDOW_SHIFT: usize = 160; // 10 ms
+const WINDOW_LEN: usize = 400;
+const WINDOW_SHIFT: usize = 160;
 const FFT_LEN: usize = 512;
 const NUM_BINS: usize = 80;
 const LOW_FREQ: f64 = 20.0;
@@ -28,8 +19,8 @@ const PREEMPH: f32 = 0.97;
 const INT16_SCALE: f32 = 32768.0;
 
 struct FbankCore {
-    window: Vec<f32>,          // povey window, WINDOW_LEN
-    mel_filters: Vec<(usize, Vec<f32>)>, // (first fft bin, weights) per mel bin
+    window: Vec<f32>,
+    mel_filters: Vec<(usize, Vec<f32>)>,
 }
 
 fn htk_mel(f: f64) -> f64 {
@@ -37,7 +28,7 @@ fn htk_mel(f: f64) -> f64 {
 }
 
 fn build_core() -> FbankCore {
-    // Povey window: hanning^0.85.
+
     let window: Vec<f32> = (0..WINDOW_LEN)
         .map(|i| {
             let h = 0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / (WINDOW_LEN - 1) as f64).cos();
@@ -45,7 +36,6 @@ fn build_core() -> FbankCore {
         })
         .collect();
 
-    // Triangular mel filters over FFT-bin frequencies (kaldi GetMelBanks).
     let num_fft_bins = FFT_LEN / 2 + 1;
     let fft_bin_width = SAMPLE_RATE as f64 / FFT_LEN as f64;
     let mel_low = htk_mel(LOW_FREQ);
@@ -122,14 +112,12 @@ pub fn compute(samples: &[f32]) -> Result<(usize, usize, Vec<f32>)> {
         let start = f * WINDOW_SHIFT;
         let frame = &samples[start..start + WINDOW_LEN];
 
-        // Kaldi ExtractWindow order: int16 scale, per-frame DC removal,
-        // THEN pre-emphasis, THEN window.
         let mean = frame.iter().sum::<f32>() / WINDOW_LEN as f32;
         let mut windowed = [0.0f32; WINDOW_LEN];
         for i in 0..WINDOW_LEN {
             windowed[i] = (frame[i] - mean) * INT16_SCALE;
         }
-        // Pre-emphasis (backwards so it uses pre-emphasis-source values).
+
         for i in (1..WINDOW_LEN).rev() {
             windowed[i] -= PREEMPH * windowed[i - 1];
         }
@@ -144,7 +132,6 @@ pub fn compute(samples: &[f32]) -> Result<(usize, usize, Vec<f32>)> {
         }
         fft.process(&mut buf);
 
-        // Power spectrum -> mel energies -> log.
         let power: Vec<f32> = buf[..num_fft_bins].iter().map(|c| c.norm_sqr()).collect();
         for (b, (first, weights)) in core.mel_filters.iter().enumerate() {
             let mut e = 0.0f32;
@@ -155,7 +142,6 @@ pub fn compute(samples: &[f32]) -> Result<(usize, usize, Vec<f32>)> {
         }
     }
 
-    // Per-utterance CMN (per bin), matching knf-rs behavior.
     for b in 0..NUM_BINS {
         let mean = (0..num_frames).map(|f| out[f * NUM_BINS + b]).sum::<f32>() / num_frames as f32;
         for f in 0..num_frames {
@@ -194,8 +180,7 @@ mod tests {
             .enumerate()
             .fold((0usize, 0.0f32), |(bi, bv), (i, d)| if d > bv { (i, d) } else { (bi, bv) });
         let (frame, bin) = (argmax / fx.num_bins, argmax % fx.num_bins);
-        // Raw (non-CMN) reference energy at that point, recomputed from the
-        // fixture by undoing CMN is overkill; report our value instead.
+
         assert!(
             max_diff < 0.15,
             "max diff vs kaldi reference: {max_diff} at frame {frame} bin {bin} (ours: {})",
@@ -210,7 +195,7 @@ mod tests {
 
     #[test]
     fn frame_count_snip_edges() {
-        // 8000 samples: 1 + (8000-400)/160 = 48 frames.
+
         let (frames, _, _) = compute(&vec![0.01f32; 8000]).unwrap();
         assert_eq!(frames, 48);
     }

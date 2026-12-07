@@ -1,13 +1,4 @@
-//! Recording orchestration: owns the capture/writer threads and the session
-//! lifecycle (Idle -> Recording -> Stopping -> Idle).
-//!
-//! The UI thread never blocks on audio work: `start` only creates a directory
-//! and spawns threads (WASAPI init happens inside the capture threads),
-//! `stop` just sets a flag, and thread completion is observed through the
-//! event channel. Files are always finalized: capture exit closes the channel,
-//! the writer then flushes the Ogg stream and reports real metadata, and only
-//! after every started track reported do we write `meta.json` and rejoin the
-//! threads (joining finished threads is instant).
+
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -123,8 +114,7 @@ impl Recorder {
         self.finished.clear();
 
         let t0 = std::time::Instant::now();
-        // If spawning fails halfway, stop and join whatever is already running
-        // so we never leak threads recording into a session we report as failed.
+
         let spawned = (|| -> Result<usize> {
             let mut n = 0;
             for kind in TrackKind::ALL {
@@ -171,7 +161,7 @@ impl Recorder {
                 for j in self.joins.drain(..) {
                     let _ = j.join();
                 }
-                std::fs::remove_dir(&dir).ok(); // empty; fails harmlessly otherwise
+                std::fs::remove_dir(&dir).ok();
                 return Err(e);
             }
         }
@@ -235,8 +225,7 @@ impl Recorder {
             }
             Event::TrackError(kind, msg) => {
                 self.failed.insert(*kind, msg.clone());
-                // Every capture track failed while recording -> stop the session
-                // (a single failed track leaves the other one recording).
+
                 if matches!(self.state, State::Recording { .. })
                     && self.failed.len() >= TrackKind::ALL.len()
                 {
@@ -258,8 +247,7 @@ impl Recorder {
 
     fn finalize_session(&mut self) {
         if let (Some(dir), Some(started)) = (self.session_dir.clone(), self.started_at.take()) {
-            // Replace the generic track labels with the real device names
-            // reported by the capture threads.
+
             let tracks = self
                 .finished
                 .iter()
@@ -284,7 +272,7 @@ impl Recorder {
             }
         }
         for j in self.joins.drain(..) {
-            let _ = j.join(); // threads already exited; join is instant
+            let _ = j.join();
         }
         self.started.clear();
         self.failed.clear();
@@ -302,7 +290,7 @@ impl Recorder {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        // Last resort: don't hang the process on a stuck driver.
+
         for j in self.joins.drain(..) {
             let _ = j.join();
         }

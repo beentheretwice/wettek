@@ -1,5 +1,4 @@
-//! Motion per the apple-design skill: restrained, meaningful, and OFF when the
-//! OS requests reduced motion (Apple principle: accessibility is not optional).
+
 
 /// Windows "Show animations" setting (SPI_GETCLIENTAREAANIMATION). Cached;
 /// defaults to true when unavailable.
@@ -60,7 +59,7 @@ mod tests {
         assert_eq!(meter_step(0.1, 0.8), 0.8, "attack is instant");
         let d = meter_step(0.8, 0.0);
         assert!(d < 0.8 && d > 0.5, "decay is gradual: {d}");
-        // Converges toward target.
+
         let mut v = 0.8;
         for _ in 0..60 {
             v = meter_step(v, 0.0);

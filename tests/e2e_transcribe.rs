@@ -1,6 +1,4 @@
-//! End-to-end: synthesize two voices (SAPI), build a fake two-track session,
-//! run the real CLI. Needs Python + faster-whisper + ffmpeg. Ignored by default.
-//! Run: cargo test --test e2e_transcribe -- --ignored --nocapture
+
 
 use std::fs;
 use std::path::Path;
@@ -48,7 +46,6 @@ fn diarizes_two_speakers_in_system_track() {
     let dir = root.join("2026-12-04_13-00-00");
     fs::create_dir_all(&dir).unwrap();
 
-    // System track: Zira, then David, then Zira (one continuous file).
     let sys_wav = root.join("sys.wav");
     let script = format!(
         "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; \
@@ -60,7 +57,7 @@ fn diarizes_two_speakers_in_system_track() {
     );
     ps(&script);
     to_opus(&sys_wav, &dir.join("system.opus"));
-    to_opus(&sys_wav, &dir.join("mic.opus")); // content irrelevant here
+    to_opus(&sys_wav, &dir.join("mic.opus"));
     fs::write(
         dir.join("meta.json"),
         r#"{"app":"wettek-test","started_at":"2026-12-04T13:00:00+00:00","stopped_at":"2026-12-04T13:00:30+00:00","paused_s":0.0,
@@ -112,8 +109,6 @@ fn transcribe_two_track_session() {
     )
     .unwrap();
 
-    // --no-diarize: this test covers the Me/Them merge contract; speaker
-    // labels have their own test above.
     let status = Command::new(env!("CARGO_BIN_EXE_wettek"))
         .arg("--transcribe")
         .arg(&dir)

@@ -1,10 +1,4 @@
-//! Recording sessions on disk.
-//!
-//! Layout: `recordings/<yyyy-mm-dd_hh-mm-ss>/{mic.opus, system.opus, meta.json}`.
-//! `meta.json` is written atomically (tmp + rename) when a recording stops, so a
-//! crash never leaves a half-written metadata file. Sessions without a readable
-//! `meta.json` still show up in the list (flagged incomplete) because the audio
-//! files themselves are valid up to the last flushed Ogg page.
+
 
 use std::fs;
 use std::io::Write;
@@ -59,7 +53,7 @@ pub struct TrackMeta {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionMeta {
     pub app: String,
-    pub started_at: String, // RFC 3339, local offset
+    pub started_at: String,
     pub stopped_at: String,
     pub paused_s: f64,
     pub tracks: Vec<(TrackKind, TrackMeta)>,
@@ -128,7 +122,7 @@ pub fn write_meta(dir: &Path, meta: &SessionMeta) -> Result<()> {
     {
         let mut f = fs::File::create(&tmp)?;
         f.write_all(json.as_bytes())?;
-        f.sync_all().ok(); // best effort durability
+        f.sync_all().ok();
     }
     fs::rename(&tmp, &dst)?;
     Ok(())
@@ -155,11 +149,11 @@ pub fn scan_sessions(root: &Path) -> Vec<Session> {
             }
         }
         if meta.is_none() && files.is_empty() {
-            continue; // not a session folder
+            continue;
         }
         out.push(Session { dir, name, meta, files });
     }
-    out.sort_by(|a, b| b.name.cmp(&a.name)); // timestamp names sort chronologically
+    out.sort_by(|a, b| b.name.cmp(&a.name));
     out
 }
 

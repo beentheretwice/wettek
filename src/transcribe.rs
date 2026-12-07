@@ -1,9 +1,4 @@
-//! Transcription orchestration: runs the Python ASR worker per track, merges
-//! results into transcript.md / transcript.json inside the session folder.
-//!
-//! Everything is local: faster-whisper (CPU, int8) + models in the HF cache.
-//! Progress is reported through a callback so both the CLI and the GUI can
-//! display it without this module knowing about either.
+
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -31,7 +26,7 @@ pub type ProgressTx = std::sync::mpsc::Sender<(PathBuf, TranscribeProgress)>;
 
 #[derive(Debug, Clone)]
 pub struct TranscribeOptions {
-    pub model: String, // "small" default; "large-v3-turbo" for quality
+    pub model: String,
     pub language: Option<String>,
     /// Set to abort: the ASR child is killed, Err("cancelled") returned.
     pub cancel: Option<Arc<AtomicBool>>,
@@ -43,7 +38,7 @@ pub struct TranscribeOptions {
 
 impl Default for TranscribeOptions {
     fn default() -> Self {
-        // NOT derivable: model must default to "small", not "".
+
         Self {
             model: "small".into(),
             language: None,
@@ -98,7 +93,7 @@ pub fn find_worker_script() -> Result<PathBuf> {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             candidates.push(dir.join("tools").join("transcribe.py"));
-            // target/debug/wettek.exe -> repo root is two levels up
+
             candidates.push(dir.join("..").join("..").join("tools").join("transcribe.py"));
         }
     }
@@ -134,8 +129,6 @@ fn run_asr(
     })?;
     let pid = child.id();
 
-    // Stderr is read on its own thread; the loop below must never block on it
-    // (a suspended child produces no output — blocking would deadlock resume).
     let (line_tx, line_rx) = std::sync::mpsc::channel::<String>();
     if let Some(err) = child.stderr.take() {
         std::thread::spawn(move || {
@@ -163,7 +156,7 @@ fn run_asr(
                 log(l);
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break, // child closed stderr
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
         }
         if opts.is_cancelled() {
             if suspended {
@@ -276,7 +269,7 @@ pub fn transcribe_session(
 
     let mut parsed = std::collections::HashMap::new();
     for (kind, tmeta) in &meta.tracks {
-        opts.wait_if_paused()?; // pause between tracks; cancel checked inside
+        opts.wait_if_paused()?;
         let audio = dir.join(&tmeta.file);
         if !audio.is_file() {
             log(format!("skipping {kind:?}: {} missing", tmeta.file));
@@ -332,7 +325,7 @@ mod tests {
 
     #[test]
     fn finds_worker_script_from_repo_root() {
-        // Tests run with cwd = crate root, where tools/transcribe.py exists.
+
         assert!(find_worker_script().is_ok());
     }
 

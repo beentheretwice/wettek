@@ -1,5 +1,4 @@
-//! Embedding helpers: fbank features (knf-rs) + vector math.
-//! The CAMPPlus ONNX call itself lives in `mod.rs` next to the other session.
+
 
 use crate::error::{Error, Result};
 
@@ -41,7 +40,7 @@ mod tests {
 
     #[test]
     fn fbank_shape_for_one_second() {
-        // 1 s of 440 Hz at 16 kHz -> ~97-100 frames of 80 bins.
+
         let samples: Vec<f32> = (0..16_000)
             .map(|i| (i as f32 * 440.0 * 2.0 * std::f32::consts::PI / 16_000.0).sin() * 0.3)
             .collect();

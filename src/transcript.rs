@@ -1,8 +1,4 @@
-//! Merged, speaker-attributed transcripts.
-//!
-//! Pure data + logic: parsing per-track ASR JSON, shifting by per-track start
-//! offsets, assigning speaker labels, rendering markdown. No I/O beyond types,
-//! so everything here is unit-testable without models or Python.
+
 
 use serde::{Deserialize, Serialize};
 
@@ -166,7 +162,7 @@ mod tests {
     fn merge_orders_by_shifted_time_and_labels() {
         let mic = parse_track_json(MIC_JSON).unwrap();
         let sys = parse_track_json(SYS_JSON).unwrap();
-        // mic started 0.5 s after session start, system 0.2 s after.
+
         let merged = merge(&mic, 0.5, &sys, 0.2, None);
         let texts: Vec<&str> = merged.iter().map(|u| u.text.as_str()).collect();
         assert_eq!(
@@ -185,7 +181,7 @@ mod tests {
         let sys = parse_track_json(SYS_JSON).unwrap();
         let labels = vec!["Speaker 2".to_string(), "Speaker 1".to_string()];
         let merged = merge(&mic, 0.0, &sys, 0.0, Some(&labels));
-        assert_eq!(merged[1].speaker, "Speaker 2"); // first system segment
+        assert_eq!(merged[1].speaker, "Speaker 2");
         assert_eq!(merged[2].speaker, "Speaker 1");
     }
 
@@ -205,8 +201,8 @@ mod tests {
             u(0.0, 0.5, "Speaker 1", "to"),
             u(0.6, 1.0, "Speaker 1", "Nordin"),
             u(1.1, 1.5, "Speaker 1", "for the"),
-            u(4.0, 4.5, "Speaker 1", "room"), // gap > 2s -> new turn
-            u(4.6, 5.0, "Speaker 2", "no"),   // speaker change -> new turn
+            u(4.0, 4.5, "Speaker 1", "room"),
+            u(4.6, 5.0, "Speaker 2", "no"),
             u(5.1, 5.5, "Speaker 2", "this one"),
         ];
         let m = merge_turns(&us, 2.0);

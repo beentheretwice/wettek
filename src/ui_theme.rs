@@ -1,7 +1,4 @@
-//! Apple-HIG-inspired design tokens (dark). See
-//! docs/plans/2026-12-04-ux-vibe-import.md for the rationale:
-//! Clarity (legible type scale, precise spacing), Deference (chrome recedes,
-//! fills over borders, color only where semantic), Depth (clear hierarchy).
+
 
 use eframe::egui::{self, Color32, CornerRadius, Stroke};
 
@@ -24,22 +21,18 @@ pub const AMBER: Color32 = Color32::from_rgb(0xFF, 0xD6, 0x0A);
 pub const BG_DANGER: Color32 = Color32::from_rgb(0x46, 0x1E, 0x1E);
 pub const TEXT_DANGER: Color32 = Color32::from_rgb(0xFF, 0xB4, 0xB4);
 
-// 4-tier scale per egui-design-craft: Title / Section / Body / Caption.
-// Names kept for call-site stability; values collapsed (13/14 and 11.5/12 were
-// visually identical pairs).
-pub const T_LARGE_TITLE: f32 = 22.0; // Title
-pub const T_TITLE: f32 = 22.0; // Title
-pub const T_HEADLINE: f32 = 15.0; // Section
-pub const T_BODY: f32 = 14.0; // Body
-pub const T_SUBHEAD: f32 = 12.0; // Caption
-pub const T_FOOTNOTE: f32 = 12.0; // Caption
+pub const T_LARGE_TITLE: f32 = 22.0;
+pub const T_TITLE: f32 = 22.0;
+pub const T_HEADLINE: f32 = 15.0;
+pub const T_BODY: f32 = 14.0;
+pub const T_SUBHEAD: f32 = 12.0;
+pub const T_FOOTNOTE: f32 = 12.0;
 
 pub const R_CARD: u8 = 10;
 pub const R_BUTTON: u8 = 8;
 /// Pill shape for toggle chips.
 pub const R_PILL: u8 = 20;
 
-// Card/section padding (Margin tokens — no numeric literals in views).
 pub const PAD_CARD: f32 = 12.0;
 pub const PAD_ROW: f32 = 10.0;
 pub const PAD_SUMMARY: f32 = 14.0;
@@ -97,15 +90,14 @@ pub fn bold(size: f32) -> egui::FontId {
 
 pub fn apply(ctx: &egui::Context) {
     load_system_fonts(ctx);
-    // Lock dark: egui follows the OS theme by default, which flipped the app
-    // to a half-light/half-dark mix on light-mode systems (craft bug).
+
     ctx.set_theme(egui::ThemePreference::Dark);
     let mut v = egui::Visuals::dark();
     v.window_fill = BG_WINDOW;
     v.panel_fill = BG_WINDOW;
     v.extreme_bg_color = BG_CARD;
     v.faint_bg_color = BG_CARD;
-    // Chrome recedes: no stroked boxes, fills carry the structure.
+
     v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, LABEL);
     v.widgets.noninteractive.bg_stroke = Stroke::NONE;
     v.widgets.inactive.weak_bg_fill = BG_CARD;
@@ -122,13 +114,12 @@ pub fn apply(ctx: &egui::Context) {
     v.widgets.hovered.corner_radius = CornerRadius::same(R_BUTTON);
     v.widgets.active.corner_radius = CornerRadius::same(R_BUTTON);
     ctx.set_visuals_of(egui::Theme::Dark, v);
-    // egui 0.38: spacing lives on Style, not Visuals.
+
     ctx.all_styles_mut(|s| {
         s.spacing.item_spacing = egui::vec2(8.0, 8.0);
         s.spacing.button_padding = egui::vec2(12.0, 6.0);
-        s.animation_time = 0.12; // hover/press fades: fast, per apple-design
-        // Text is content: everything readable must be selectable/copyable
-        // (WinUI guidance + the #1 user complaint about non-native UIs).
+        s.animation_time = 0.12;
+
         s.interaction.selectable_labels = true;
     });
 }
@@ -137,10 +128,10 @@ pub fn apply(ctx: &egui::Context) {
 pub const SPEAKER_PALETTE: [Color32; 6] = [
     ACCENT,
     GREEN,
-    Color32::from_rgb(0xFF, 0x9F, 0x0A), // orange
-    Color32::from_rgb(0xBF, 0x5A, 0xF2), // purple
-    Color32::from_rgb(0xFF, 0x37, 0x5F), // pink
-    Color32::from_rgb(0x64, 0xD2, 0xFF), // teal
+    Color32::from_rgb(0xFF, 0x9F, 0x0A),
+    Color32::from_rgb(0xBF, 0x5A, 0xF2),
+    Color32::from_rgb(0xFF, 0x37, 0x5F),
+    Color32::from_rgb(0x64, 0xD2, 0xFF),
 ];
 
 pub fn speaker_color(name: &str) -> Color32 {
@@ -176,13 +167,13 @@ mod tests {
                 contrast_ratio(secondary, bg)
             );
             for accent in [ACCENT_TEXT, RED, GREEN, AMBER] {
-                // danger pair on its own surface
+
                 assert!(
                     contrast_ratio(TEXT_DANGER, BG_DANGER) >= 4.5,
                     "TEXT_DANGER on BG_DANGER: {:.2}",
                     contrast_ratio(TEXT_DANGER, BG_DANGER)
                 );
-                // (ACCENT itself is fills-only, exempt as non-text)
+
                 assert!(
                     contrast_ratio(accent, bg) >= 4.5,
                     "accent {accent:?} on {bg:?}: {:.2}",
