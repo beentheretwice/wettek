@@ -562,7 +562,7 @@ impl WettekApp {
             });
         });
         ui.add_space(4.0);
-        ui.label(RichText::new(&data.title).size(theme::T_LARGE_TITLE).strong());
+        ui.label(RichText::new(truncate(&data.title, 32)).size(theme::T_LARGE_TITLE).strong());
         if !data.subtitle.is_empty() {
             ui.label(RichText::new(&data.subtitle).size(theme::T_SUBHEAD).color(FG_DIM));
         }
@@ -899,14 +899,28 @@ impl WettekApp {
         ui.add_space(4.0);
 
         if self.sessions.is_empty() {
-            ui.label(RichText::new("nothing yet").color(FG_DIM).italics());
+            ui.label(RichText::new("No recordings yet").color(FG_DIM));
+            ui.horizontal(|ui| {
+                if ui.button("Start recording").clicked() {
+                    self.start_recording();
+                }
+                if ui.button("Import from Vibe").clicked() {
+                    self.start_import();
+                }
+            });
             return;
         }
 
         let visible: Vec<Session> =
             self.sessions.clone().into_iter().filter(|s| self.session_visible(s)).collect();
         if visible.is_empty() {
-            ui.label(RichText::new("no recordings match").color(FG_DIM).italics());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("No recordings match").color(FG_DIM));
+                if ui.small_button("clear search and filters").clicked() {
+                    self.query.clear();
+                    self.filters = crate::search::Filters::default();
+                }
+            });
         }
         ScrollArea::vertical()
             .auto_shrink([false, true])
@@ -1093,17 +1107,22 @@ impl eframe::App for WettekApp {
 
             // Error banner
             if let Some(msg) = self.banner.clone() {
+                let shown: String = msg.chars().take(120).collect();
+                let clipped = shown.len() < msg.len();
                 egui::Frame::group(ui.style())
-                    .fill(Color32::from_rgb(70, 30, 30))
-                    .corner_radius(8.0)
+                    .fill(theme::BG_DANGER)
+                    .corner_radius(theme::R_CARD)
                     .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(msg).color(Color32::from_rgb(255, 180, 180)));
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui.small_button("×").clicked() {
-                                    self.banner = None;
-                                }
-                            });
+                        ui.set_width(ui.available_width());
+                        ui.horizontal_wrapped(|ui| {
+                            let resp =
+                                ui.label(RichText::new(shown).color(theme::TEXT_DANGER));
+                            if clipped {
+                                resp.on_hover_text(msg);
+                            }
+                            if ui.small_button("×").clicked() {
+                                self.banner = None;
+                            }
                         });
                     });
                 ui.add_space(8.0);

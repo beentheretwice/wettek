@@ -20,6 +20,10 @@ pub const RED: Color32 = Color32::from_rgb(0xFF, 0x6B, 0x61);
 pub const GREEN: Color32 = Color32::from_rgb(0x30, 0xD1, 0x58);
 pub const AMBER: Color32 = Color32::from_rgb(0xFF, 0xD6, 0x0A);
 
+/// Semantic danger pair (banner, errors). Contrast-tested below like the rest.
+pub const BG_DANGER: Color32 = Color32::from_rgb(0x46, 0x1E, 0x1E);
+pub const TEXT_DANGER: Color32 = Color32::from_rgb(0xFF, 0xB4, 0xB4);
+
 pub const T_LARGE_TITLE: f32 = 26.0;
 pub const T_TITLE: f32 = 20.0;
 pub const T_HEADLINE: f32 = 15.0;
@@ -161,6 +165,12 @@ mod tests {
                 contrast_ratio(secondary, bg)
             );
             for accent in [ACCENT_TEXT, RED, GREEN, AMBER] {
+                // danger pair on its own surface
+                assert!(
+                    contrast_ratio(TEXT_DANGER, BG_DANGER) >= 4.5,
+                    "TEXT_DANGER on BG_DANGER: {:.2}",
+                    contrast_ratio(TEXT_DANGER, BG_DANGER)
+                );
                 // (ACCENT itself is fills-only, exempt as non-text)
                 assert!(
                     contrast_ratio(accent, bg) >= 4.5,
