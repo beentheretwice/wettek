@@ -15,6 +15,7 @@ mod motion;
 mod proc;
 mod error;
 mod recorder;
+mod search;
 mod session;
 mod settings;
 mod summarize;
