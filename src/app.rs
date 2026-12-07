@@ -903,12 +903,17 @@ impl WettekApp {
             return;
         }
 
+        let visible: Vec<Session> =
+            self.sessions.clone().into_iter().filter(|s| self.session_visible(s)).collect();
+        if visible.is_empty() {
+            ui.label(RichText::new("no recordings match").color(FG_DIM).italics());
+        }
         ScrollArea::vertical()
             .auto_shrink([false, true])
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
             .show(ui, |ui| {
             // Clone: rows are small and row rendering needs &mut self (transcribe).
-            for session in self.sessions.clone() {
+            for session in visible {
                 self.session_row(ui, &session);
             }
         });

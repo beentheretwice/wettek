@@ -75,6 +75,12 @@ without a quality/feasibility loss IS Rust.
   labels + `painter()` shapes.
 - Long dynamic strings (device names) get truncated before they break layouts.
 
+## Scripted patches
+
+- When applying multi-site edits via a script (python `replace`, sed), the
+  call MUST verify each anchor landed (grep for every new call site) — silent
+  no-op anchors shipped a dead filter once (2026-12-07).
+
 ## Commits & repo hygiene
 
 - `feat:` / `fix:` / `chore:` / `docs:` prefixes; commit per plan task.
