@@ -28,7 +28,7 @@
         "title": "Voice enrollment for speaker naming",
         "description": "Enroll known voices into a local embedding DB, match diarization clusters to names, rename UI for Speaker N, persist so future transcripts show real names.",
         "details": "CAMPPlus embeddings already extracted in src/diarize; add a voices store under APPDATA, cosine match against cluster centroids, rename control in the detail view. Local only.",
-        "testStrategy": "",
+        "testStrategy": "Enroll a voice via CLI; verify transcript shows the enrolled name instead of Speaker N on a session with that voice; unit-test cosine matching against synthetic embeddings.",
         "status": "pending",
         "dependencies": [],
         "priority": "high",
