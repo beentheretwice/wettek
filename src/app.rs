@@ -898,7 +898,7 @@ impl WettekApp {
             } else {
                 crate::i18n::tr(self.lang, crate::i18n::T::Summarize)
             };
-                        if ui.small_button(label).clicked() {
+                        if ui.button(label).clicked() {
                             self.start_summarize(data.dir.clone());
                         }
                     }
@@ -943,14 +943,14 @@ impl WettekApp {
                             .small()
                             .color(FG_DIM),
                     );
-                    if ui.small_button(crate::i18n::tr(self.lang, crate::i18n::T::Prev)).clicked() {
+                    if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::Prev)).clicked() {
                         self.find_sel = self.find_sel.saturating_sub(1);
                     }
-                    if ui.small_button(crate::i18n::tr(self.lang, crate::i18n::T::Next)).clicked() {
+                    if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::Next)).clicked() {
                         self.find_sel = (self.find_sel + 1).min(matches.len() - 1);
                     }
                 }
-                if ui.small_button(crate::i18n::tr(self.lang, crate::i18n::T::Clear)).clicked() {
+                if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::Clear)).clicked() {
                     self.find_query.clear();
                     self.find_sel = 0;
                 }
@@ -984,8 +984,7 @@ impl WettekApp {
                         ui.set_width(ui.available_width());
                         render_light_markdown(ui, summary);
                     });
-                let sum_ctx = ui.interact(card.response.rect, ui.id().with("summary-ctx"), egui::Sense::click());
-                sum_ctx.context_menu(|ui| {
+                card.response.interact(egui::Sense::click()).context_menu(|ui| {
                     if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::CopySummary)).clicked() {
                         ui.ctx().copy_text(summary_text.clone());
                         self.copied_at = Some(std::time::Instant::now());
@@ -1029,8 +1028,7 @@ impl WettekApp {
                 }
                 let (text, stamp, speaker) =
                     (u.text.clone(), fmt_duration(u.start), u.speaker.clone());
-                let ctx_resp = ui.interact(row.rect, ui.id().with(("turn-ctx", i)), egui::Sense::click());
-                ctx_resp.context_menu(|ui| {
+                row.interact(egui::Sense::click()).context_menu(|ui| {
                     if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::CopyLine)).clicked() {
                         ui.ctx().copy_text(text.clone());
                         ui.close();
@@ -1174,7 +1172,7 @@ impl WettekApp {
                             }
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.small_button(crate::i18n::tr(self.lang, crate::i18n::T::Cancel)).clicked() {
+                            if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::Cancel)).clicked() {
                                 cancel.store(true, Ordering::Relaxed);
                                 if queued {
                                     self.jobs.remove(&dir);
@@ -1187,7 +1185,7 @@ impl WettekApp {
                 } else {
                     crate::i18n::tr(self.lang, crate::i18n::T::JobPause)
                 };
-                                if ui.small_button(label).clicked() {
+                                if ui.button(label).clicked() {
                                     pause.store(!paused, Ordering::Relaxed);
                                     if let Some(j) = self.jobs.get_mut(&dir) {
                                         if let JobState::Running { paused, .. } = &mut j.state {
@@ -1204,22 +1202,23 @@ impl WettekApp {
     }
 
     fn search_bar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            let search_w = (ui.available_width() * 0.382).clamp(140.0, 220.0);
+        ui.horizontal_wrapped(|ui| {
+            let search_w = (ui.available_width() * 0.32).clamp(120.0, 200.0);
             ui.add(
                 egui::TextEdit::singleline(&mut self.query)
                     .id(egui::Id::new("search-field"))
                     .desired_width(search_w)
                     .hint_text(crate::i18n::tr(self.lang, crate::i18n::T::SearchHint)),
             );
-        });
-        ui.horizontal_wrapped(|ui| {
             let chip = |ui: &mut egui::Ui, on: bool, label: &str| {
+                ui.spacing_mut().button_padding = egui::vec2(theme::SPACE_XS, theme::SPACE_XXS);
                 let text = RichText::new(label).size(theme::T_BODY);
                 let btn = if on {
                     egui::Button::new(text.color(egui::Color32::WHITE)).fill(theme::ACCENT)
                 } else {
-                    egui::Button::new(text.color(theme::LABEL_SECONDARY)).fill(theme::BG_CARD)
+                    egui::Button::new(text.color(theme::ACCENT_TEXT))
+                        .fill(theme::BG_CARD)
+                        .stroke(egui::Stroke::new(1.0, theme::SEPARATOR))
                 };
                 ui.add(btn.corner_radius(theme::R_PILL)).clicked()
             };
@@ -1284,10 +1283,13 @@ impl WettekApp {
         ui.horizontal(|ui| {
             ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::PreviousRecordings)).strong());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(
-                    RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::ListTagline))
-                        .small()
-                        .color(FG_DIM),
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::ListTagline))
+                            .small()
+                            .color(FG_DIM),
+                    )
+                    .truncate(),
                 );
             });
         });
@@ -1311,7 +1313,7 @@ impl WettekApp {
         if visible.is_empty() {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::NoMatch)).color(FG_DIM));
-                if ui.small_button(crate::i18n::tr(self.lang, crate::i18n::T::ClearSearchFilters)).clicked() {
+                if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::ClearSearchFilters)).clicked() {
                     self.query.clear();
                     self.filters = crate::search::Filters::default();
                 }
@@ -1392,7 +1394,7 @@ impl WettekApp {
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
 
-                        if ui.small_button(crate::i18n::tr(self.lang, crate::i18n::T::View)).clicked() {
+                        if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::View)).clicked() {
                             self.open_detail(session.dir.clone());
                         }
                         let tpath = session.dir.join("transcript.md");
@@ -1408,7 +1410,7 @@ impl WettekApp {
                                 };
                                 ui.label(RichText::new(label).small().color(AMBER));
                             } else if session.meta.is_some()
-                                && ui.small_button(crate::i18n::tr(self.lang, crate::i18n::T::Transcribe)).clicked()
+                                && ui.button(crate::i18n::tr(self.lang, crate::i18n::T::Transcribe)).clicked()
                             {
                                 self.start_transcribe(session.dir.clone());
                             }
@@ -1418,8 +1420,7 @@ impl WettekApp {
             });
 
         let dir = session.dir.clone();
-        let row_ctx = ui.interact(card.response.rect, ui.id().with(("session-ctx", &session.dir)), egui::Sense::click());
-        row_ctx.context_menu(|ui| {
+        card.response.interact(egui::Sense::click()).context_menu(|ui| {
             if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::OpenFolder)).clicked() {
                 open_path(&dir);
                 ui.close();
@@ -1643,7 +1644,7 @@ impl eframe::App for WettekApp {
                             if clipped {
                                 resp.on_hover_text(msg);
                             }
-                            if ui.small_button("×").clicked() {
+                            if ui.button("×").clicked() {
                                 self.banner = None;
                             }
                         });

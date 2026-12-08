@@ -177,7 +177,7 @@ pub fn tr(lang: Lang, key: T) -> &'static str {
         (En, PreviousRecordings) => "Previous recordings",
         (Fr, PreviousRecordings) => "Enregistrements précédents",
         (En, ListTagline) => "48 kHz mono Opus · transcription-ready",
-        (Fr, ListTagline) => "Opus mono 48 kHz · prêt à transcrire",
+        (Fr, ListTagline) => "Opus 48 kHz · prêt à transcrire",
         (En, NoRecordingsYet) => "No recordings yet",
         (Fr, NoRecordingsYet) => "Aucun enregistrement",
         (En, NoMatch) => "No recordings match",

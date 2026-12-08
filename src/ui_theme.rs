@@ -32,10 +32,9 @@ pub const T_BODY: f32 = 14.0;
 pub const T_SUBHEAD: f32 = 11.0;
 pub const T_FOOTNOTE: f32 = 11.0;
 
-pub const R_CARD: u8 = 10;
-pub const R_BUTTON: u8 = 8;
-/// Pill shape for toggle chips.
-pub const R_PILL: u8 = 20;
+pub const R_CARD: u8 = 0;
+pub const R_BUTTON: u8 = 0;
+pub const R_PILL: u8 = 0;
 
 /// Spacing tokens: phi progression of the 16dp base per
 /// proportional-layout-system (4 / 6 / 10 / 16 / 26 / 42 / 68).
@@ -45,9 +44,9 @@ pub const SPACE_XS: f32 = 6.0;
 pub const SPACE_SM: f32 = 10.0;
 pub const SPACE_MD: f32 = 16.0;
 
-pub const PAD_CARD: f32 = SPACE_MD;
-pub const PAD_ROW: f32 = SPACE_SM;
-pub const PAD_SUMMARY: f32 = SPACE_MD;
+pub const PAD_CARD: f32 = SPACE_SM;
+pub const PAD_ROW: f32 = SPACE_XS;
+pub const PAD_SUMMARY: f32 = SPACE_SM;
 pub const PAD_WINDOW: f32 = SPACE_MD;
 
 /// Touch-friendly control floor (44dp) applied globally via
@@ -141,7 +140,7 @@ pub fn apply(ctx: &egui::Context) {
             (egui::TextStyle::Monospace, egui::FontId::new(T_BODY, egui::FontFamily::Monospace)),
         ]
         .into();
-        s.spacing.item_spacing = egui::vec2(SPACE_SM, SPACE_SM);
+        s.spacing.item_spacing = egui::vec2(SPACE_SM, SPACE_XS);
         s.spacing.button_padding = egui::vec2(SPACE_SM, SPACE_XS);
         s.spacing.interact_size = egui::vec2(BTN_H, BTN_H);
         s.spacing.window_margin = egui::Margin::same(SPACE_MD as i8);
