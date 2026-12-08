@@ -65,7 +65,7 @@ fn diarizes_two_speakers_in_system_track() {
     )
     .unwrap();
 
-    let status = Command::new(env!("CARGO_BIN_EXE_wettek"))
+    let status = Command::new(env!("CARGO_BIN_EXE_WettekNotes"))
         .arg("--transcribe")
         .arg(&dir)
         .arg("--model")
@@ -109,7 +109,7 @@ fn transcribe_two_track_session() {
     )
     .unwrap();
 
-    let status = Command::new(env!("CARGO_BIN_EXE_wettek"))
+    let status = Command::new(env!("CARGO_BIN_EXE_WettekNotes"))
         .arg("--transcribe")
         .arg(&dir)
         .arg("--model")
