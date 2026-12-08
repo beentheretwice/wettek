@@ -599,6 +599,9 @@ impl WettekApp {
             self.jobs.remove(&dir);
             match result {
                 Ok(_) => {
+                    if matches!(&self.view, View::Detail(d) if d.dir == dir) {
+                        self.open_detail(dir.clone());
+                    }
                     if self.settings.auto_notes {
                         self.start_summarize(dir.clone());
                     }
@@ -990,7 +993,19 @@ impl WettekApp {
                 {
                     open_path(&data.dir);
                 }
-                {
+                if let Some(job) = self.jobs.get(&data.dir) {
+                    let label = match &job.state {
+                        JobState::Queued => crate::i18n::tr(self.lang, crate::i18n::T::Queued).to_string(),
+                        JobState::Running { paused: true, .. } => {
+                            crate::i18n::tr(self.lang, crate::i18n::T::JobPaused).to_string()
+                        }
+                        JobState::Running { .. } => match job.fraction() {
+                            Some(f) => format!("{}%", (f * 100.0) as u32),
+                            None => crate::i18n::tr(self.lang, crate::i18n::T::Transcribing).to_string(),
+                        },
+                    };
+                    ui.label(RichText::new(label).small().color(AMBER));
+                } else {
                     let key = if data.has_transcript {
                         crate::i18n::T::Retranscribe
                     } else {
@@ -1029,8 +1044,12 @@ impl WettekApp {
                     self.copied_at = Some(std::time::Instant::now());
                 }
                 if data.summary.is_some() || !data.utterances.is_empty() {
-                    if let Some(status) = self.sum_status.get(&data.dir) {
-                        ui.label(RichText::new(status).small().color(AMBER));
+                    if self.sum_status.contains_key(&data.dir) {
+                        ui.label(
+                            RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::SummarizingStatus))
+                                .small()
+                                .color(AMBER),
+                        );
                     } else {
                         let label = if data.summary.is_some() {
                 crate::i18n::tr(self.lang, crate::i18n::T::ReSummarize)
