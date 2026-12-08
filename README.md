@@ -1,4 +1,4 @@
-# wettek
+# Notes
 
 Minimalist two-track meeting recorder for Windows, in Rust. Records
 **microphone + system audio simultaneously** (the same two-track approach as
@@ -17,12 +17,12 @@ everything the meeting plays goes to `system.opus`.
 
 ```
 cargo run --release            # GUI
-notes --selftest 8            # headless end-to-end check (records 8 s incl. a pause cycle)
-notes --list-devices          # show capture/render devices
-notes --dir D:\rec            # custom recordings root (default: %APPDATA%\notes\recordings)
-notes --transcribe recordings/<session>    # transcript.md + transcript.json (Me / Speaker 1..N)
-notes --summarize recordings/<session>     # summary.md via Kimi for Coding (see Settings)
-notes --import-vibe [path]     # import Vibe sessions (default %USERPROFILE%\vibe)
+WettekNotes --selftest 8            # headless end-to-end check (records 8 s incl. a pause cycle)
+WettekNotes --list-devices          # show capture/render devices
+WettekNotes --dir D:\rec            # custom recordings root (default: %APPDATA%\notes\recordings)
+WettekNotes --transcribe recordings/<session>    # transcript.md + transcript.json (Me / Speaker 1..N)
+WettekNotes --summarize recordings/<session>     # summary.md via Kimi for Coding (see Settings)
+WettekNotes --import-vibe [path]     # import Vibe sessions (default %USERPROFILE%\vibe)
 ```
 
 Install for the current user — from the app: **••• → Install to Start Menu**

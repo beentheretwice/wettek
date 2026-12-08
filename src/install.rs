@@ -15,9 +15,9 @@ pub struct Layout {
 }
 
 pub fn layout(local_appdata: &Path, appdata: &Path, start_menu: &Path) -> Layout {
-    let install_dir = local_appdata.join("Programs").join("Notes");
+    let install_dir = local_appdata.join("Programs").join("WettekNotes");
     Layout {
-        install_exe: install_dir.join("notes.exe"),
+        install_exe: install_dir.join("WettekNotes.exe"),
         shortcut: start_menu.join("Programs").join("Notes.lnk"),
         appdata_root: appdata.join("notes"),
         install_dir,
@@ -259,7 +259,7 @@ mod tests {
     #[test]
     fn layout_paths() {
         let l = test_layout();
-        assert!(l.install_exe.ends_with("Programs/Notes/notes.exe"));
+        assert!(l.install_exe.ends_with("Programs/WettekNotes/WettekNotes.exe"));
         assert!(l.shortcut.ends_with("Start Menu/Programs/Notes.lnk"));
         assert!(l.appdata_root.ends_with("Roaming/notes"));
     }
@@ -281,7 +281,7 @@ mod tests {
     fn install_plan_full() {
         let l = test_layout();
         let d = Detected {
-            current_exe: PathBuf::from("C:/repo/target/release/notes.exe"),
+            current_exe: PathBuf::from("C:/repo/target/release/WettekNotes.exe"),
             tools_dir: Some(PathBuf::from("C:/repo/tools")),
             vocab: Some(PathBuf::from("C:/repo/vocab.txt")),
             vocab_local: Some(PathBuf::from("C:/repo/vocab.local.txt")),
@@ -290,7 +290,7 @@ mod tests {
         };
         let steps = plan_install(&l, &d);
         assert!(matches!(steps.first(), Some(Step::CopyExe { .. })));
-        assert!(steps.iter().any(|s| matches!(s, Step::Junction { link, .. } if link.ends_with("Notes/tools"))));
+        assert!(steps.iter().any(|s| matches!(s, Step::Junction { link, .. } if link.ends_with("WettekNotes/tools"))));
         assert!(steps.iter().any(|s| matches!(s, Step::HardLink { .. })));
         assert!(matches!(steps.last(), Some(Step::Shortcut { .. })));
         assert!(!steps.iter().any(|s| matches!(s, Step::SelfDelete { .. })));
@@ -300,7 +300,7 @@ mod tests {
     fn install_plan_minimal_no_repo() {
         let l = test_layout();
         let d = Detected {
-            current_exe: PathBuf::from("C:/dl/notes.exe"),
+            current_exe: PathBuf::from("C:/dl/WettekNotes.exe"),
             tools_dir: None,
             vocab: None,
             vocab_local: None,
@@ -317,7 +317,7 @@ mod tests {
     fn uninstall_plan_running_elsewhere_removes_exe() {
         let l = test_layout();
         let steps = plan_uninstall(&l, false);
-        assert!(steps.iter().any(|s| matches!(s, Step::RemovePath { path } if path.ends_with("notes.exe"))));
+        assert!(steps.iter().any(|s| matches!(s, Step::RemovePath { path } if path.ends_with("WettekNotes.exe"))));
         assert!(!steps.iter().any(|s| matches!(s, Step::SelfDelete { .. })));
     }
 
@@ -326,6 +326,6 @@ mod tests {
         let l = test_layout();
         let steps = plan_uninstall(&l, true);
         assert!(matches!(steps.last(), Some(Step::SelfDelete { .. })));
-        assert!(!steps.iter().any(|s| matches!(s, Step::RemovePath { path } if path.ends_with("notes.exe"))));
+        assert!(!steps.iter().any(|s| matches!(s, Step::RemovePath { path } if path.ends_with("WettekNotes.exe"))));
     }
 }

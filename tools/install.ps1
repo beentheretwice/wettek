@@ -1,14 +1,14 @@
 param(
-  [string]$InstallDir = "$env:LOCALAPPDATA\Programs\Notes",
+  [string]$InstallDir = "$env:LOCALAPPDATA\Programs\WettekNotes",
   [string]$RepoRoot = (Split-Path -Parent $PSScriptRoot)
 )
 $ErrorActionPreference = "Stop"
 
-$exe = Join-Path $RepoRoot "target\release\notes.exe"
+$exe = Join-Path $RepoRoot "target\release\WettekNotes.exe"
 if (-not (Test-Path $exe)) { throw "release exe missing: run cargo build --release first" }
 
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-Copy-Item $exe (Join-Path $InstallDir "notes.exe") -Force
+Copy-Item $exe (Join-Path $InstallDir "WettekNotes.exe") -Force
 
 $toolsLink = Join-Path $InstallDir "tools"
 if (-not (Test-Path $toolsLink)) {
@@ -33,7 +33,7 @@ if (-not (Test-Path $recordings) -and (Test-Path $repoRecordings)) {
 $lnkPath = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Notes.lnk"
 $shell = New-Object -ComObject WScript.Shell
 $lnk = $shell.CreateShortcut($lnkPath)
-$lnk.TargetPath = Join-Path $InstallDir "notes.exe"
+$lnk.TargetPath = Join-Path $InstallDir "WettekNotes.exe"
 $lnk.WorkingDirectory = $InstallDir
 $lnk.Description = "Notes meeting recorder"
 $lnk.Save()

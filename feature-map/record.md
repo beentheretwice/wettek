@@ -2,7 +2,7 @@
 
 ## User Path
 Launch `notes` → List view → "Start recording" → speak/play audio →
-"Pause (Space)" / "Resume" → "Stop". Or `wettek --selftest 8` headless.
+"Pause (Space)" / "Resume" → "Stop". Or `WettekNotes --selftest 8` headless.
 
 ## Keyboard Shortcuts
 - Ctrl+R → start recording (Idle) / stop (Recording)

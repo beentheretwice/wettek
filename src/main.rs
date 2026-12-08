@@ -53,7 +53,7 @@ fn main() -> eframe::Result<()> {
 
     if let Some(pos) = args.iter().position(|a| a == "--transcribe") {
         let Some(dir) = args.get(pos + 1) else {
-            eprintln!("usage: notes --transcribe <session-dir> [--model NAME] [--language CODE] [--no-diarize]");
+            eprintln!("usage: WettekNotes --transcribe <session-dir> [--model NAME] [--language CODE] [--no-diarize]");
             std::process::exit(2);
         };
         let opts = transcribe::TranscribeOptions {
@@ -81,7 +81,7 @@ fn main() -> eframe::Result<()> {
 
     if let Some(pos) = args.iter().position(|a| a == "--summarize") {
         let Some(dir) = args.get(pos + 1) else {
-            eprintln!("usage: notes --summarize <session-dir>");
+            eprintln!("usage: WettekNotes --summarize <session-dir>");
             std::process::exit(2);
         };
         let st = settings::Settings::load();
@@ -251,7 +251,7 @@ fn voices_cli(args: &[String], pos: usize) {
     match args.get(pos + 1).map(|s| s.as_str()) {
         Some("add") => {
             let (Some(name), Some(audio)) = (args.get(pos + 2), args.get(pos + 3)) else {
-                eprintln!("usage: notes voices add <name> <audio-file>");
+                eprintln!("usage: WettekNotes voices add <name> <audio-file>");
                 std::process::exit(2);
             };
             let Some(models) = diarize::find_models_dir() else {
@@ -300,7 +300,7 @@ fn voices_cli(args: &[String], pos: usize) {
         }
         Some("remove") => {
             let Some(name) = args.get(pos + 2) else {
-                eprintln!("usage: notes voices remove <name>");
+                eprintln!("usage: WettekNotes voices remove <name>");
                 std::process::exit(2);
             };
             if store.remove(name) {
@@ -312,7 +312,7 @@ fn voices_cli(args: &[String], pos: usize) {
             }
         }
         _ => {
-            eprintln!("usage: notes voices <add <name> <audio> | list | remove <name>>");
+            eprintln!("usage: WettekNotes voices <add <name> <audio> | list | remove <name>>");
             std::process::exit(2);
         }
     }

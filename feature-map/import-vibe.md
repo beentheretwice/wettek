@@ -3,7 +3,7 @@
 ## User Path
 List view → "•••" menu → "Import from Vibe" → scans `%USERPROFILE%/vibe`
 (default) in the background; banner reports counts; list refreshes.
-Or `wettek --import-vibe [path]`.
+Or `WettekNotes --import-vibe [path]`.
 
 ## Keyboard Shortcuts
 None.

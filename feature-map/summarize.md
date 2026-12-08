@@ -3,7 +3,7 @@
 ## User Path
 Detail view (transcript exists) → `summarize` → status `summarizing…` →
 summary card renders (Overview / Key Takeaways / Action Items / Decisions).
-Or `wettek --summarize <session-dir>`. The endpoint speaks OpenAI
+Or `WettekNotes --summarize <session-dir>`. The endpoint speaks OpenAI
 chat/completions or the Anthropic Messages API per Settings → API format
 (`endpoint_url` tolerates bases ending in /v1). Summarizing also generates a session
 title (model outputs a `TITLE:` line, parsed by `split_title_summary`) that
