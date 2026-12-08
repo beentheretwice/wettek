@@ -669,11 +669,18 @@ impl WettekApp {
                 back = true;
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.small_button(crate::i18n::tr(self.lang, crate::i18n::T::OpenFolderLower)).clicked() {
+                if ui
+                    .small_button(crate::i18n::tr(self.lang, crate::i18n::T::OpenFolderLower))
+                    .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::MenuOpenFolder))
+                    .clicked()
+                {
                     open_path(&data.dir);
                 }
                 if !data.utterances.is_empty()
-                    && ui.small_button(crate::i18n::tr(self.lang, crate::i18n::T::CopyTranscript)).clicked()
+                    && ui
+                        .small_button(crate::i18n::tr(self.lang, crate::i18n::T::CopyTranscript))
+                        .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::CopyTranscriptFull))
+                        .clicked()
                 {
                     ui.ctx().copy_text(format_transcript(data));
                     self.copied_at = Some(std::time::Instant::now());
@@ -773,7 +780,8 @@ impl WettekApp {
                         ui.set_width(ui.available_width());
                         render_light_markdown(ui, summary);
                     });
-                card.response.context_menu(|ui| {
+                let sum_ctx = ui.interact(card.response.rect, ui.id().with("summary-ctx"), egui::Sense::click());
+                sum_ctx.context_menu(|ui| {
                     if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::CopySummary)).clicked() {
                         ui.ctx().copy_text(summary_text.clone());
                         self.copied_at = Some(std::time::Instant::now());
@@ -817,7 +825,8 @@ impl WettekApp {
                 }
                 let (text, stamp, speaker) =
                     (u.text.clone(), fmt_duration(u.start), u.speaker.clone());
-                row.context_menu(|ui| {
+                let ctx_resp = ui.interact(row.rect, ui.id().with(("turn-ctx", i)), egui::Sense::click());
+                ctx_resp.context_menu(|ui| {
                     if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::CopyLine)).clicked() {
                         ui.ctx().copy_text(text.clone());
                         ui.close();
@@ -1002,11 +1011,11 @@ impl WettekApp {
         });
         ui.horizontal_wrapped(|ui| {
             let chip = |ui: &mut egui::Ui, on: bool, label: &str| {
-                let text = RichText::new(label).size(theme::T_FOOTNOTE);
+                let text = RichText::new(label).size(theme::T_BODY);
                 let btn = if on {
-                    egui::Button::new(text.color(theme::ACCENT_TEXT))
+                    egui::Button::new(text.color(egui::Color32::WHITE)).fill(theme::ACCENT)
                 } else {
-                    egui::Button::new(text.color(FG_DIM))
+                    egui::Button::new(text.color(theme::LABEL_SECONDARY)).fill(theme::BG_CARD)
                 };
                 ui.add(btn.corner_radius(theme::R_PILL)).clicked()
             };
@@ -1205,7 +1214,8 @@ impl WettekApp {
             });
 
         let dir = session.dir.clone();
-        card.response.context_menu(|ui| {
+        let row_ctx = ui.interact(card.response.rect, ui.id().with(("session-ctx", &session.dir)), egui::Sense::click());
+        row_ctx.context_menu(|ui| {
             if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::OpenFolder)).clicked() {
                 open_path(&dir);
                 ui.close();
@@ -1323,7 +1333,7 @@ impl eframe::App for WettekApp {
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
 
-                    let menu_btn = ui.menu_button(RichText::new("•••").size(theme::T_SUBHEAD), |ui| {
+                    let menu_btn = ui.menu_button(RichText::new("•••").size(theme::T_BODY), |ui| {
                         if ui
                             .add_enabled(!self.import_running, egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::MenuImportVibe)))
                             .clicked()

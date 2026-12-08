@@ -133,6 +133,14 @@ pub fn apply(ctx: &egui::Context) {
     ctx.set_visuals_of(egui::Theme::Dark, v);
 
     ctx.all_styles_mut(|s| {
+        s.text_styles = [
+            (egui::TextStyle::Heading, egui::FontId::new(T_TITLE, egui::FontFamily::Proportional)),
+            (egui::TextStyle::Body, egui::FontId::new(T_BODY, egui::FontFamily::Proportional)),
+            (egui::TextStyle::Button, egui::FontId::new(T_BODY, egui::FontFamily::Proportional)),
+            (egui::TextStyle::Small, egui::FontId::new(T_FOOTNOTE, egui::FontFamily::Proportional)),
+            (egui::TextStyle::Monospace, egui::FontId::new(T_BODY, egui::FontFamily::Monospace)),
+        ]
+        .into();
         s.spacing.item_spacing = egui::vec2(SPACE_SM, SPACE_SM);
         s.spacing.button_padding = egui::vec2(SPACE_SM, SPACE_XS);
         s.spacing.interact_size = egui::vec2(BTN_H, BTN_H);

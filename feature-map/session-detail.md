@@ -10,6 +10,14 @@ duration · devices), summary card, transcript turns
 - Esc → back to list
 
 ## Deterministic Selectors / Accessibility Labels
+- Toolbar (single row, wraps only below min width): `< Back`/`< Retour`,
+  `summarize`/`résumer` (or `re-summarize`), `copy`/`copier` (hover: full
+  transcript tooltip), `folder`/`dossier` (hover: open-recordings tooltip)
+- Context menu on transcript turns and the summary card (right-click;
+  rows opt into `Sense::click` via `ui.interact` — hover-only responses
+  never fire secondary clicks): `Copy line`/`Copier la ligne`,
+  `Copy with time and speaker`/`Copier avec heure et locuteur`,
+  `Copy summary`/`Copier le résumé`
 - UIA name: `< Recordings` — back
 - UIA name: `open folder` / `copy transcript` / `summarize` | `re-summarize`
 - ControlType `Edit` (no UIA name; hint "find in transcript") — sole TextEdit in the detail view
