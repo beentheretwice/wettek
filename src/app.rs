@@ -865,16 +865,22 @@ impl WettekApp {
         }
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add(egui::Button::new(
-                    RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Back)).color(theme::ACCENT_TEXT).size(theme::T_BODY),
-                ))
+                .add(
+                    egui::Button::new(
+                        RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Back)).color(theme::ACCENT_TEXT).size(theme::T_BODY),
+                    )
+                    .min_size(egui::Vec2::new(0.0, theme::BTN_H)),
+                )
                 .clicked()
             {
                 back = true;
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui
-                    .small_button(crate::i18n::tr(self.lang, crate::i18n::T::OpenFolderLower))
+                    .add(
+                        egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::OpenFolderLower))
+                            .min_size(egui::Vec2::new(0.0, theme::BTN_H)),
+                    )
                     .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::MenuOpenFolder))
                     .clicked()
                 {
@@ -882,7 +888,10 @@ impl WettekApp {
                 }
                 if !data.utterances.is_empty()
                     && ui
-                        .small_button(crate::i18n::tr(self.lang, crate::i18n::T::CopyTranscript))
+                        .add(
+                            egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::CopyTranscript))
+                                .min_size(egui::Vec2::new(0.0, theme::BTN_H)),
+                        )
                         .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::CopyTranscriptFull))
                         .clicked()
                 {
@@ -898,7 +907,10 @@ impl WettekApp {
             } else {
                 crate::i18n::tr(self.lang, crate::i18n::T::Summarize)
             };
-                        if ui.button(label).clicked() {
+                        if ui
+                            .add(egui::Button::new(label).min_size(egui::Vec2::new(0.0, theme::BTN_H)))
+                            .clicked()
+                        {
                             self.start_summarize(data.dir.clone());
                         }
                     }
@@ -984,7 +996,7 @@ impl WettekApp {
                         ui.set_width(ui.available_width());
                         render_light_markdown(ui, summary);
                     });
-                card.response.interact(egui::Sense::click()).context_menu(|ui| {
+                container_context_menu(&card.response, |ui| {
                     if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::CopySummary)).clicked() {
                         ui.ctx().copy_text(summary_text.clone());
                         self.copied_at = Some(std::time::Instant::now());
@@ -1028,7 +1040,7 @@ impl WettekApp {
                 }
                 let (text, stamp, speaker) =
                     (u.text.clone(), fmt_duration(u.start), u.speaker.clone());
-                row.interact(egui::Sense::click()).context_menu(|ui| {
+                container_context_menu(&row, |ui| {
                     if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::CopyLine)).clicked() {
                         ui.ctx().copy_text(text.clone());
                         ui.close();
@@ -1420,7 +1432,7 @@ impl WettekApp {
             });
 
         let dir = session.dir.clone();
-        card.response.interact(egui::Sense::click()).context_menu(|ui| {
+        container_context_menu(&card.response, |ui| {
             if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::OpenFolder)).clicked() {
                 open_path(&dir);
                 ui.close();
@@ -1468,6 +1480,28 @@ fn spawn_setup_probe() -> std::sync::mpsc::Receiver<(Option<String>, crate::setu
         let _ = tx.send((py, probes));
     });
     rx
+}
+
+/// Context menu that opens on secondary clicks anywhere in the container,
+/// even over child widgets, without adding any extra (click-stealing) widget.
+fn container_context_menu(response: &egui::Response, add: impl FnOnce(&mut egui::Ui)) {
+    egui::Popup::context_menu(response)
+        .open_memory(if response.container_secondary_clicked() {
+            Some(egui::SetOpenCommand::Bool(true))
+        } else if response.container_clicked() {
+            Some(egui::SetOpenCommand::Bool(false))
+        } else {
+            None
+        })
+        .show(|ui| {
+            menu_spacing(ui);
+            add(ui);
+        });
+}
+
+fn menu_spacing(ui: &mut egui::Ui) {
+    ui.spacing_mut().button_padding = egui::vec2(theme::SPACE_MD, theme::SPACE_XS);
+    ui.spacing_mut().item_spacing.y = theme::SPACE_XXS;
 }
 
 fn settings_header(ui: &mut egui::Ui, text: &str) {
@@ -1575,6 +1609,7 @@ impl eframe::App for WettekApp {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
 
                     let menu_btn = ui.menu_button(RichText::new("•••").size(theme::T_BODY), |ui| {
+                        menu_spacing(ui);
                         if ui
                             .add_enabled(!self.import_running, egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::MenuImportVibe)))
                             .clicked()
