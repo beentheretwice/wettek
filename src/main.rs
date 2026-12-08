@@ -27,9 +27,12 @@ use recorder::{Event, Recorder, State};
 
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
-    let root = arg_value(&args, "--dir")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("recordings"));
+    let root = arg_value(&args, "--dir").map(PathBuf::from).unwrap_or_else(|| {
+        let base =
+            std::env::var("APPDATA").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("."));
+        base.join("wettek").join("recordings")
+    });
+    std::fs::create_dir_all(&root).ok();
 
     if args.iter().any(|a| a == "--list-devices") {
         let (mics, systems) = audio::scan_devices();

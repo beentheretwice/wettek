@@ -86,6 +86,21 @@ pub struct TranscriptFile {
     pub utterances: Vec<Utterance>,
 }
 
+/// ASR bias list: cwd (dev), next to the exe, or %APPDATA%\wettek.
+/// transcribe.py auto-appends vocab.local.txt found beside the returned file.
+fn find_vocab() -> Option<PathBuf> {
+    let mut candidates = vec![PathBuf::from("vocab.txt")];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("vocab.txt"));
+        }
+    }
+    if let Ok(app) = std::env::var("APPDATA") {
+        candidates.push(PathBuf::from(app).join("wettek").join("vocab.txt"));
+    }
+    candidates.into_iter().find(|p| p.is_file())
+}
+
 /// Locate tools/transcribe.py next to the exe (installed layout) or in cwd
 /// (development layout).
 pub fn find_worker_script() -> Result<PathBuf> {
@@ -117,8 +132,7 @@ fn run_asr(
     if let Some(lang) = &opts.language {
         cmd.arg("--language").arg(lang);
     }
-    let vocab = PathBuf::from("vocab.txt");
-    if vocab.is_file() {
+    if let Some(vocab) = find_vocab() {
         cmd.arg("--prompt-file").arg(&vocab);
     }
     cmd.stdout(Stdio::null()).stderr(Stdio::piped());

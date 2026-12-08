@@ -19,10 +19,17 @@ everything the meeting plays goes to `system.opus`.
 cargo run --release            # GUI
 wettek --selftest 8            # headless end-to-end check (records 8 s incl. a pause cycle)
 wettek --list-devices          # show capture/render devices
-wettek --dir D:\rec            # custom recordings root (default: .\recordings)
+wettek --dir D:\rec            # custom recordings root (default: %APPDATA%\wettek\recordings)
 wettek --transcribe recordings/<session>    # transcript.md + transcript.json (Me / Speaker 1..N)
 wettek --summarize recordings/<session>     # summary.md via Kimi for Coding (see Settings)
 wettek --import-vibe [path]     # import Vibe sessions (default %USERPROFILE%\vibe)
+```
+
+Install for the current user (exe + Start Menu shortcut under
+`%LOCALAPPDATA%\Programs\wettek`, tools/models linked, vocab hardlinked):
+
+```
+powershell -File tools\install.ps1   # after cargo build --release
 ```
 
 ## Output
