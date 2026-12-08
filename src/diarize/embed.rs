@@ -1,6 +1,6 @@
 
 
-use crate::error::{Error, Result};
+use crate::error::Result;
 
 /// fbank features: 80 mel bins, 25 ms / 10 ms frames, CMN — our pure-Rust
 /// kaldi-compatible implementation (see fbank.rs). Returns (frames, bins, data).

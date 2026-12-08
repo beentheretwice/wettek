@@ -45,7 +45,7 @@ pub struct Utterance {
 }
 
 /// A labeled time span from diarization (seconds).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SpeakerSpan {
     pub start: f64,
     pub end: f64,

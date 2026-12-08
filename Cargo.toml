@@ -6,7 +6,7 @@ edition = "2024"
 [dependencies]
 chrono = "0.4.45"
 crossbeam-channel = "0.5.17"
-eframe = { version = "0.38.0", default-features = false, features = ["default_fonts", "glow", "clipboard", "accesskit"] }
+eframe = { version = "0.38.0", default-features = false, features = ["default_fonts", "glow", "clipboard", "accesskit", "persistence"] }
 hound = "3.5.1"
 opus-pure = "0.2.6"
 ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "tracing", "load-dynamic"] }
@@ -17,4 +17,7 @@ serde_json = "1.0.154"
 thiserror = "2.0.21"
 ureq = { version = "3.5.2", features = ["json"] }
 wasapi = "0.28.0"
-windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi"] }
+
+[profile.dev]
+debug = 1

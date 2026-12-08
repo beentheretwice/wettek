@@ -15,7 +15,7 @@ use ort::value::Tensor;
 use crate::error::{Error, Result};
 use crate::transcript::{Segment, SpeakerSpan};
 
-use segment::{FRAMES_PER_WINDOW, NUM_CLASSES, WINDOW_SAMPLES};
+use segment::{FRAMES_PER_WINDOW, WINDOW_SAMPLES};
 
 /// Default agglomerative threshold (sherpa-onnx FastClustering default).
 pub const CLUSTER_THRESHOLD: f64 = 0.5;
@@ -89,15 +89,17 @@ impl Diarizer {
         Ok(Self { seg, emb })
     }
 
-    /// Diarize 16 kHz mono f32 samples. `num_speakers` forces a cluster count.
+    /// Diarize 16 kHz mono f32 samples. `num_speakers` forces a cluster
+    /// count; `voices` optionally names clusters after enrolled voices.
     pub fn diarize(
         &mut self,
         samples: &[f32],
         num_speakers: Option<usize>,
+        voices: Option<&crate::voices::VoiceStore>,
         log: &mut dyn FnMut(String),
-    ) -> Result<Vec<SpeakerSpan>> {
+    ) -> Result<DiarizeOutcome> {
         if samples.is_empty() {
-            return Ok(Vec::new());
+            return Ok(DiarizeOutcome { spans: Vec::new(), names: HashMap::new() });
         }
         let total_s = samples.len() as f64 / segment::SAMPLE_RATE as f64;
 
@@ -130,7 +132,7 @@ impl Diarizer {
         }
         regions.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
         if regions.is_empty() {
-            return Ok(Vec::new());
+            return Ok(DiarizeOutcome { spans: Vec::new(), names: HashMap::new() });
         }
 
         let mut chunks: Vec<(f64, f64)> = Vec::new();
@@ -158,7 +160,26 @@ impl Diarizer {
             .map(|(&(start, end), &speaker)| SpeakerSpan { start, end, speaker })
             .collect();
         spans.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap_or(std::cmp::Ordering::Equal));
-        Ok(spans)
+        let mut names = display_names(&spans);
+        if let (Some(store), false) = (voices, embeddings.is_empty()) {
+            let mut by_cluster: HashMap<u32, Vec<Vec<f32>>> = HashMap::new();
+            for (i, emb) in embeddings.iter().enumerate() {
+                by_cluster.entry(labels[i]).or_default().push(emb.clone());
+            }
+            let centroids: Vec<(u32, Vec<f32>)> = by_cluster
+                .into_iter()
+                .filter_map(|(id, embs)| crate::voices::centroid(&embs).map(|c| (id, c)))
+                .collect();
+            for (id, name) in store.name_clusters(&centroids) {
+                names.insert(id, name);
+            }
+        }
+        Ok(DiarizeOutcome { spans, names })
+    }
+
+    /// Embed any 16 kHz mono audio (for voice enrollment).
+    pub fn embed_samples(&mut self, samples: &[f32]) -> Result<Vec<f32>> {
+        self.embed(samples)
     }
 
     fn run_segmentation(&mut self, window: &[f32]) -> Result<Vec<f32>> {
@@ -192,6 +213,13 @@ impl Diarizer {
     }
 }
 
+/// What `diarize` returns: speaker spans plus cluster display names.
+#[derive(Debug, Clone)]
+pub struct DiarizeOutcome {
+    pub spans: Vec<SpeakerSpan>,
+    pub names: HashMap<u32, String>,
+}
+
 /// Cluster ids -> stable display names, numbered by first appearance.
 pub fn display_names(spans: &[SpeakerSpan]) -> HashMap<u32, String> {
     let mut map = HashMap::new();
@@ -204,8 +232,12 @@ pub fn display_names(spans: &[SpeakerSpan]) -> HashMap<u32, String> {
 
 /// Label each ASR segment with the speaker whose span overlaps it most;
 /// "Them" when diarization has no coverage (e.g. music).
-pub fn assign_labels(segments: &[Segment], spans: &[SpeakerSpan]) -> Vec<String> {
-    let names = display_names(spans);
+pub fn assign_labels(
+    segments: &[Segment],
+    spans: &[SpeakerSpan],
+    names: Option<&HashMap<u32, String>>,
+) -> Vec<String> {
+    let names = names.cloned().unwrap_or_else(|| display_names(spans));
     segments
         .iter()
         .map(|seg| {
@@ -217,7 +249,7 @@ pub fn assign_labels(segments: &[Segment], spans: &[SpeakerSpan]) -> Vec<String>
                 }
             }
             match best {
-                Some((id, _)) => names[&id].clone(),
+                Some((id, _)) => names.get(&id).cloned().unwrap_or_else(|| format!("Speaker {}", id + 1)),
                 None => "Them".to_string(),
             }
         })
@@ -239,14 +271,14 @@ mod tests {
             SpeakerSpan { start: 5.0, end: 9.0, speaker: 3 },
             SpeakerSpan { start: 9.0, end: 12.0, speaker: 7 },
         ];
-        let labels = assign_labels(&[seg(1.0, 4.0), seg(5.5, 8.0), seg(8.5, 11.0)], &spans);
+        let labels = assign_labels(&[seg(1.0, 4.0), seg(5.5, 8.0), seg(8.5, 11.0)], &spans, None);
         assert_eq!(labels, vec!["Speaker 1", "Speaker 2", "Speaker 1"]);
     }
 
     #[test]
     fn uncovered_segment_falls_back_to_them() {
         let spans = vec![SpeakerSpan { start: 0.0, end: 2.0, speaker: 0 }];
-        assert_eq!(assign_labels(&[seg(10.0, 12.0)], &spans), vec!["Them"]);
+        assert_eq!(assign_labels(&[seg(10.0, 12.0)], &spans, None), vec!["Them"]);
     }
 
     /// Real model smoke test — needs tools/models/*.onnx (ignored by default).
@@ -257,8 +289,8 @@ mod tests {
         let mut d = Diarizer::load(&dir).unwrap();
 
         let samples: Vec<f32> = (0..16_000 * 12).map(|i| ((i * 7919) % 100) as f32 / 5000.0).collect();
-        let spans = d.diarize(&samples, None, &mut |_| {}).unwrap();
-        for s in &spans {
+        let outcome = d.diarize(&samples, None, None, &mut |_| {}).unwrap();
+        for s in &outcome.spans {
             assert!(s.end > s.start && s.end <= 12.01);
         }
     }

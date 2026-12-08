@@ -203,9 +203,16 @@ pub fn transcribe_session_auto(
                     log("diarizing system track…".to_string());
                     let samples = decode_to_16k(&sys_audio, &work)?;
                     let mut d = Diarizer::load(&models)?;
-                    let spans = d.diarize(&samples, None, log)?;
-                    log(format!("diarization: {} spans", spans.len()));
-                    Some(spans)
+                    let voices = crate::voices::VoiceStore::load();
+                    let voices = if voices.voices.is_empty() { None } else { Some(voices) };
+                    let outcome = d.diarize(&samples, None, voices.as_ref(), log)?;
+                    log(format!("diarization: {} spans", outcome.spans.len()));
+                    let spans_file = dir.join("spans.json");
+                    let json = serde_json::json!({ "spans": outcome.spans, "clusters": outcome.names });
+                    if let Ok(text) = serde_json::to_string_pretty(&json) {
+                        let _ = fs::write(&spans_file, text);
+                    }
+                    Some((outcome.spans, outcome.names))
                 } else {
                     None
                 }
@@ -218,12 +225,12 @@ pub fn transcribe_session_auto(
     } else {
         None
     };
-    transcribe_session(dir, opts, spans.as_deref(), log)
+    transcribe_session(dir, opts, spans, log)
 }
 
 /// Decode any audio file to 16 kHz mono f32 via ffmpeg (pre-installed app)
 /// into a temp wav, then read it back. Used by the diarizer.
-fn decode_to_16k(audio: &Path, work: &Path) -> Result<Vec<f32>> {
+pub(crate) fn decode_to_16k(audio: &Path, work: &Path) -> Result<Vec<f32>> {
     let wav = work.join(format!(
         "{}.16k.wav",
         audio.file_stem().unwrap_or_default().to_string_lossy()
@@ -253,7 +260,7 @@ fn decode_to_16k(audio: &Path, work: &Path) -> Result<Vec<f32>> {
 pub fn transcribe_session(
     dir: &Path,
     opts: &TranscribeOptions,
-    system_spans: Option<&[SpeakerSpan]>,
+    system: Option<(Vec<SpeakerSpan>, std::collections::HashMap<u32, String>)>,
     log: &mut dyn FnMut(String),
 ) -> Result<(PathBuf, PathBuf)> {
     let meta_raw = fs::read_to_string(dir.join("meta.json")).map_err(|_| {
@@ -297,7 +304,9 @@ pub fn transcribe_session(
     };
     let mic = parsed.get(&TrackKind::Mic).unwrap_or(&empty);
     let sys = parsed.get(&TrackKind::System).unwrap_or(&empty);
-    let labels = system_spans.map(|spans| diarize::assign_labels(&sys.segments, spans));
+    let labels = system
+        .as_ref()
+        .map(|(spans, names)| diarize::assign_labels(&sys.segments, spans, Some(names)));
     let merged = transcript::merge(
         mic,
         offset(TrackKind::Mic),

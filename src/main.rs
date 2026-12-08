@@ -17,6 +17,7 @@ mod transcribe;
 mod transcript;
 mod ui_theme;
 mod vibe;
+mod voices;
 mod writer;
 
 use std::path::PathBuf;
@@ -65,6 +66,10 @@ fn main() -> eframe::Result<()> {
                 std::process::exit(1);
             }
         };
+    }
+
+    if let Some(pos) = args.iter().position(|a| a == "--voices" || a == "voices") {
+        voices_cli(&args, pos); return Ok(());
     }
 
     if let Some(pos) = args.iter().position(|a| a == "--summarize") {
@@ -129,11 +134,144 @@ fn main() -> eframe::Result<()> {
     )
 }
 
+/// Primary-monitor work area in logical points (physical px / system DPI).
+pub(crate) fn work_area_logical() -> Option<(f32, f32, f32, f32)> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETWORKAREA, SystemParametersInfoW};
+        let mut rc: RECT = unsafe { std::mem::zeroed() };
+        let ok = unsafe {
+            SystemParametersInfoW(
+                SPI_GETWORKAREA,
+                0,
+                &mut rc as *mut RECT as *mut core::ffi::c_void,
+                0,
+            )
+        };
+        if ok == 0 {
+            return None;
+        }
+        let s = dpi_scale();
+        Some((
+            rc.left as f32 / s,
+            rc.top as f32 / s,
+            rc.right as f32 / s,
+            rc.bottom as f32 / s,
+        ))
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+#[cfg(windows)]
+fn dpi_scale() -> f32 {
+    use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
+    let dpi = unsafe { GetDpiForSystem() };
+    if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 }
+}
+
+/// Optical centering per proportional-layout-system: horizontally centered,
+/// top edge on the 38.2% vertical axis of the work area.
+pub(crate) fn centered_position(w: f32, h: f32) -> Option<[f32; 2]> {
+    let (l, t, r, b) = work_area_logical()?;
+    Some([l + (r - l - w) * 0.5, t + (b - t - h) * 0.382])
+}
+
+/// Phi window init: the 440dp width is the utility form factor (documented
+/// exception in DESIGN.md); height follows the 1.618 aspect, capped at 85%
+/// of the work-area height. Restored sessions override via eframe
+/// persistence; off-screen restores are re-clamped in the first frame.
 fn egui_viewport() -> eframe::egui::ViewportBuilder {
-    eframe::egui::ViewportBuilder::default()
-        .with_inner_size([440.0, 620.0])
+    const W: f32 = 440.0;
+    let height = match work_area_logical() {
+        Some((_, t, _, b)) => (W * 1.618).min((b - t) * 0.85),
+        None => 620.0,
+    };
+    let mut vb = eframe::egui::ViewportBuilder::default()
+        .with_inner_size([W, height])
         .with_min_inner_size([380.0, 460.0])
-        .with_title("wettek")
+        .with_title("wettek");
+    if let Some(p) = centered_position(W, height) {
+        vb = vb.with_position(p);
+    }
+    vb
+}
+
+
+/// voices add <name> <audio> | voices list | voices remove <name>
+fn voices_cli(args: &[String], pos: usize) {
+    let mut store = voices::VoiceStore::load();
+    match args.get(pos + 1).map(|s| s.as_str()) {
+        Some("add") => {
+            let (Some(name), Some(audio)) = (args.get(pos + 2), args.get(pos + 3)) else {
+                eprintln!("usage: wettek voices add <name> <audio-file>");
+                std::process::exit(2);
+            };
+            let Some(models) = diarize::find_models_dir() else {
+                eprintln!("diarization models missing: run tools/get-models.ps1");
+                std::process::exit(1);
+            };
+            let work = std::env::temp_dir().join(format!("wettek-voice-{}", std::process::id()));
+            std::fs::create_dir_all(&work).ok();
+            let samples = match transcribe::decode_to_16k(std::path::Path::new(audio), &work) {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("decode failed: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let mut d = match diarize::Diarizer::load(&models) {
+                Ok(d) => d,
+                Err(e) => {
+                    eprintln!("model load failed: {e}");
+                    std::process::exit(1);
+                }
+            };
+            match d.embed_samples(&samples) {
+                Ok(emb) => {
+                    store.enroll(name, emb);
+                    if let Err(e) = store.save() {
+                        eprintln!("save failed: {e}");
+                        std::process::exit(1);
+                    }
+                    println!("enrolled '{name}' ({} voices total)", store.voices.len());
+                }
+                Err(e) => {
+                    eprintln!("embed failed: {e}");
+                    std::process::exit(1);
+                }
+            }
+            let _ = std::fs::remove_dir_all(&work);
+        }
+        Some("list") => {
+            if store.voices.is_empty() {
+                println!("no enrolled voices");
+            }
+            for v in &store.voices {
+                println!("{} ({} samples, {})", v.name, v.samples, v.created_at.get(..10).unwrap_or(""));
+            }
+        }
+        Some("remove") => {
+            let Some(name) = args.get(pos + 2) else {
+                eprintln!("usage: wettek voices remove <name>");
+                std::process::exit(2);
+            };
+            if store.remove(name) {
+                store.save().ok();
+                println!("removed '{name}'");
+            } else {
+                eprintln!("voice '{name}' not found");
+                std::process::exit(1);
+            }
+        }
+        _ => {
+            eprintln!("usage: wettek voices <add <name> <audio> | list | remove <name>>");
+            std::process::exit(2);
+        }
+    }
 }
 
 /// Default Vibe data root on this machine: %USERPROFILE%\vibe.
