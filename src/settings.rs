@@ -24,6 +24,12 @@ pub struct Settings {
     pub language: String,
     #[serde(default)]
     pub auto_summarize: bool,
+    /// Whisper bias terms edited in Settings; overrides vocab.txt when set.
+    #[serde(default)]
+    pub vocab_prompt: String,
+    /// Extra global instructions appended to the summarize system prompt.
+    #[serde(default)]
+    pub summary_extra: String,
 }
 
 fn default_base_url() -> String {
@@ -50,6 +56,8 @@ impl Default for Settings {
             summary_max_chars: default_max_chars(),
             language: default_language(),
             auto_summarize: false,
+            vocab_prompt: String::new(),
+            summary_extra: String::new(),
         }
     }
 }

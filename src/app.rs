@@ -410,6 +410,18 @@ impl WettekApp {
                     self.active_devices.clear();
                     self.sessions = scan_sessions(&self.root);
                     self.invalidate_index();
+                    if self.settings.auto_summarize {
+                        let newest = self
+                            .sessions
+                            .first()
+                            .filter(|s| {
+                                s.meta.is_some() && !s.dir.join("transcript.md").is_file()
+                            })
+                            .map(|s| s.dir.clone());
+                        if let Some(dir) = newest {
+                            self.start_transcribe(dir);
+                        }
+                    }
                 }
             }
         }
@@ -449,11 +461,16 @@ impl WettekApp {
         let pause = job.pause.clone();
         let tx = self.transcribe_done_tx.clone();
         let ptx = self.job_progress_tx.clone();
+        let vocab_override = {
+            let v = self.settings.vocab_prompt.trim().to_string();
+            if v.is_empty() { None } else { Some(v) }
+        };
         std::thread::spawn(move || {
             let opts = crate::transcribe::TranscribeOptions {
                 cancel: Some(cancel),
                 pause: Some(pause),
                 progress: Some(ptx),
+                vocab_text: vocab_override,
                 ..Default::default()
             };
             let mut log = |_line: String| {};
@@ -1391,6 +1408,19 @@ impl eframe::App for WettekApp {
                         ui.checkbox(
                             &mut self.settings.auto_summarize,
                             crate::i18n::tr(self.lang, crate::i18n::T::SettingsAutoSummarize),
+                        );
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::VocabLabel)).small().color(FG_DIM));
+                        ui.add(
+                            egui::TextEdit::multiline(&mut self.settings.vocab_prompt)
+                                .desired_rows(3)
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::SummaryExtraLabel)).small().color(FG_DIM));
+                        ui.add(
+                            egui::TextEdit::multiline(&mut self.settings.summary_extra)
+                                .desired_rows(3)
+                                .desired_width(f32::INFINITY),
                         );
                         ui.add_space(4.0);
                         if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::Save)).clicked() {

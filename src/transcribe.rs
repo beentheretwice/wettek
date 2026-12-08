@@ -34,6 +34,8 @@ pub struct TranscribeOptions {
     /// we simply wait). Honest semantics: suspension is immediate-ish.
     pub pause: Option<Arc<AtomicBool>>,
     pub progress: Option<ProgressTx>,
+    /// Whisper bias terms from Settings; wins over vocab.txt files when set.
+    pub vocab_text: Option<String>,
 }
 
 impl Default for TranscribeOptions {
@@ -45,6 +47,7 @@ impl Default for TranscribeOptions {
             cancel: None,
             pause: None,
             progress: None,
+                    vocab_text: None,
         }
     }
 }
@@ -133,7 +136,14 @@ fn run_asr(
     if let Some(lang) = &opts.language {
         cmd.arg("--language").arg(lang);
     }
-    if let Some(vocab) = find_vocab() {
+    let vocab_file = match opts.vocab_text.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+        Some(text) => {
+            let p = std::env::temp_dir().join(format!("wettek-vocab-{}.txt", std::process::id()));
+            std::fs::write(&p, text).ok().map(|_| p)
+        }
+        None => find_vocab(),
+    };
+    if let Some(vocab) = vocab_file {
         cmd.arg("--prompt-file").arg(&vocab);
     }
     cmd.stdout(Stdio::null()).stderr(Stdio::piped());

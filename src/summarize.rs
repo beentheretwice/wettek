@@ -101,10 +101,16 @@ pub fn parse_chat_response(body: &str) -> Result<String> {
 fn call_llm(settings: &Settings, api_key: &str, user: &str) -> Result<String> {
     let url = format!("{}/chat/completions", settings.llm_base_url.trim_end_matches('/'));
 
+    let system = if settings.summary_extra.trim().is_empty() {
+        SYSTEM_PROMPT.to_string()
+    } else {
+        format!("{SYSTEM_PROMPT}
+Additional instructions: {}", settings.summary_extra.trim())
+    };
     let payload = serde_json::json!({
         "model": settings.llm_model,
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": system},
             {"role": "user", "content": user},
         ],
     });

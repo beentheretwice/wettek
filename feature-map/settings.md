@@ -12,13 +12,20 @@ Esc → close window (egui default)
 ## Deterministic Selectors / Accessibility Labels
 - UIA name: `•••` (menu button), menu item `Settings…`
 - Window title: `Settings`; UIA name: `Save`
-- Labels: `Base URL`, `Model`, `API key (empty = use pi's kimi-coding key)`,
-  `Max transcript chars`, checkbox `Auto-summarize after transcription`
+- Labels: `Base URL`, `Model`, `API key (empty = pi auth or KIMI/OPENAI env)`,
+  `Max transcript chars`, checkbox `Automatic notes: transcribe + summarize new
+  recordings` (stopping a recording queues transcription, which chains into
+  summarize), multiline `Transcription vocabulary` (whisper bias terms;
+  overrides vocab.txt files when non-empty), multiline `Extra summary
+  instructions` (appended to the summarize system prompt)
 - Menu: `Language`/`Langue` submenu items `Auto (system)`, `English`, `Français`
 
 ## What Proves It Works
 Editing `Model` → Save → `%APPDATA%/wettek/settings.json` contains the new
-value on next launch; empty key resolves from `~/.pi/agent/auth.json`
+value on next launch (`vocab_prompt` / `summary_extra` persist the same way);
+with Automatic notes on, stopping a recording produces transcript + summary +
+generated title with zero clicks (verified live: silent test session titled
+"Empty Meeting Session Recording"); empty key resolves from `~/.pi/agent/auth.json`
 (`kimi-coding`) — verified by a successful `summarize`. Toggling the language
 flips every label immediately and survives relaunch; auto-detect follows the
 OS UI language when `language` is `auto`.

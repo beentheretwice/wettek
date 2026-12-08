@@ -6,8 +6,9 @@ summary card renders (Overview / Key Takeaways / Action Items / Decisions).
 Or `wettek --summarize <session-dir>`. Summarizing also generates a session
 title (model outputs a `TITLE:` line, parsed by `split_title_summary`) that
 is persisted into `meta.json` and shown in list + detail; with Settings →
-"Auto-summarize after transcription" enabled, transcription completion
-triggers summarize automatically.
+"Automatic notes" enabled, stopping a recording queues transcription and
+transcription completion triggers summarize automatically (full
+record → transcript → summary + title chain, visible in the Tasks card).
 
 ## Keyboard Shortcuts
 None.
