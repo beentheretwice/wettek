@@ -75,6 +75,20 @@ without a quality/feasibility loss IS Rust.
   labels + `painter()` shapes.
 - Long dynamic strings (device names) get truncated before they break layouts.
 
+## Feature maps (mandatory across the UI lifecycle)
+
+- Every user-facing surface (view, window, popup, menu, control cluster) has
+  exactly one file in `feature-map/` — user path, deterministic UIA selectors,
+  proof criteria — indexed in `feature-map/INDEX.md`.
+- Birth: a new surface ships its map file **in the same commit**. Change:
+  renamed/moved/removed controls update the map **in the same commit** as the
+  code. Death: deleting a surface deletes its map file with it.
+- Verification drives the app FROM the maps (`verify-cli drive --uia-name` or
+  UIA scripts), never from guessed selectors. A selector that fails live means
+  map or code is stale — fix the drift in the commit that found it.
+- Public snapshot pushes (rule below) include a live selector re-verification
+  pass. Method + crawl checklist: the `maintain-feature-map` skill.
+
 ## Scripted patches
 
 - When applying multi-site edits via a script (python `replace`, sed), the
