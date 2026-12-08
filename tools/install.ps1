@@ -36,6 +36,7 @@ $lnk = $shell.CreateShortcut($lnkPath)
 $lnk.TargetPath = Join-Path $InstallDir "WettekNotes.exe"
 $lnk.WorkingDirectory = $InstallDir
 $lnk.Description = "Notes meeting recorder"
+$lnk.IconLocation = (Join-Path $InstallDir "WettekNotes.exe") + ",0"
 $lnk.Save()
 
 Write-Output "installed: $InstallDir"
