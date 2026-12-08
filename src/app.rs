@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use eframe::egui::{self, Align, Color32, ComboBox, Layout, RichText, ScrollArea, Vec2};
+use eframe::egui::{self, Align, ComboBox, Layout, RichText, ScrollArea, Vec2};
 
 use crate::audio::DeviceInfo;
 use crate::recorder::{Event, Recorder, State};
@@ -82,6 +82,7 @@ pub struct WettekApp {
     transcribe_done_tx:
         std::sync::mpsc::Sender<(PathBuf, Result<std::path::PathBuf, String>)>,
 
+    window_clamped: bool,
     view: View,
     /// Last time something was copied to the clipboard (drives "copied" hint).
     copied_at: Option<std::time::Instant>,
@@ -140,6 +141,7 @@ impl WettekApp {
             job_progress_tx: ptx,
             transcribe_done_rx: drx,
             transcribe_done_tx: dtx,
+            window_clamped: false,
             view: View::List,
             copied_at: None,
             settings: crate::settings::Settings::load(),
@@ -438,9 +440,9 @@ impl WettekApp {
         });
 
         ui.add_space(10.0);
-        let btn = egui::Button::new(RichText::new("Start recording").size(18.0).color(RED))
+        let btn = egui::Button::new(RichText::new("Start recording").size(theme::T_HEADLINE).color(RED))
             .corner_radius(8.0)
-            .min_size(Vec2::new(ui.available_width(), 44.0));
+            .min_size(Vec2::new(ui.available_width(), theme::BTN_H_LG));
         if ui.add_enabled(!no_devices, btn).clicked() {
             self.start_recording();
         }
@@ -477,7 +479,7 @@ impl WettekApp {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(
                     RichText::new(fmt_duration(elapsed))
-                        .size(30.0)
+                        .size(theme::T_DISPLAY)
                         .monospace()
                         .strong(),
                 );
@@ -513,13 +515,13 @@ impl WettekApp {
             let pause_label = if paused { "Resume" } else { "Pause" };
             let pause_btn = egui::Button::new(RichText::new(format!("{pause_label} (Space)")).size(theme::T_SUBHEAD))
                 .corner_radius(theme::R_BUTTON)
-                .min_size(Vec2::new(ui.available_width() / 2.0 - 6.0, 38.0));
+                .min_size(Vec2::new(ui.available_width() / 2.0 - theme::SPACE_XS, theme::BTN_H));
             if ui.add(pause_btn).on_hover_text("Toggle pause (Space)").clicked() {
                 self.recorder.set_paused(!paused);
             }
-            let stop_btn = egui::Button::new(RichText::new("Stop").size(15.0).color(RED))
+            let stop_btn = egui::Button::new(RichText::new("Stop").size(theme::T_HEADLINE).color(RED))
                 .corner_radius(8.0)
-                .min_size(Vec2::new(ui.available_width(), 38.0));
+                .min_size(Vec2::new(ui.available_width(), theme::BTN_H));
             if ui.add(stop_btn).clicked() {
                 self.recorder.stop();
             }
@@ -582,9 +584,10 @@ impl WettekApp {
             .collect();
         let matches = crate::search::find_utterance_matches(&lines, &find_terms);
         ui.horizontal(|ui| {
+            let find_w = (ui.available_width() * 0.382).clamp(130.0, 210.0);
             ui.add(
                 egui::TextEdit::singleline(&mut self.find_query)
-                    .desired_width(160.0)
+                    .desired_width(find_w)
                     .hint_text("find in transcript"),
             );
             if !find_terms.is_empty() {
@@ -849,13 +852,15 @@ impl WettekApp {
 
     fn search_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
+            let search_w = (ui.available_width() * 0.382).clamp(140.0, 220.0);
             ui.add(
                 egui::TextEdit::singleline(&mut self.query)
                     .id(egui::Id::new("search-field"))
-                    .desired_width(170.0)
+                    .desired_width(search_w)
                     .hint_text("search titles or \"term + term\" (Ctrl+F)"),
             );
-
+        });
+        ui.horizontal_wrapped(|ui| {
             let chip = |ui: &mut egui::Ui, on: bool, label: &str| {
                 let text = RichText::new(label).size(theme::T_FOOTNOTE);
                 let btn = if on {
@@ -1057,6 +1062,24 @@ impl eframe::App for WettekApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.handle_events();
         let ctx = ui.ctx().clone();
+
+        if !self.window_clamped {
+            self.window_clamped = true;
+            let rect = ui.input(|i| i.viewport().outer_rect);
+            if let (Some(r), Some((l, t, wa_r, wa_b))) = (rect, crate::work_area_logical()) {
+                let off_screen = r.min.x > wa_r - 40.0
+                    || r.max.x < l + 40.0
+                    || r.min.y > wa_b - 40.0
+                    || r.min.y < t - 40.0;
+                if off_screen {
+                    if let Some(p) = crate::centered_position(r.width(), r.height()) {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(
+                            egui::pos2(p[0], p[1]),
+                        ));
+                    }
+                }
+            }
+        }
 
         let cmd = ui.input(|i| i.modifiers.command);
         if cmd && ui.input(|i| i.key_pressed(egui::Key::R)) {

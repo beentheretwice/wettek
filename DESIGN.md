@@ -29,15 +29,30 @@ Contrast: every text token on both surfaces unit-tested ≥ 4.5:1
 | Accent usage | active/selected states + one primary nav action per surface |
 | Status colors | never the accent hue |
 | Elevation | one level: `BG_WINDOW` → `BG_CARD`; no nested cards/group-boxes |
-| Type scale | Title 22 (`T_LARGE_TITLE`/`T_TITLE`) · Section 15 (`T_HEADLINE`) · Body 14 (`T_BODY`) · Caption 12 (`T_SUBHEAD`/`T_FOOTNOTE`) |
+| Type scale | 1.272 modular (dense tool): Caption 11 (`T_SUBHEAD`/`T_FOOTNOTE`) · Body 14 (`T_BODY`) · Section 18 (`T_HEADLINE`) · Title 23 (`T_LARGE_TITLE`/`T_TITLE`) · Display 29 (`T_DISPLAY`, timer hero) |
 | Numerals | live numbers Monospace (`fmt_duration` always `.monospace()`) |
 | Radii | `R_CARD` 10 · `R_BUTTON` 8 · `R_PILL` 20 |
-| Padding | `PAD_WINDOW` 16 · `PAD_CARD` 12 · `PAD_SUMMARY` 14 · `PAD_ROW` 10 |
-| Spacing | 4 px grid; `item_spacing` 8/8; `button_padding` 12/6 |
+| Spacing tokens | phi progression of 16dp base: `SPACE_XS` 6 · `SPACE_SM` 10 · `SPACE_MD` 16 (implemented steps of the 4/6/10/16/26/42/68 progression; gate: `phi-tokens.config.json` + check-phi-tokens at pre-commit) |
+| Padding | `PAD_WINDOW`/`PAD_CARD`/`PAD_SUMMARY` = `SPACE_MD` 16 · `PAD_ROW` = `SPACE_SM` 10 |
+| Control heights | `BTN_H` 38 · `BTN_H_LG` 44 (≥32dp mouse-target floor) |
+| Global spacing | `item_spacing` 10/10 · `button_padding` 10/6 · `window_margin` 16 |
+| Field widths | search/find fields = `available_width × 0.382`, clamped (140–220 / 130–210) |
 | Fonts | Segoe UI + Segoe UI Bold, runtime-loaded from `C:\Windows\Fonts`, silent fallback to egui defaults |
 | Theme lock | `ThemePreference::Dark` + visuals on the dark slot (never follow OS light) |
 | Motion | widget fade 0.12 s · view transition 220 ms ease-out · REC pulse 1.6 s; all gated on `SPI_GETCLIENTAREAANIMATION` |
 | Scrollbars | `VisibleWhenNeeded` on every `ScrollArea` |
-| Layout | single-pane List ↔ Detail (documented adaptation of the 3-pane pattern) |
+| Layout | single-pane List ↔ Detail (documented adaptation of the 3-pane pattern); narrow mode (<600dp): vertical stacking per proportional-layout-system §2 |
+| Window init | 440dp fixed width × `min(440×1.618, 85% work-area height)`; optically centered (x centered, y on 38.2% axis); work area via `SystemParametersInfoW`, logical pts via `GetDpiForSystem` |
+| Window state | eframe `persistence` restores size+position; first-frame off-screen clamp re-centers (§6.3) |
 | Density | `egui::Grid` for key/value rows; one overflow menu ("•••", 4 items ≤ 5) |
 | Verification | any UI change runs desktop-ui-verify verify-cli + 10-point checklist; artifacts under `.pi/artifacts/` |
+
+## Phi exceptions (stated per proportional-layout-system §4 UX-first override)
+
+| Rule | Exception | Reason |
+|---|---|---|
+| Default width = 0.618 × work area | fixed 440dp | narrow utility recorder; a ~1187dp window fails its form factor |
+| Min size 640×400 | 380×460 | same; 640 min-width breaks the single-pane narrow layout |
+| Media/cards at h = w/1.618 | cards are content-height | no media cards; rows/lists size to content |
+| Focal points on 38.2/61.8 axes | full-width primary CTA | single-column narrow mode; one primary action per surface |
+| Wayland placement fallback | N/A | Windows-only (`cfg(windows)`), per AGENTS.md |

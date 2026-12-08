@@ -21,22 +21,37 @@ pub const AMBER: Color32 = Color32::from_rgb(0xFF, 0xD6, 0x0A);
 pub const BG_DANGER: Color32 = Color32::from_rgb(0x46, 0x1E, 0x1E);
 pub const TEXT_DANGER: Color32 = Color32::from_rgb(0xFF, 0xB4, 0xB4);
 
-pub const T_LARGE_TITLE: f32 = 22.0;
-pub const T_TITLE: f32 = 22.0;
-pub const T_HEADLINE: f32 = 15.0;
+/// 4-tier scale on the 1.272 (sqrt-phi) modular ratio from body 14, per
+/// proportional-layout-system (dense desktop tool): 11 / 14 / 18 / 23.
+pub const T_LARGE_TITLE: f32 = 23.0;
+pub const T_TITLE: f32 = 23.0;
+/// Recording timer hero: one modular step above Title (14 x 1.272^3 ~ 29).
+pub const T_DISPLAY: f32 = 29.0;
+pub const T_HEADLINE: f32 = 18.0;
 pub const T_BODY: f32 = 14.0;
-pub const T_SUBHEAD: f32 = 12.0;
-pub const T_FOOTNOTE: f32 = 12.0;
+pub const T_SUBHEAD: f32 = 11.0;
+pub const T_FOOTNOTE: f32 = 11.0;
 
 pub const R_CARD: u8 = 10;
 pub const R_BUTTON: u8 = 8;
 /// Pill shape for toggle chips.
 pub const R_PILL: u8 = 20;
 
-pub const PAD_CARD: f32 = 12.0;
-pub const PAD_ROW: f32 = 10.0;
-pub const PAD_SUMMARY: f32 = 14.0;
-pub const PAD_WINDOW: f32 = 16.0;
+/// Spacing tokens: phi progression of the 16dp base per
+/// proportional-layout-system (4 / 6 / 10 / 16 / 26 / 42 / 68).
+/// Views use these; raw spacing literals are gate-banned outside this file.
+pub const SPACE_XS: f32 = 6.0;
+pub const SPACE_SM: f32 = 10.0;
+pub const SPACE_MD: f32 = 16.0;
+
+pub const PAD_CARD: f32 = SPACE_MD;
+pub const PAD_ROW: f32 = SPACE_SM;
+pub const PAD_SUMMARY: f32 = SPACE_MD;
+pub const PAD_WINDOW: f32 = SPACE_MD;
+
+/// Comfortable control heights; both satisfy the 32dp mouse-target floor.
+pub const BTN_H: f32 = 38.0;
+pub const BTN_H_LG: f32 = 44.0;
 
 /// WCAG relative luminance of a color (sRGB, 0..=1).
 pub fn relative_luminance(c: Color32) -> f64 {
@@ -116,8 +131,9 @@ pub fn apply(ctx: &egui::Context) {
     ctx.set_visuals_of(egui::Theme::Dark, v);
 
     ctx.all_styles_mut(|s| {
-        s.spacing.item_spacing = egui::vec2(8.0, 8.0);
-        s.spacing.button_padding = egui::vec2(12.0, 6.0);
+        s.spacing.item_spacing = egui::vec2(SPACE_SM, SPACE_SM);
+        s.spacing.button_padding = egui::vec2(SPACE_SM, SPACE_XS);
+        s.spacing.window_margin = egui::Margin::same(SPACE_MD as i8);
         s.animation_time = 0.12;
 
         s.interaction.selectable_labels = true;
