@@ -1,5 +1,14 @@
 # Feature: record
 
+Silence watchdog (energy VAD on the track peaks, threshold 0.01): after
+Settings -> "Auto-stop after silence" minutes of quiet a countdown card
+appears — "No sound detected — stopping in {s} s" / "Aucun son détecté —
+arrêt dans {s} s" with `Keep recording`/`Continuer l'enregistrement` (resets
+the timer) and `Stop now`/`Arrêter maintenant`; voice cancels the warning;
+expiry stops the recording (Automatic notes then chains transcribe +
+summarize) and shows a green "stopped automatically after silence" banner.
+Paused recordings never auto-stop.
+
 The record card is collapsible ("Recording"/"Enregistrement" header,
 `CollapsingHeader`, expanded by default, state persisted; while recording the
 controls always render).

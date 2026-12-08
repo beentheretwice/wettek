@@ -49,6 +49,12 @@ pub struct Settings {
     /// Python interpreter used for transcription; empty = auto-detect.
     #[serde(default)]
     pub python_path: String,
+    /// Stop the recording automatically after prolonged silence (with a
+    /// countdown warning); transcription + summary chain via Automatic notes.
+    #[serde(default = "default_true")]
+    pub auto_stop_silence: bool,
+    #[serde(default = "default_silence_minutes")]
+    pub silence_minutes: u32,
 }
 
 fn default_base_url() -> String {
@@ -57,6 +63,14 @@ fn default_base_url() -> String {
 fn default_model() -> String {
     "kimi-for-coding".into()
 }
+fn default_true() -> bool {
+    true
+}
+
+fn default_silence_minutes() -> u32 {
+    5
+}
+
 fn default_api_format() -> String {
     "openai".into()
 }
@@ -86,6 +100,8 @@ impl Default for Settings {
             summary_language: String::new(),
             llm_api_format: default_api_format(),
             python_path: String::new(),
+            auto_stop_silence: true,
+            silence_minutes: 5,
         }
     }
 }

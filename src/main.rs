@@ -16,6 +16,7 @@ mod recorder;
 mod search;
 mod session;
 mod settings;
+mod silence;
 mod setup;
 mod summarize;
 mod tasks;

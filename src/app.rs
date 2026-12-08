@@ -86,6 +86,8 @@ pub struct WettekApp {
     window_clamped: bool,
     install_status: crate::install::Status,
     lang: crate::i18n::Lang,
+    silence: crate::silence::SilenceMonitor,
+    auto_stop: crate::silence::AutoStop,
     delete_target: Option<PathBuf>,
     delete_choice: crate::session::DeleteChoice,
     setup_rx: Option<std::sync::mpsc::Receiver<(Option<String>, crate::setup::Probes)>>,
@@ -149,6 +151,8 @@ impl WettekApp {
             transcribe_done_tx: dtx,
             window_clamped: false,
             install_status: install_status_now(),
+            silence: crate::silence::SilenceMonitor::new(crate::silence::DEFAULT_THRESHOLD),
+            auto_stop: crate::silence::AutoStop::default(),
             delete_target: None,
             delete_choice: crate::session::DeleteChoice::Summary,
             setup_rx: Some(spawn_setup_probe()),
@@ -729,6 +733,8 @@ impl WettekApp {
     }
 
     fn start_recording(&mut self) {
+        self.silence.reset(std::time::Instant::now());
+        self.auto_stop.warned_at = None;
         self.track_errors.clear();
         self.levels.clear();
         self.progress.clear();
@@ -793,6 +799,29 @@ impl WettekApp {
 
         if ui.input(|i| i.key_pressed(egui::Key::Space)) {
             self.recorder.set_paused(!paused);
+        }
+
+        let now = std::time::Instant::now();
+        let peak = self.levels.values().copied().fold(0.0f32, f32::max);
+        self.silence.update(peak, now);
+        let mut expired = false;
+        let mut warning_remaining: Option<u64> = None;
+        if self.settings.auto_stop_silence && !paused {
+            match self.auto_stop.update(
+                &self.silence,
+                now,
+                std::time::Duration::from_secs(u64::from(self.settings.silence_minutes) * 60),
+                60,
+            ) {
+                crate::silence::AutoStopState::Active => {}
+                crate::silence::AutoStopState::Warning { remaining } => {
+                    warning_remaining = Some(remaining.as_secs().max(1));
+                    ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+                }
+                crate::silence::AutoStopState::Expired => expired = true,
+            }
+        } else {
+            self.auto_stop.warned_at = None;
         }
 
         let elapsed = self
@@ -871,6 +900,42 @@ impl WettekApp {
             if ui.add(pause_btn).on_hover_text("Toggle pause (Space)").clicked() {
                 self.recorder.set_paused(!paused);
             }
+            if let Some(secs) = warning_remaining {
+                egui::Frame::group(ui.style())
+                    .fill(theme::BG_CARD)
+                    .corner_radius(theme::R_CARD)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(
+                            RichText::new(
+                                crate::i18n::tr(self.lang, crate::i18n::T::SilenceWarning)
+                                    .replace("{s}", &secs.to_string()),
+                            )
+                            .color(AMBER),
+                        );
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::KeepRecording))
+                                        .min_size(egui::Vec2::new(0.0, theme::BTN_H)),
+                                )
+                                .clicked()
+                            {
+                                self.auto_stop.keep_recording(&mut self.silence, now);
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::StopNow))
+                                        .min_size(egui::Vec2::new(0.0, theme::BTN_H)),
+                                )
+                                .clicked()
+                            {
+                                expired = true;
+                            }
+                        });
+                    });
+                ui.add_space(theme::SPACE_XS);
+            }
             let stop_btn = egui::Button::new(
                 RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Stop))
                     .size(theme::T_HEADLINE)
@@ -880,6 +945,14 @@ impl WettekApp {
                 .min_size(Vec2::new(ui.available_width(), theme::BTN_H));
             if ui.add(stop_btn).clicked() {
                 self.recorder.stop();
+            }
+            if expired {
+                self.auto_stop.keep_recording(&mut self.silence, now);
+                self.recorder.stop();
+                self.banner = Some((
+                    crate::i18n::tr(self.lang, crate::i18n::T::AutoStoppedBanner).to_string(),
+                    true,
+                ));
             }
         });
     }
@@ -1804,6 +1877,17 @@ impl eframe::App for WettekApp {
                                     egui::TextEdit::multiline(&mut self.settings.vocab_prompt)
                                         .desired_rows(3)
                                         .desired_width(f32::INFINITY),
+                                );
+
+                                settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::RecordingSection));
+                                ui.checkbox(
+                                    &mut self.settings.auto_stop_silence,
+                                    crate::i18n::tr(lang, crate::i18n::T::AutoStopLabel),
+                                );
+                                ui.add(
+                                    egui::DragValue::new(&mut self.settings.silence_minutes)
+                                        .range(1..=30)
+                                        .speed(0.2),
                                 );
 
                                 settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));

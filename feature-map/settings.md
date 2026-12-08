@@ -7,6 +7,8 @@ four sections with a sticky Save button:
   whisper name bias)
 - **Transcription**: `Transcription vocabulary` (multiline whisper bias;
   overrides vocab.txt files when non-empty)
+- **Recording**: checkbox `Auto-stop after silence (minutes)` + minutes
+  (1-30, default 5) driving the silence watchdog countdown
 - **Summaries**: `API format` combo (`OpenAI-compatible` = chat/completions +
   Bearer; `Anthropic (Messages API)` = /v1/messages + x-api-key +
   anthropic-version, system as top-level field), `Base URL`, `Model`, `API key`
