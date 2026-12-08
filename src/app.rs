@@ -287,7 +287,7 @@ impl WettekApp {
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ui.ctx(), |ui| {
-                ui.set_width(340.0);
+                ui.set_width(408.0);
                 ui.label(RichText::new(truncate(&pretty_name(
                     &dir.file_name().unwrap_or_default().to_string_lossy(),
                 ), 40)).color(FG_DIM));
@@ -359,7 +359,7 @@ impl WettekApp {
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ui.ctx(), |ui| {
                 let Some(setup) = self.setup.as_mut() else { return };
-                ui.set_width(360.0);
+                ui.set_width(432.0);
                 ui.label(crate::i18n::tr(lang, T::SetupIntro));
                 ui.add_space(theme::SPACE_XS);
                 for m in &setup.missing {
@@ -1584,67 +1584,14 @@ impl WettekApp {
             .inner_margin(theme::PAD_ROW)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(truncate(&title, 30))
-                                    .size(theme::T_HEADLINE)
-                                    .strong(),
-                            );
-                            if !complete {
-                                ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Incomplete)).small().color(AMBER));
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            if let Some(m) = &session.meta {
-                                if m.title.is_some() {
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "{} ·",
-                                            crate::humantime::relative_title(self.lang, &m.started_at, now)
-                                        ))
-                                        .small()
-                                        .color(FG_DIM),
-                                    );
-                                }
-                            }
-                            if session.tasks.1 > 0 {
-                                let (done, total) = session.tasks;
-                                let (fill, txt) = if done == total {
-                                    (GREEN, egui::Color32::from_rgb(0x0B, 0x26, 0x14))
-                                } else {
-                                    (theme::ACCENT, egui::Color32::WHITE)
-                                };
-                                egui::Frame::default()
-                                    .fill(fill)
-                                    .inner_margin(egui::Margin::symmetric(
-                                        theme::SPACE_XS as i8,
-                                        theme::SPACE_XXS as i8,
-                                    ))
-                                    .show(ui, |ui| {
-                                        ui.label(
-                                            RichText::new(format!("{done}/{total}"))
-                                                .small()
-                                                .color(txt)
-                                                .strong(),
-                                        );
-                                    });
-                            }
-                            ui.label(RichText::new(duration).small().color(FG_DIM));
-                            let track_details: String = session
-                                .files
-                                .iter()
-                                .map(|(kind, size)| format!("{} {}", kind.label(), fmt_bytes(*size)))
-                                .collect::<Vec<_>>()
-                                .join(" · ");
-                            ui.label(
-                                RichText::new(fmt_bytes(session.total_bytes()))
-                                    .small()
-                                    .color(FG_DIM),
-                            )
-                            .on_hover_text(track_details);
-                        });
-                    });
+                    ui.label(
+                        RichText::new(truncate(&title, 30))
+                            .size(theme::T_HEADLINE)
+                            .strong(),
+                    );
+                    if !complete {
+                        ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Incomplete)).small().color(AMBER));
+                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
 
                         if ui
@@ -1693,10 +1640,60 @@ impl WettekApp {
                         }
                     });
                 });
+                ui.horizontal(|ui| {
+                    if let Some(m) = &session.meta {
+                        if m.title.is_some() {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} ·",
+                                    crate::humantime::relative_title(self.lang, &m.started_at, now)
+                                ))
+                                .small()
+                                .color(FG_DIM),
+                            );
+                        }
+                    }
+                    ui.label(RichText::new(duration).small().color(FG_DIM));
+                    let track_details: String = session
+                        .files
+                        .iter()
+                        .map(|(kind, size)| format!("{} {}", kind.label(), fmt_bytes(*size)))
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    ui.label(
+                        RichText::new(fmt_bytes(session.total_bytes()))
+                            .small()
+                            .color(FG_DIM),
+                    )
+                    .on_hover_text(track_details);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if session.tasks.1 > 0 {
+                                let (done, total) = session.tasks;
+                                let (fill, txt) = if done == total {
+                                    (GREEN, egui::Color32::from_rgb(0x0B, 0x26, 0x14))
+                                } else {
+                                    (theme::ACCENT, egui::Color32::WHITE)
+                                };
+                                egui::Frame::default()
+                                    .fill(fill)
+                                    .inner_margin(egui::Margin::symmetric(
+                                        theme::SPACE_XS as i8,
+                                        theme::SPACE_XXS as i8,
+                                    ))
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            RichText::new(format!("{done}/{total}"))
+                                                .small()
+                                                .color(txt)
+                                                .strong(),
+                                        );
+                                    });
+                            }
+                    });
+                });
             });
-
-        let dir = session.dir.clone();
-        container_context_menu(&card.response, |ui| {
+                let dir = session.dir.clone();
+                container_context_menu(&card.response, |ui| {
             if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::OpenFolder)).clicked() {
                 open_path(&dir);
                 ui.close();
@@ -1788,6 +1785,7 @@ fn collapse_header(ui: &mut egui::Ui, id: &str, label: &str, tip: &str) -> bool 
     let eid = egui::Id::new(id);
     let mut open = ui.ctx().data_mut(|d| d.get_persisted::<bool>(eid)).unwrap_or(true);
     let inner = ui.horizontal(|ui| {
+        ui.set_min_height(theme::BTN_H);
         let (rect, _) = ui.allocate_exact_size(egui::vec2(theme::SPACE_MD, theme::SPACE_MD), egui::Sense::hover());
         let c = rect.center();
         let r = 4.5;
@@ -1806,6 +1804,10 @@ fn collapse_header(ui: &mut egui::Ui, id: &str, label: &str, tip: &str) -> bool 
         };
         ui.painter().add(egui::Shape::convex_polygon(points, FG_DIM, egui::Stroke::NONE));
         ui.label(RichText::new(label).size(theme::T_BODY).strong());
+        let rest = ui.available_width();
+        if rest > 0.0 {
+            ui.allocate_exact_size(egui::vec2(rest, 1.0), egui::Sense::hover());
+        }
     });
     if inner
         .response
@@ -2005,7 +2007,7 @@ impl eframe::App for WettekApp {
                     .collapsible(false)
                     .resizable(false)
                     .show(ui.ctx(), |ui| {
-                        ui.set_width(380.0);
+                        ui.set_width(456.0);
                         let lang = self.lang;
                         egui::ScrollArea::vertical()
                             .max_height((ui.ctx().content_rect().height() - 220.0).max(280.0))
@@ -2017,13 +2019,15 @@ impl eframe::App for WettekApp {
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.settings.user_name)
                                         .desired_width(f32::INFINITY)
-                                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y)),
+                                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y))
+                                        .hint_text(crate::i18n::tr(lang, crate::i18n::T::NamePlaceholder)),
                                 );
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::UserPronLabel));
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.settings.user_name_pronunciation)
                                         .desired_width(f32::INFINITY)
-                                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y)),
+                                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y))
+                                        .hint_text(crate::i18n::tr(lang, crate::i18n::T::PronPlaceholder)),
                                 );
 
                                 settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionTranscription));
@@ -2031,7 +2035,8 @@ impl eframe::App for WettekApp {
                                 ui.add(
                                     egui::TextEdit::multiline(&mut self.settings.vocab_prompt)
                                         .desired_rows(3)
-                                        .desired_width(f32::INFINITY),
+                                        .desired_width(f32::INFINITY)
+                                        .hint_text(crate::i18n::tr(lang, crate::i18n::T::VocabPlaceholder)),
                                 );
 
                                 settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::RecordingSection));
@@ -2068,20 +2073,23 @@ impl eframe::App for WettekApp {
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.settings.llm_base_url)
                                         .desired_width(f32::INFINITY)
-                                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y)),
+                                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y))
+                                        .hint_text("https://api.kimi.com/coding/v1"),
                                 );
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::Model));
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.settings.llm_model)
                                         .desired_width(f32::INFINITY)
-                                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y)),
+                                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y))
+                                        .hint_text("kimi-for-coding"),
                                 );
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::ApiKey));
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.settings.llm_api_key)
                                         .password(true)
                                         .desired_width(f32::INFINITY)
-                                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y)),
+                                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y))
+                                        .hint_text("sk-…"),
                                 );
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::MaxChars));
                                 ui.add(egui::DragValue::new(&mut self.settings.max_transcript_chars).range(10_000..=1_000_000));
@@ -2089,13 +2097,15 @@ impl eframe::App for WettekApp {
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.settings.summary_language)
                                         .desired_width(f32::INFINITY)
-                                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y)),
+                                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y))
+                                        .hint_text(crate::i18n::tr(lang, crate::i18n::T::SummaryLangPlaceholder)),
                                 );
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::SummaryExtraLabel));
                                 ui.add(
                                     egui::TextEdit::multiline(&mut self.settings.summary_extra)
                                         .desired_rows(3)
-                                        .desired_width(f32::INFINITY),
+                                        .desired_width(f32::INFINITY)
+                                        .hint_text(crate::i18n::tr(lang, crate::i18n::T::SummaryExtraPlaceholder)),
                                 );
                                 ui.add_space(theme::SPACE_XS);
                                 ui.checkbox(

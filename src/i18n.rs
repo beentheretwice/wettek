@@ -134,6 +134,9 @@ pub enum T {
     TipPauseRec,
     TipStart,
     SearchPlaceholder,
+    NamePlaceholder,
+    PronPlaceholder,
+    SummaryLangPlaceholder,
     VocabPlaceholder,
     SummaryExtraPlaceholder,
     RecordingSection,
@@ -382,6 +385,12 @@ pub fn tr(lang: Lang, key: T) -> &'static str {
         (Fr, TipStart) => "Démarrer l'enregistrement de la réunion",
         (En, SearchPlaceholder) => "Search…",
         (Fr, SearchPlaceholder) => "Rechercher…",
+        (En, NamePlaceholder) => "e.g. Mehdi Ben Ali",
+        (Fr, NamePlaceholder) => "ex. : Mehdi Ben Ali",
+        (En, PronPlaceholder) => "e.g. meh-DEE",
+        (Fr, PronPlaceholder) => "ex. : meh-DEE",
+        (En, SummaryLangPlaceholder) => "e.g. French, English, العربية",
+        (Fr, SummaryLangPlaceholder) => "ex. : Français, English, العربية",
         (En, VocabPlaceholder) => "e.g.
 acme corp, Project Falcon
 SS7, Diameter, IPX, eSIM",
