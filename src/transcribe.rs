@@ -129,7 +129,7 @@ pub(crate) fn find_vocab() -> Option<PathBuf> {
         }
     }
     if let Ok(app) = std::env::var("APPDATA") {
-        candidates.push(PathBuf::from(app).join("wettek").join("vocab.txt"));
+        candidates.push(PathBuf::from(app).join("notes").join("vocab.txt"));
     }
     candidates.into_iter().find(|p| p.is_file())
 }

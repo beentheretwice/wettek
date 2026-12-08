@@ -92,7 +92,7 @@ impl Default for Settings {
 
 pub fn settings_path() -> PathBuf {
     let base = std::env::var("APPDATA").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("."));
-    base.join("wettek").join("settings.json")
+    base.join("notes").join("settings.json")
 }
 
 impl Settings {

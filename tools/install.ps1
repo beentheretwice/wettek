@@ -9,8 +9,6 @@ if (-not (Test-Path $exe)) { throw "release exe missing: run cargo build --relea
 
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 Copy-Item $exe (Join-Path $InstallDir "notes.exe") -Force
-$legacy = "$env:LOCALAPPDATA\Programs\wettek"
-if (Test-Path $legacy) { Remove-Item -Recurse -Force $legacy }
 
 $toolsLink = Join-Path $InstallDir "tools"
 if (-not (Test-Path $toolsLink)) {
@@ -33,8 +31,6 @@ if (-not (Test-Path $recordings) -and (Test-Path $repoRecordings)) {
 }
 
 $lnkPath = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Notes.lnk"
-$legacyLnk = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\wettek.lnk"
-if (Test-Path $legacyLnk) { Remove-Item -Force $legacyLnk }
 $shell = New-Object -ComObject WScript.Shell
 $lnk = $shell.CreateShortcut($lnkPath)
 $lnk.TargetPath = Join-Path $InstallDir "notes.exe"

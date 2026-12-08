@@ -1,7 +1,7 @@
 # Feature: record
 
 ## User Path
-Launch `wettek` → List view → "Start recording" → speak/play audio →
+Launch `notes` → List view → "Start recording" → speak/play audio →
 "Pause (Space)" / "Resume" → "Stop". Or `wettek --selftest 8` headless.
 
 ## Keyboard Shortcuts
@@ -9,7 +9,7 @@ Launch `wettek` → List view → "Start recording" → speak/play audio →
 - Space → pause/resume while recording
 
 ## Deterministic Selectors / Accessibility Labels
-- UIA name: `Start recording` (process `wettek`)
+- UIA name: `Start recording` (process `notes`)
 - UIA name: `Pause (Space)` / `Resume (Space)` (recording state)
 - UIA name: `Stop`
 - UIA name: `REC` / `PAUSED` chip; painted dot (no text)

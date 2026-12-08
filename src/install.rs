@@ -19,7 +19,7 @@ pub fn layout(local_appdata: &Path, appdata: &Path, start_menu: &Path) -> Layout
     Layout {
         install_exe: install_dir.join("notes.exe"),
         shortcut: start_menu.join("Programs").join("Notes.lnk"),
-        appdata_root: appdata.join("wettek"),
+        appdata_root: appdata.join("notes"),
         install_dir,
     }
 }
@@ -65,20 +65,6 @@ pub struct Detected {
 
 pub fn plan_install(l: &Layout, d: &Detected) -> Vec<Step> {
     let mut steps = vec![Step::CopyExe { from: d.current_exe.clone(), to: l.install_exe.clone() }];
-    if let Some(parent) = l.install_dir.parent() {
-        let legacy_dir = parent.join("wettek");
-        if legacy_dir.is_dir() && legacy_dir != l.install_dir {
-            steps.push(Step::RemovePath { path: legacy_dir });
-        }
-        let legacy_lnk = l
-            .shortcut
-            .parent()
-            .map(|p| p.join("wettek.lnk"))
-            .filter(|p| p.is_file());
-        if let Some(lnk) = legacy_lnk {
-            steps.push(Step::RemovePath { path: lnk });
-        }
-    }
     if let Some(tools) = &d.tools_dir {
         steps.push(Step::Junction { link: l.install_dir.join("tools"), target: tools.clone() });
     }
@@ -275,7 +261,7 @@ mod tests {
         let l = test_layout();
         assert!(l.install_exe.ends_with("Programs/Notes/notes.exe"));
         assert!(l.shortcut.ends_with("Start Menu/Programs/Notes.lnk"));
-        assert!(l.appdata_root.ends_with("Roaming/wettek"));
+        assert!(l.appdata_root.ends_with("Roaming/notes"));
     }
 
     #[test]
@@ -295,7 +281,7 @@ mod tests {
     fn install_plan_full() {
         let l = test_layout();
         let d = Detected {
-            current_exe: PathBuf::from("C:/repo/target/release/wettek.exe"),
+            current_exe: PathBuf::from("C:/repo/target/release/notes.exe"),
             tools_dir: Some(PathBuf::from("C:/repo/tools")),
             vocab: Some(PathBuf::from("C:/repo/vocab.txt")),
             vocab_local: Some(PathBuf::from("C:/repo/vocab.local.txt")),
@@ -314,7 +300,7 @@ mod tests {
     fn install_plan_minimal_no_repo() {
         let l = test_layout();
         let d = Detected {
-            current_exe: PathBuf::from("C:/dl/wettek.exe"),
+            current_exe: PathBuf::from("C:/dl/notes.exe"),
             tools_dir: None,
             vocab: None,
             vocab_local: None,

@@ -27,7 +27,7 @@ the official python.org package. Setup downloads use officially vetted
 sources with exact version pins only: python.org (via winget manifest),
 PyPI (requirements.txt pins), Hugging Face Systran weights, k2-fsa release
 assets, nuget.org Microsoft.ML.OnnxRuntime. Artifact integrity is
-TOFU-pinned per machine in %LOCALAPPDATA%\wettek\cache\checksums.json
+TOFU-pinned per machine in %LOCALAPPDATA%\notes\cache\checksums.json
 (never hardcode checksums in code — upstream rotation must not brick setup).
 
 ## Rust-first rule (owner directive 2026-12-04)

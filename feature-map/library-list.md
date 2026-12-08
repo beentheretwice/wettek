@@ -1,7 +1,7 @@
 # Feature: library-list
 
 ## User Path
-Launch `wettek` → List view → search field + chips above "Previous recordings";
+Launch `notes` → List view → search field + chips above "Previous recordings";
 row actions: `view`, context menu (right-click) → "Open folder" / "Copy folder path".
 
 ## Keyboard Shortcuts

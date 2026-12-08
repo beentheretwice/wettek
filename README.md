@@ -19,14 +19,14 @@ everything the meeting plays goes to `system.opus`.
 cargo run --release            # GUI
 notes --selftest 8            # headless end-to-end check (records 8 s incl. a pause cycle)
 notes --list-devices          # show capture/render devices
-notes --dir D:\rec            # custom recordings root (default: %APPDATA%\wettek\recordings)
+notes --dir D:\rec            # custom recordings root (default: %APPDATA%\notes\recordings)
 notes --transcribe recordings/<session>    # transcript.md + transcript.json (Me / Speaker 1..N)
 notes --summarize recordings/<session>     # summary.md via Kimi for Coding (see Settings)
 notes --import-vibe [path]     # import Vibe sessions (default %USERPROFILE%\vibe)
 ```
 
 Install for the current user — from the app: **••• → Install to Start Menu**
-(same entry uninstalls when installed; user data in `%APPDATA%\wettek` is
+(same entry uninstalls when installed; user data in `%APPDATA%\notes` is
 always kept). Or from a shell after `cargo build --release`:
 
 ```
