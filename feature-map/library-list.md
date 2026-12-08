@@ -1,14 +1,14 @@
 # Feature: library-list
 
 ## User Path
-Launch `WettekNotes` → List view → "Note list"/"Liste des notes" header, search field + filter chips on one row;
+Launch `WettekNotes` → List view → "Note list"/"Liste des notes" header, filter chips left + search field right-aligned on one row (placeholder "Search…"/"Rechercher…", previous hint as tooltip);
 row actions: `view`, context menu (right-click) → "Open folder" / "Copy folder path".
 
 ## Keyboard Shortcuts
 - Ctrl+F → focus search field
 
 ## Deterministic Selectors / Accessibility Labels
-- ControlType `Edit` (no UIA name; hint "search titles or \"term + term\" (Ctrl+F)") — sole TextEdit in the list view
+- ControlType `Edit` (no UIA name; placeholder "Search…"/"Rechercher…") — sole TextEdit in the list view
 - UIA name: `transcribed` / `summarized` / `todo` / `clear` — filter chips
   (ON = accent fill + white text, OFF = card fill + secondary text)
 - UIA name: `view` — opens detail; `transcribe`/`re-transcribe`

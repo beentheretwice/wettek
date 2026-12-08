@@ -1111,12 +1111,6 @@ impl WettekApp {
             .collect();
         let matches = crate::search::find_utterance_matches(&lines, &find_terms);
         ui.horizontal(|ui| {
-            let find_w = (ui.available_width() * 0.382).clamp(130.0, 210.0);
-            ui.add(
-                egui::TextEdit::singleline(&mut self.find_query)
-                    .desired_width(find_w)
-                    .hint_text(crate::i18n::tr(self.lang, crate::i18n::T::FindHint)),
-            );
             if !find_terms.is_empty() {
                 if matches.is_empty() {
                     ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::NoMatches)).small().color(FG_DIM));
@@ -1127,20 +1121,42 @@ impl WettekApp {
                             .small()
                             .color(FG_DIM),
                     );
-                    if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::Prev)).clicked() {
+                    if ui
+                        .button(crate::i18n::tr(self.lang, crate::i18n::T::Prev))
+                        .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipFindPrev))
+                        .clicked()
+                    {
                         self.find_sel = self.find_sel.saturating_sub(1);
                     }
-                    if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::Next)).clicked() {
+                    if ui
+                        .button(crate::i18n::tr(self.lang, crate::i18n::T::Next))
+                        .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipFindNext))
+                        .clicked()
+                    {
                         self.find_sel = (self.find_sel + 1).min(matches.len() - 1);
                     }
                 }
-                if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::Clear)).clicked() {
+                if ui
+                    .button(crate::i18n::tr(self.lang, crate::i18n::T::Clear))
+                    .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::ClearSearchFilters))
+                    .clicked()
+                {
                     self.find_query.clear();
                     self.find_sel = 0;
                 }
             } else {
                 self.find_sel = 0;
             }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let find_w = (ui.available_width() * 0.45).clamp(140.0, 240.0);
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.find_query)
+                        .desired_width(find_w)
+                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y))
+                        .hint_text(crate::i18n::tr(self.lang, crate::i18n::T::SearchPlaceholder)),
+                )
+                .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::FindHint));
+            });
         });
         ui.add_space(4.0);
 
@@ -1429,13 +1445,6 @@ impl WettekApp {
 
     fn search_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
-            let search_w = (ui.available_width() * 0.32).clamp(120.0, 200.0);
-            ui.add(
-                egui::TextEdit::singleline(&mut self.query)
-                    .id(egui::Id::new("search-field"))
-                    .desired_width(search_w)
-                    .hint_text(crate::i18n::tr(self.lang, crate::i18n::T::SearchHint)),
-            );
             let chip = |ui: &mut egui::Ui, on: bool, label: &str, tip: &str| {
                 ui.spacing_mut().button_padding = egui::vec2(theme::SPACE_XS, theme::SPACE_XXS);
                 let text = RichText::new(label).size(theme::T_BODY);
@@ -1462,6 +1471,17 @@ impl WettekApp {
             {
                 self.filters = crate::search::Filters::default();
             }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let search_w = (ui.available_width() * 0.45).clamp(140.0, 240.0);
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.query)
+                        .id(egui::Id::new("search-field"))
+                        .desired_width(search_w)
+                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y))
+                        .hint_text(crate::i18n::tr(self.lang, crate::i18n::T::SearchPlaceholder)),
+                )
+                .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::SearchHint));
+            });
         });
 
         let terms = crate::search::split_terms(&self.query);
@@ -1996,12 +2016,14 @@ impl eframe::App for WettekApp {
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::UserNameLabel));
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.settings.user_name)
-                                        .desired_width(f32::INFINITY),
+                                        .desired_width(f32::INFINITY)
+                                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y)),
                                 );
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::UserPronLabel));
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.settings.user_name_pronunciation)
-                                        .desired_width(f32::INFINITY),
+                                        .desired_width(f32::INFINITY)
+                                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y)),
                                 );
 
                                 settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionTranscription));
@@ -2043,21 +2065,31 @@ impl eframe::App for WettekApp {
                                         }
                                     });
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::BaseUrl));
-                                ui.add(egui::TextEdit::singleline(&mut self.settings.llm_base_url).desired_width(f32::INFINITY));
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.settings.llm_base_url)
+                                        .desired_width(f32::INFINITY)
+                                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y)),
+                                );
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::Model));
-                                ui.add(egui::TextEdit::singleline(&mut self.settings.llm_model).desired_width(f32::INFINITY));
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.settings.llm_model)
+                                        .desired_width(f32::INFINITY)
+                                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y)),
+                                );
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::ApiKey));
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.settings.llm_api_key)
                                         .password(true)
-                                        .desired_width(f32::INFINITY),
+                                        .desired_width(f32::INFINITY)
+                                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y)),
                                 );
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::MaxChars));
                                 ui.add(egui::DragValue::new(&mut self.settings.max_transcript_chars).range(10_000..=1_000_000));
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::SummaryLangLabel));
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.settings.summary_language)
-                                        .desired_width(f32::INFINITY),
+                                        .desired_width(f32::INFINITY)
+                                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y)),
                                 );
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::SummaryExtraLabel));
                                 ui.add(

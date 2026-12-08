@@ -55,6 +55,8 @@ pub const PAD_WINDOW: f32 = SPACE_MD;
 /// spacing.interact_size; BTN_H kept for explicit min_size call sites.
 pub const BTN_H: f32 = 44.0;
 pub const BTN_H_LG: f32 = 44.0;
+/// Vertical inner margin that centers 14px text inside a BTN_H field.
+pub const FIELD_PAD_Y: i8 = ((BTN_H - 20.0) / 2.0) as i8;
 
 /// WCAG relative luminance of a color (sRGB, 0..=1).
 pub fn relative_luminance(c: Color32) -> f64 {

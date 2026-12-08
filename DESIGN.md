@@ -42,7 +42,7 @@ Contrast: every text token on both surfaces unit-tested ≥ 4.5:1
 | Motion | widget fade 0.12 s · view transition 220 ms ease-out · REC pulse 1.6 s; all gated on `SPI_GETCLIENTAREAANIMATION` |
 | Scrollbars | `VisibleWhenNeeded` on every `ScrollArea` |
 | Layout | single-pane List ↔ Detail (documented adaptation of the 3-pane pattern); narrow mode (<600dp): vertical stacking per proportional-layout-system §2 |
-| Window init | 440dp fixed width × `min(440×1.618, 85% work-area height)`; optically centered (x centered, y on 38.2% axis); work area via `SystemParametersInfoW`, logical pts via `GetDpiForSystem` |
+| Window init | 528dp fixed width × `min(440×1.618, 85% work-area height)`; optically centered (x centered, y on 38.2% axis); work area via `SystemParametersInfoW`, logical pts via `GetDpiForSystem` |
 | Window state | eframe `persistence` restores size+position; first-frame off-screen clamp re-centers (§6.3) |
 | Density | `egui::Grid` for key/value rows; one overflow menu ("•••", 4 items ≤ 5) |
 | Verification | any UI change runs desktop-ui-verify verify-cli + 10-point checklist; artifacts under `.pi/artifacts/` |
@@ -51,7 +51,7 @@ Contrast: every text token on both surfaces unit-tested ≥ 4.5:1
 
 | Rule | Exception | Reason |
 |---|---|---|
-| Default width = 0.618 × work area | fixed 440dp | narrow utility recorder; a ~1187dp window fails its form factor |
+| Default width = 0.618 × work area | fixed 528dp (440 × 1.2, owner 2026-12-08) | narrow utility recorder; a ~1187dp window fails its form factor |
 | Min size 640×400 | 380×460 | same; 640 min-width breaks the single-pane narrow layout |
 | Media/cards at h = w/1.618 | cards are content-height | no media cards; rows/lists size to content |
 | Focal points on 38.2/61.8 axes | full-width primary CTA | single-column narrow mode; one primary action per surface |

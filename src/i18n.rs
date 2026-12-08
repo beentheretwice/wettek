@@ -133,6 +133,9 @@ pub enum T {
     TipStop,
     TipPauseRec,
     TipStart,
+    SearchPlaceholder,
+    VocabPlaceholder,
+    SummaryExtraPlaceholder,
     RecordingSection,
     AutoStopLabel,
     SilenceWarning,
@@ -377,6 +380,16 @@ pub fn tr(lang: Lang, key: T) -> &'static str {
         (Fr, TipPauseRec) => "Mettre l'enregistrement en pause ou le reprendre (Espace)",
         (En, TipStart) => "Start recording the meeting",
         (Fr, TipStart) => "Démarrer l'enregistrement de la réunion",
+        (En, SearchPlaceholder) => "Search…",
+        (Fr, SearchPlaceholder) => "Rechercher…",
+        (En, VocabPlaceholder) => "e.g.
+acme corp, Project Falcon
+SS7, Diameter, IPX, eSIM",
+        (Fr, VocabPlaceholder) => "ex. :
+acme corp, Projet Falcon
+SS7, Diameter, IPX, eSIM",
+        (En, SummaryExtraPlaceholder) => "e.g. Always list action items with owners and deadlines; keep names in English.",
+        (Fr, SummaryExtraPlaceholder) => "ex. : Liste toujours les actions avec responsables et échéances ; garde les noms en anglais.",
         (En, RecordingSection) => "Note taking",
         (Fr, RecordingSection) => "Prise de note",
         (En, AutoStopLabel) => "Auto-stop after silence (minutes)",

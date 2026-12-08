@@ -179,14 +179,14 @@ fn app_icon() -> eframe::egui::IconData {
 }
 
 fn egui_viewport() -> eframe::egui::ViewportBuilder {
-    const W: f32 = 440.0;
+    const W: f32 = 528.0;
     let height = match work_area_logical() {
         Some((_, t, _, b)) => (W * 1.618).min((b - t) * 0.85),
         None => 620.0,
     };
     let mut vb = eframe::egui::ViewportBuilder::default()
         .with_inner_size([W, height])
-        .with_min_inner_size([380.0, 460.0])
+        .with_min_inner_size([456.0, 460.0])
         .with_title("Notes")
         .with_icon(std::sync::Arc::new(app_icon()));
     if let Some(p) = centered_position(W, height) {
