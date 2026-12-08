@@ -5,7 +5,7 @@ pub fn draw(size: usize) -> Vec<u8> {
     let s = size as f32;
     let mut rgba = vec![0u8; size * size * 4];
     for px in rgba.chunks_exact_mut(4) {
-        px.copy_from_slice(&[0x1C, 0x1C, 0x1E, 0xFF]);
+        px.copy_from_slice(&[0xFF, 0xD6, 0x0A, 0xFF]);
     }
     let (ax, ay) = (0.72 * s, 0.16 * s);
     let (bx, by) = (0.28 * s, 0.59 * s);
@@ -23,16 +23,16 @@ pub fn draw(size: usize) -> Vec<u8> {
             let i = (y * size + x) * 4;
             if (0.0..=1.0).contains(&t) && dist <= half_w {
                 let col: [u8; 4] = if tc > 0.85 {
-                    [0xE8, 0xE8, 0xED, 0xFF]
+                    [0x5A, 0x3A, 0x1E, 0xFF]
                 } else {
-                    [0x0A, 0x84, 0xFF, 0xFF]
+                    [0x1A, 0x1A, 0x1A, 0xFF]
                 };
                 rgba[i..i + 4].copy_from_slice(&col);
             }
             let (ly0, ly1) = ((50.0 / 64.0 * s) as usize, (54.0 / 64.0 * s).ceil() as usize);
             let (lx0, lx1) = ((14.0 / 64.0 * s) as usize, (50.0 / 64.0 * s) as usize);
             if (ly0..ly1.max(ly0 + 1)).contains(&y) && (lx0..lx1).contains(&x) {
-                rgba[i..i + 4].copy_from_slice(&[0x40, 0x9C, 0xFF, 0xFF]);
+                rgba[i..i + 4].copy_from_slice(&[0x5A, 0x3A, 0x1E, 0xFF]);
             }
         }
     }
