@@ -40,6 +40,7 @@ pub const R_PILL: u8 = 20;
 /// Spacing tokens: phi progression of the 16dp base per
 /// proportional-layout-system (4 / 6 / 10 / 16 / 26 / 42 / 68).
 /// Views use these; raw spacing literals are gate-banned outside this file.
+pub const SPACE_XXS: f32 = 4.0;
 pub const SPACE_XS: f32 = 6.0;
 pub const SPACE_SM: f32 = 10.0;
 pub const SPACE_MD: f32 = 16.0;

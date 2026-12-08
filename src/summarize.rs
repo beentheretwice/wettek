@@ -98,6 +98,18 @@ pub fn parse_chat_response(body: &str) -> Result<String> {
 }
 
 /// Thin shell: POST {base}/chat/completions, return the assistant text.
+/// Optional forced summary language; empty means follow the transcript.
+pub fn language_directive(lang: &str) -> Option<String> {
+    let lang = lang.trim();
+    if lang.is_empty() {
+        None
+    } else {
+        Some(format!(
+            "Write the entire summary — including the TITLE line — in {lang}, regardless of the transcript's language."
+        ))
+    }
+}
+
 /// Identity context so the model can attribute "Me" and name-mentions to
 /// the user (research: system-prompt identity blocks + ASR-side name bias).
 pub fn identity_block(name: &str, pronunciation: &str) -> Option<String> {
@@ -124,6 +136,11 @@ fn call_llm(settings: &Settings, api_key: &str, user: &str) -> Result<String> {
         system.push_str("
 ");
         system.push_str(&block);
+    }
+    if let Some(directive) = language_directive(&settings.summary_language) {
+        system.push_str("
+");
+        system.push_str(&directive);
     }
     if !settings.summary_extra.trim().is_empty() {
         system.push_str(&format!("
@@ -171,7 +188,7 @@ pub fn summarize_session(dir: &Path, settings: &Settings, log: &mut dyn FnMut(St
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
-    let user = build_user_prompt(&title, &truncate_transcript(&transcript, settings.summary_max_chars));
+    let user = build_user_prompt(&title, &truncate_transcript(&transcript, settings.max_transcript_chars));
     log(format!("summarizing with {} …", settings.llm_model));
     let raw = call_llm(settings, &api_key, &user)?;
     let (title, summary) = split_title_summary(&raw);
@@ -209,6 +226,15 @@ mod tests {
         assert_eq!(parse_chat_response(body).unwrap(), "Overview: Hi.");
         assert!(parse_chat_response(r#"{"choices":[]}"#).is_err());
         assert!(parse_chat_response("not json").is_err());
+    }
+
+    #[test]
+    fn language_directive_variants() {
+        assert_eq!(language_directive(""), None);
+        assert_eq!(language_directive("  "), None);
+        let d = language_directive("French").unwrap();
+        assert!(d.contains("in French"));
+        assert!(d.contains("TITLE"));
     }
 
     #[test]

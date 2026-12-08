@@ -1,26 +1,31 @@
 # Feature: settings
 
 ## User Path
-List view → "•••" menu → "Settings…" → modal window: base URL, model,
-API key (masked), max transcript chars, auto-summarize checkbox → "Save".
-Language switching lives one level up: "•••" → "Language"/"Langue" →
-Auto (system) / English / Français (persists as `language` in settings.json).
+List view → "•••" menu → "Settings…" → modal window, scrollable, grouped in
+four sections with a sticky Save button:
+- **You**: `Your name`, `Name pronunciation` (identity block for summaries +
+  whisper name bias)
+- **Transcription**: `Transcription vocabulary` (multiline whisper bias;
+  overrides vocab.txt files when non-empty)
+- **Summaries (OpenAI-compatible LLM)**: `Base URL`, `Model`, `API key`
+  (masked), `Max transcript chars`, `Summary language` (empty = follow the
+  conversation; set = force, incl. the generated title), `Extra summary
+  instructions` (multiline), checkbox `Automatic notes: transcribe +
+  summarize new recordings`
+- **App**: `Language` combo (Auto (system) / English / Français; saves
+  immediately, same setting as the "•••" → Language submenu)
 
 ## Keyboard Shortcuts
 Esc → close window (egui default)
 
 ## Deterministic Selectors / Accessibility Labels
 - UIA name: `•••` (menu button), menu item `Settings…`
-- Window title: `Settings`; UIA name: `Save`
-- Labels: `Base URL`, `Model`, `API key (empty = pi auth or KIMI/OPENAI env)`,
-  `Max transcript chars`, checkbox `Automatic notes: transcribe + summarize new
-  recordings` (stopping a recording queues transcription, which chains into
-  summarize), fields `Your name` + `Name pronunciation` (identity: injected
-  into the summarize system prompt so "Me" and name-mentions resolve to the
-  user, and appended to the whisper bias so transcripts spell it right),
-  multiline `Transcription vocabulary` (whisper bias terms;
-  overrides vocab.txt files when non-empty), multiline `Extra summary
-  instructions` (appended to the summarize system prompt)
+- Window title: `Settings`; UIA name: `Save` (sticky, full width)
+- Section headers (T_HEADLINE): `You`/`Vous`, `Transcription`,
+  `Summaries (OpenAI-compatible LLM)`/`Résumés…`, `App`/`Application`
+- Field labels per section as listed in User Path; checkbox `Automatic notes:
+  transcribe + summarize new recordings` (stopping a recording queues
+  transcription, which chains into summarize)
 - Menu: `Language`/`Langue` submenu items `Auto (system)`, `English`, `Français`
 
 ## What Proves It Works

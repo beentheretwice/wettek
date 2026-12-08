@@ -369,7 +369,7 @@ impl WettekApp {
             self.jobs.remove(&dir);
             match result {
                 Ok(_) => {
-                    if self.settings.auto_summarize {
+                    if self.settings.auto_notes {
                         self.start_summarize(dir.clone());
                     }
                 }
@@ -410,7 +410,7 @@ impl WettekApp {
                     self.active_devices.clear();
                     self.sessions = scan_sessions(&self.root);
                     self.invalidate_index();
-                    if self.settings.auto_summarize {
+                    if self.settings.auto_notes {
                         let newest = self
                             .sessions
                             .first()
@@ -1219,6 +1219,17 @@ impl WettekApp {
     }
 }
 
+fn settings_header(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(theme::SPACE_SM);
+    ui.label(RichText::new(text).size(theme::T_HEADLINE).strong());
+    ui.add_space(theme::SPACE_XXS);
+}
+
+fn field_label(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(theme::SPACE_XXS);
+    ui.label(RichText::new(text).small().color(FG_DIM));
+}
+
 fn install_status_now() -> crate::install::Status {
     match crate::install::layout_from_env() {
         Some(l) => {
@@ -1397,52 +1408,93 @@ impl eframe::App for WettekApp {
                     .collapsible(false)
                     .resizable(false)
                     .show(ui.ctx(), |ui| {
-                        ui.set_width(360.0);
-                        ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::SummariesHeader)).strong());
-                        ui.add_space(4.0);
-                        ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::BaseUrl)).small().color(FG_DIM));
-                        ui.add(egui::TextEdit::singleline(&mut self.settings.llm_base_url).desired_width(f32::INFINITY));
-                        ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Model)).small().color(FG_DIM));
-                        ui.add(egui::TextEdit::singleline(&mut self.settings.llm_model).desired_width(f32::INFINITY));
-                        ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::ApiKey)).small().color(FG_DIM));
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.settings.llm_api_key)
-                                .password(true)
-                                .desired_width(f32::INFINITY),
-                        );
-                        ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::MaxChars)).small().color(FG_DIM));
-                        ui.add(egui::DragValue::new(&mut self.settings.summary_max_chars).range(10_000..=1_000_000));
-                        ui.add_space(8.0);
-                        ui.add_space(4.0);
-                        ui.checkbox(
-                            &mut self.settings.auto_summarize,
-                            crate::i18n::tr(self.lang, crate::i18n::T::SettingsAutoSummarize),
-                        );
-                        ui.add_space(4.0);
-                        ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::UserNameLabel)).small().color(FG_DIM));
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.settings.user_name)
-                                .desired_width(f32::INFINITY),
-                        );
-                        ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::UserPronLabel)).small().color(FG_DIM));
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.settings.user_name_pronunciation)
-                                .desired_width(f32::INFINITY),
-                        );
-                        ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::VocabLabel)).small().color(FG_DIM));
-                        ui.add(
-                            egui::TextEdit::multiline(&mut self.settings.vocab_prompt)
-                                .desired_rows(3)
-                                .desired_width(f32::INFINITY),
-                        );
-                        ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::SummaryExtraLabel)).small().color(FG_DIM));
-                        ui.add(
-                            egui::TextEdit::multiline(&mut self.settings.summary_extra)
-                                .desired_rows(3)
-                                .desired_width(f32::INFINITY),
-                        );
-                        ui.add_space(4.0);
-                        if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::Save)).clicked() {
+                        ui.set_width(380.0);
+                        let lang = self.lang;
+                        egui::ScrollArea::vertical()
+                            .max_height(500.0)
+                            .auto_shrink([false, true])
+                            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+                            .show(ui, |ui| {
+                                settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionYou));
+                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::UserNameLabel));
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.settings.user_name)
+                                        .desired_width(f32::INFINITY),
+                                );
+                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::UserPronLabel));
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.settings.user_name_pronunciation)
+                                        .desired_width(f32::INFINITY),
+                                );
+
+                                settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionTranscription));
+                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::VocabLabel));
+                                ui.add(
+                                    egui::TextEdit::multiline(&mut self.settings.vocab_prompt)
+                                        .desired_rows(3)
+                                        .desired_width(f32::INFINITY),
+                                );
+
+                                settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
+                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::BaseUrl));
+                                ui.add(egui::TextEdit::singleline(&mut self.settings.llm_base_url).desired_width(f32::INFINITY));
+                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::Model));
+                                ui.add(egui::TextEdit::singleline(&mut self.settings.llm_model).desired_width(f32::INFINITY));
+                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::ApiKey));
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.settings.llm_api_key)
+                                        .password(true)
+                                        .desired_width(f32::INFINITY),
+                                );
+                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::MaxChars));
+                                ui.add(egui::DragValue::new(&mut self.settings.max_transcript_chars).range(10_000..=1_000_000));
+                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::SummaryLangLabel));
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.settings.summary_language)
+                                        .desired_width(f32::INFINITY),
+                                );
+                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::SummaryExtraLabel));
+                                ui.add(
+                                    egui::TextEdit::multiline(&mut self.settings.summary_extra)
+                                        .desired_rows(3)
+                                        .desired_width(f32::INFINITY),
+                                );
+                                ui.add_space(theme::SPACE_XS);
+                                ui.checkbox(
+                                    &mut self.settings.auto_notes,
+                                    crate::i18n::tr(lang, crate::i18n::T::SettingsAutoSummarize),
+                                );
+
+                                settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionApp));
+                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::MenuLanguage));
+                                let cur = self.settings.language.clone();
+                                let current_label = match cur.as_str() {
+                                    "en" => "English",
+                                    "fr" => "Français",
+                                    _ => crate::i18n::tr(lang, crate::i18n::T::LangAuto),
+                                };
+                                egui::ComboBox::from_id_salt("settings-language")
+                                    .selected_text(current_label)
+                                    .show_ui(ui, |ui| {
+                                        for (code, label) in [
+                                            ("auto", crate::i18n::tr(lang, crate::i18n::T::LangAuto)),
+                                            ("en", "English"),
+                                            ("fr", "Français"),
+                                        ] {
+                                            if ui.selectable_label(cur == code, label).clicked() {
+                                                self.settings.language = code.to_string();
+                                                let _ = self.settings.save();
+                                                self.lang = crate::i18n::resolve(&self.settings.language);
+                                            }
+                                        }
+                                    });
+                            });
+                        ui.separator();
+                        if ui
+                            .add(egui::Button::new(crate::i18n::tr(lang, crate::i18n::T::Save))
+                                .min_size(Vec2::new(ui.available_width(), theme::BTN_H)))
+                            .clicked()
+                        {
                             match self.settings.save() {
                                 Ok(()) => {
                                     self.banner =

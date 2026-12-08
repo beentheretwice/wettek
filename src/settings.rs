@@ -17,13 +17,13 @@ pub struct Settings {
     pub llm_api_key: String,
     #[serde(default)]
     pub llm_api_key_file: String,
-    #[serde(default = "default_max_chars")]
-    pub summary_max_chars: usize,
+    #[serde(default = "default_max_transcript_chars")]
+    pub max_transcript_chars: usize,
     /// "auto" (OS UI language) | "en" | "fr"
     #[serde(default = "default_language")]
     pub language: String,
     #[serde(default)]
-    pub auto_summarize: bool,
+    pub auto_notes: bool,
     /// Whisper bias terms edited in Settings; overrides vocab.txt when set.
     #[serde(default)]
     pub vocab_prompt: String,
@@ -38,6 +38,10 @@ pub struct Settings {
     /// LLM match mis-transcribed variants of the user's name.
     #[serde(default)]
     pub user_name_pronunciation: String,
+    /// Forced summary language ("French", "English", …); empty = follow the
+    /// conversation's language.
+    #[serde(default)]
+    pub summary_language: String,
 }
 
 fn default_base_url() -> String {
@@ -50,7 +54,7 @@ fn default_language() -> String {
     "auto".into()
 }
 
-fn default_max_chars() -> usize {
+fn default_max_transcript_chars() -> usize {
     120_000
 }
 
@@ -61,13 +65,14 @@ impl Default for Settings {
             llm_model: default_model(),
             llm_api_key: String::new(),
             llm_api_key_file: String::new(),
-            summary_max_chars: default_max_chars(),
+            max_transcript_chars: default_max_transcript_chars(),
             language: default_language(),
-            auto_summarize: false,
+            auto_notes: false,
             vocab_prompt: String::new(),
             summary_extra: String::new(),
             user_name: String::new(),
             user_name_pronunciation: String::new(),
+            summary_language: String::new(),
         }
     }
 }
@@ -158,7 +163,7 @@ mod tests {
         let s = Settings::default();
         assert_eq!(s.llm_base_url, "https://api.kimi.com/coding/v1");
         assert_eq!(s.llm_model, "kimi-for-coding");
-        assert!(s.summary_max_chars > 10_000);
+        assert!(s.max_transcript_chars > 10_000);
     }
 
     #[test]

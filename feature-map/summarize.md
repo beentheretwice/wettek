@@ -8,7 +8,9 @@ title (model outputs a `TITLE:` line, parsed by `split_title_summary`) that
 is persisted into `meta.json` and shown in list + detail; when Settings has
 "Your name" set, the system prompt carries an identity block (name +
 optional respelling) so action items and decisions are attributed to the
-user by name and mis-transcribed variants of the name resolve to them; with Settings →
+user by name and mis-transcribed variants of the name resolve to them; the
+summary follows the conversation's language unless Settings → `Summary
+language` forces one (applies to the generated title too); with Settings →
 "Automatic notes" enabled, stopping a recording queues transcription and
 transcription completion triggers summarize automatically (full
 record → transcript → summary + title chain, visible in the Tasks card).
