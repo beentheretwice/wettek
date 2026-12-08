@@ -12,8 +12,9 @@ tasks.json; done text dims), transcript turns
 
 ## Deterministic Selectors / Accessibility Labels
 - Toolbar (single row, wraps only below min width): `< Back`/`< Retour`,
-  `summarize`/`résumer` (or `re-summarize`), `copy`/`copier` (hover: full
-  transcript tooltip), `folder`/`dossier` (hover: open-recordings tooltip), `delete`/`supprimer`
+  `summarize`/`résumer` (or `re-summarize`), `copy`/`copier` (tooltip "Copy…"/"Copier…") opens a dialog with copy
+  choices: summary, plain transcript, transcript with time+speaker, or
+  cancel, `folder`/`dossier` (hover: open-recordings tooltip), `delete`/`supprimer`
 (same confirm dialog as the list rows), `transcribe`/`re-transcribe`;
 `summarize` shows whenever a summary or transcript exists (running jobs replace the buttons with a localized amber status: `summarizing…`/`résumé en cours…`, queued/percent/paused for transcription, and the detail reloads when transcription finishes); an existing but
 empty transcript shows "transcript is empty — no speech detected" instead of

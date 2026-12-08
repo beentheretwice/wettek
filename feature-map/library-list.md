@@ -11,7 +11,7 @@ row actions: `view`, context menu (right-click) → "Open folder" / "Copy folder
 - ControlType `Edit` (no UIA name; placeholder "Search…"/"Rechercher…") — sole TextEdit in the list view
 - UIA name: `transcribed` / `summarized` / `todo` / `clear` — filter chips
   (ON = accent fill + white text, OFF = card fill + secondary text)
-- UIA name: `view` — opens detail; `transcribe`/`re-transcribe`
+- Row click anywhere opens the detail (pointing-hand cursor + "Open this recording" tooltip; no per-row buttons); `transcribe`/`re-transcribe`
   (`transcrire`/`retranscrire`, re-runs overwrite transcript files); `delete`/
   `supprimer` opens a confirm dialog with vertical radios — `Summary only`,
   `Summary + transcript`, `Summary + transcript + recording` — and danger

@@ -89,6 +89,7 @@ pub struct WettekApp {
     lang: crate::i18n::Lang,
     silence: crate::silence::SilenceMonitor,
     auto_stop: crate::silence::AutoStop,
+    copy_dialog: bool,
     delete_target: Option<PathBuf>,
     delete_choice: crate::session::DeleteChoice,
     setup_rx: Option<std::sync::mpsc::Receiver<(Option<String>, crate::setup::Probes)>>,
@@ -154,6 +155,7 @@ impl WettekApp {
             install_status: install_status_now(),
             silence: crate::silence::SilenceMonitor::new(crate::silence::DEFAULT_THRESHOLD),
             auto_stop: crate::silence::AutoStop::default(),
+            copy_dialog: false,
             delete_target: None,
             delete_choice: crate::session::DeleteChoice::Summary,
             setup_rx: Some(spawn_setup_probe()),
@@ -231,6 +233,7 @@ impl WettekApp {
                 serde_json::from_value::<Vec<Utterance>>(v.get("utterances")?.clone()).ok()
             })
             .unwrap_or_default();
+        self.copy_dialog = false;
         let tasks = crate::tasks::for_session(&dir);
         let has_transcript = dir.join("transcript.md").is_file();
         self.view = View::Detail(Box::new(DetailData {
@@ -1048,17 +1051,16 @@ impl WettekApp {
                     self.delete_target = Some(data.dir.clone());
                     self.delete_choice = crate::session::DeleteChoice::Summary;
                 }
-                if !data.utterances.is_empty()
+                if (data.summary.is_some() || !data.utterances.is_empty())
                     && ui
                         .add(
                             egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::CopyTranscript))
                                 .min_size(egui::Vec2::new(0.0, theme::BTN_H)),
                         )
-                        .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::CopyTranscriptFull))
+                        .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipCopy))
                         .clicked()
                 {
-                    ui.ctx().copy_text(format_transcript(data));
-                    self.copied_at = Some(std::time::Instant::now());
+                    self.copy_dialog = true;
                 }
                 if data.summary.is_some() || !data.utterances.is_empty() {
                     if self.sum_status.contains_key(&data.dir) {
@@ -1173,6 +1175,102 @@ impl WettekApp {
 
             if let Some(rect) = scroll_target {
                 ui.scroll_to_rect(rect, Some(Align::Center));
+            }
+            if self.copy_dialog {
+                use crate::i18n::T;
+                let lang = self.lang;
+                let mut close = false;
+                egui::Window::new(crate::i18n::tr(lang, T::TipCopy))
+                    .collapsible(false)
+                    .resizable(false)
+                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    .show(ui.ctx(), |ui| {
+                        ui.set_width(320.0);
+                        if data.summary.is_some() {
+                            if ui
+                                .add(
+                                    egui::Button::new(crate::i18n::tr(lang, T::CopySummary))
+                                        .min_size(egui::Vec2::new(ui.available_width(), theme::BTN_H)),
+                                )
+                                .clicked()
+                            {
+                                if let Some(sum) = &data.summary {
+                                    ui.ctx().copy_text(sum.clone());
+                                }
+                                self.copied_at = Some(std::time::Instant::now());
+                                close = true;
+                            }
+                        }
+                        if !data.utterances.is_empty() {
+                            if ui
+                                .add(
+                                    egui::Button::new(crate::i18n::tr(lang, T::CopyTranscriptPlain))
+                                        .min_size(egui::Vec2::new(ui.available_width(), theme::BTN_H)),
+                                )
+                                .clicked()
+                            {
+                                let plain = data
+                                    .utterances
+                                    .iter()
+                                    .map(|u| u.text.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join("
+");
+                                ui.ctx().copy_text(plain);
+                                self.copied_at = Some(std::time::Instant::now());
+                                close = true;
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new(crate::i18n::tr(lang, T::CopyTranscriptFull))
+                                        .min_size(egui::Vec2::new(ui.available_width(), theme::BTN_H)),
+                                )
+                                .clicked()
+                            {
+                                ui.ctx().copy_text(format_transcript(data));
+                                self.copied_at = Some(std::time::Instant::now());
+                                close = true;
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new(crate::i18n::tr(lang, T::CopyWithTimeSpeaker))
+                                        .min_size(egui::Vec2::new(ui.available_width(), theme::BTN_H)),
+                                )
+                                .clicked()
+                            {
+                                let stamped = data
+                                    .utterances
+                                    .iter()
+                                    .map(|u| {
+                                        format!(
+                                            "[{}] {}: {}",
+                                            crate::session::fmt_duration(u.start),
+                                            u.speaker,
+                                            u.text
+                                        )
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .join("
+");
+                                ui.ctx().copy_text(stamped);
+                                self.copied_at = Some(std::time::Instant::now());
+                                close = true;
+                            }
+                        }
+                        ui.separator();
+                        if ui
+                            .add(
+                                egui::Button::new(crate::i18n::tr(lang, T::Cancel))
+                                    .min_size(egui::Vec2::new(ui.available_width(), theme::BTN_H)),
+                            )
+                            .clicked()
+                        {
+                            close = true;
+                        }
+                    });
+                if close {
+                    self.copy_dialog = false;
+                }
             }
             let mut tasks_changed = false;
             if let Some(summary) = &data.summary {
@@ -1584,115 +1682,98 @@ impl WettekApp {
             .inner_margin(theme::PAD_ROW)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(truncate(&title, 30))
-                            .size(theme::T_HEADLINE)
-                            .strong(),
-                    );
-                    if !complete {
-                        ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Incomplete)).small().color(AMBER));
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-
-                        if ui
-                            .add(egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::View)))
-                            .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipView))
-                            .clicked()
-                        {
-                            self.open_detail(session.dir.clone());
-                        }
-                        let tpath = session.dir.join("transcript.md");
-                        if !tpath.is_file() {
-                            if let Some(job) = self.jobs.get(&session.dir) {
-                                let label = match &job.state {
-                                    JobState::Queued => crate::i18n::tr(self.lang, crate::i18n::T::Queued).to_string(),
-                                    JobState::Running { paused: true, .. } => crate::i18n::tr(self.lang, crate::i18n::T::JobPaused).into(),
-                                    JobState::Running { .. } => match job.fraction() {
-                                        Some(f) => format!("{}%", (f * 100.0) as u32),
-                                        None => crate::i18n::tr(self.lang, crate::i18n::T::Transcribing).into(),
-                                    },
-                                };
-                                ui.label(RichText::new(label).small().color(AMBER));
-                            } else if session.meta.is_some() {
-                                let has_transcript = session.dir.join("transcript.md").is_file();
-                                let label = if has_transcript {
-                                    crate::i18n::tr(self.lang, crate::i18n::T::Retranscribe)
-                                } else {
-                                    crate::i18n::tr(self.lang, crate::i18n::T::Transcribe)
-                                };
-                                let tip = if has_transcript {
-                                    crate::i18n::tr(self.lang, crate::i18n::T::TipRetranscribe)
-                                } else {
-                                    crate::i18n::tr(self.lang, crate::i18n::T::TipTranscribe)
-                                };
-                                if ui.add(egui::Button::new(label)).on_hover_text(tip).clicked() {
-                                    self.start_transcribe(session.dir.clone());
-                                }
-                                if ui
-                                    .add(egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::Delete)))
-                                    .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipDelete))
-                                    .clicked()
-                                {
-                                    self.delete_target = Some(session.dir.clone());
-                                    self.delete_choice = crate::session::DeleteChoice::Summary;
-                                }
-                            }
-                        }
-                    });
-                });
-                ui.horizontal(|ui| {
-                    if let Some(m) = &session.meta {
-                        if m.title.is_some() {
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
                             ui.label(
-                                RichText::new(format!(
-                                    "{} ·",
-                                    crate::humantime::relative_title(self.lang, &m.started_at, now)
-                                ))
-                                .small()
-                                .color(FG_DIM),
+                                RichText::new(truncate(&title, 30))
+                                    .size(theme::T_HEADLINE)
+                                    .strong(),
                             );
-                        }
-                    }
-                    ui.label(RichText::new(duration).small().color(FG_DIM));
-                    let track_details: String = session
-                        .files
-                        .iter()
-                        .map(|(kind, size)| format!("{} {}", kind.label(), fmt_bytes(*size)))
-                        .collect::<Vec<_>>()
-                        .join(" · ");
-                    ui.label(
-                        RichText::new(fmt_bytes(session.total_bytes()))
-                            .small()
-                            .color(FG_DIM),
-                    )
-                    .on_hover_text(track_details);
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if session.tasks.1 > 0 {
-                                let (done, total) = session.tasks;
-                                let (fill, txt) = if done == total {
-                                    (GREEN, egui::Color32::from_rgb(0x0B, 0x26, 0x14))
-                                } else {
-                                    (theme::ACCENT, egui::Color32::WHITE)
-                                };
-                                egui::Frame::default()
-                                    .fill(fill)
-                                    .inner_margin(egui::Margin::symmetric(
-                                        theme::SPACE_XS as i8,
-                                        theme::SPACE_XXS as i8,
-                                    ))
-                                    .show(ui, |ui| {
-                                        ui.label(
-                                            RichText::new(format!("{done}/{total}"))
-                                                .small()
-                                                .color(txt)
-                                                .strong(),
-                                        );
-                                    });
+                            if !complete {
+                                ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Incomplete)).small().color(AMBER));
                             }
+                        });
+                        ui.horizontal(|ui| {
+                            if let Some(m) = &session.meta {
+                                if m.title.is_some() {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{} ·",
+                                            crate::humantime::relative_title(self.lang, &m.started_at, now)
+                                        ))
+                                        .small()
+                                        .color(FG_DIM),
+                                    );
+                                }
+                            }
+                            ui.label(RichText::new(duration).small().color(FG_DIM));
+                            let track_details: String = session
+                                .files
+                                .iter()
+                                .map(|(kind, size)| format!("{} {}", kind.label(), fmt_bytes(*size)))
+                                .collect::<Vec<_>>()
+                                .join(" · ");
+                            ui.label(
+                                RichText::new(fmt_bytes(session.total_bytes()))
+                                    .small()
+                                    .color(FG_DIM),
+                            )
+                            .on_hover_text(track_details);
+                        });
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add_space(theme::SPACE_XS);
+                        ui.horizontal(|ui| {
+                        if session.tasks.1 > 0 {
+                            let (done, total) = session.tasks;
+                            let (fill, txt) = if done == total {
+                                (GREEN, egui::Color32::from_rgb(0x0B, 0x26, 0x14))
+                            } else {
+                                (theme::ACCENT, egui::Color32::WHITE)
+                            };
+                            egui::Frame::default()
+                                .fill(fill)
+                                .inner_margin(egui::Margin::symmetric(
+                                    theme::SPACE_XS as i8,
+                                    theme::SPACE_XXS as i8,
+                                ))
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        RichText::new(format!("{done}/{total}"))
+                                            .small()
+                                            .color(txt)
+                                            .strong(),
+                                    );
+                                });
+                        }
+                        if let Some(job) = self.jobs.get(&session.dir) {
+                            let label = match &job.state {
+                                JobState::Queued => crate::i18n::tr(self.lang, crate::i18n::T::Queued).to_string(),
+                                JobState::Running { paused: true, .. } => crate::i18n::tr(self.lang, crate::i18n::T::JobPaused).into(),
+                                JobState::Running { .. } => match job.fraction() {
+                                    Some(f) => format!("{}%", (f * 100.0) as u32),
+                                    None => crate::i18n::tr(self.lang, crate::i18n::T::Transcribing).into(),
+                                },
+                            };
+                            ui.label(RichText::new(label).small().color(AMBER));
+                        }
+                        });
                     });
                 });
             });
                 let dir = session.dir.clone();
+                let pointer_in_card = ui
+                    .input(|i| i.pointer.interact_pos().or_else(|| i.pointer.hover_pos()))
+                    .map(|pos| card.response.rect.contains(pos))
+                    .unwrap_or(false);
+                if pointer_in_card {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                card.response.clone().on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipView));
+                let card_clicked = pointer_in_card && ui.input(|i| i.pointer.primary_clicked());
+                if card_clicked {
+                    self.open_detail(dir.clone());
+                }
                 container_context_menu(&card.response, |ui| {
             if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::OpenFolder)).clicked() {
                 open_path(&dir);
