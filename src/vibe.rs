@@ -205,7 +205,7 @@ mod tests {
     #[test]
     fn parses_real_shape() {
         let vt = parse_vibe_json(SAMPLE).unwrap();
-        assert_eq!(vt.name, "Onboarding training v1");
+        assert_eq!(vt.name, "Sample team meeting");
         assert_eq!(vt.segments.len(), 3);
         assert_eq!(vt.segments[0].speaker, Some(0));
         assert_eq!(vt.segments[2].speaker, None);
@@ -259,7 +259,7 @@ mod tests {
         assert!(dir.join("summary.md").is_file());
         let meta: SessionMeta =
             serde_json::from_str(&fs::read_to_string(dir.join("meta.json")).unwrap()).unwrap();
-        assert_eq!(meta.title.as_deref(), Some("Onboarding training v1"));
+        assert_eq!(meta.title.as_deref(), Some("Sample team meeting"));
         let dur = meta.track(TrackKind::System).unwrap().duration_s;
         assert!((dur - 1.0).abs() < 0.1, "duration {dur}");
 

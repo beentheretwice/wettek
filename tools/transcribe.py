@@ -23,16 +23,23 @@ def main() -> int:
 
     prompt = None
     if args.prompt_file:
-        try:
-            with open(args.prompt_file, encoding="utf-8") as f:
-                terms = [
-                    line.strip().rstrip(",")
-                    for line in f
-                    if line.strip() and not line.lstrip().startswith("#")
-                ]
-                prompt = ", ".join(t for t in terms if t) or None
-        except OSError:
-            prompt = None
+        import pathlib
+
+        pf = pathlib.Path(args.prompt_file)
+        local = pf.with_name(pf.stem + ".local" + pf.suffix)
+        sources = [pf] + ([local] if local.is_file() else [])
+        terms = []
+        for src in sources:
+            try:
+                with open(src, encoding="utf-8") as f:
+                    terms.extend(
+                        line.strip().rstrip(",")
+                        for line in f
+                        if line.strip() and not line.lstrip().startswith("#")
+                    )
+            except OSError:
+                continue
+        prompt = ", ".join(t for t in terms if t) or None
 
     from faster_whisper import WhisperModel
 
