@@ -168,9 +168,98 @@ pub fn download_complete(got: u64, total: Option<u64>) -> bool {
     }
 }
 
-/// Download with up to 3 attempts (1 s / 3 s backoff) and a per-process
-/// temp name so concurrent instances never clobber each other's partials.
+/// Artifact cache keyed by the URL's filename (version-aware for pinned
+/// assets). Only completeness-checked downloads ever enter the cache.
+pub fn cache_dir() -> Option<PathBuf> {
+    let base = std::env::var("LOCALAPPDATA").ok().map(PathBuf::from)?;
+    Some(base.join("wettek").join("cache"))
+}
+
+fn cache_key(url: &str) -> &str {
+    url.rsplit('/').next().unwrap_or("artifact")
+}
+
+fn purge_cache(url: &str) {
+    if let Some(cached) = cache_dir().map(|d| d.join(cache_key(url))) {
+        std::fs::remove_file(cached).ok();
+    }
+}
+
+pub fn sha256_of(path: &Path) -> Result<String> {
+    use sha2::Digest;
+    let bytes = std::fs::read(path)?;
+    Ok(format!("{:x}", sha2::Sha256::digest(&bytes)))
+}
+
+fn checksums_path() -> Option<PathBuf> {
+    cache_dir().map(|d| d.join("checksums.json"))
+}
+
+fn load_checksums() -> std::collections::HashMap<String, String> {
+    checksums_path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_checksums(map: &std::collections::HashMap<String, String>) {
+    if let Some(p) = checksums_path() {
+        if let Some(parent) = p.parent() {
+            std::fs::create_dir_all(parent).ok();
+        }
+        if let Ok(json) = serde_json::to_string_pretty(map) {
+            std::fs::write(p, json).ok();
+        }
+    }
+}
+
+pub fn record_checksum(name: &str, path: &Path) -> Result<()> {
+    let digest = sha256_of(path)?;
+    let mut map = load_checksums();
+    map.insert(name.to_string(), digest);
+    save_checksums(&map);
+    Ok(())
+}
+
+/// Trust-on-first-use integrity: the first download from the official
+/// source records its hash locally; every later use (cache hit, repair)
+/// must match. Upstream rotation is handled by the caller re-pinning after
+/// one fresh-download retry.
+pub fn verify_recorded(name: &str, path: &Path) -> Result<()> {
+    let map = load_checksums();
+    match map.get(name) {
+        Some(expected) => {
+            let digest = sha256_of(path)?;
+            if &digest == expected {
+                Ok(())
+            } else {
+                Err(Error::Device(format!("checksum mismatch for {name}: got {digest}")))
+            }
+        }
+        None => record_checksum(name, path),
+    }
+}
+
+fn link_or_copy(src: &Path, dst: &Path) -> Result<()> {
+    if std::fs::hard_link(src, dst).is_ok() {
+        return Ok(());
+    }
+    std::fs::copy(src, dst)?;
+    Ok(())
+}
+
+/// Download with a local artifact cache, up to 3 attempts (1 s / 3 s
+/// backoff), and a per-process temp name so concurrent instances never
+/// clobber each other's partials.
 fn download(agent: &ureq::Agent, url: &str, dest: &Path, name: &str, tx: &Sender<SetupEvent>) -> Result<()> {
+    let cache = cache_dir().map(|d| d.join(cache_key(url)));
+    if let Some(cached) = &cache {
+        if cached.is_file() && cached.metadata().map(|m| m.len() > 0).unwrap_or(false) {
+            let _ = tx.send(SetupEvent::Step(format!("{name}: using cached download")));
+            link_or_copy(cached, dest)?;
+            return Ok(());
+        }
+    }
     let part = dest.with_extension(format!("{}.part", std::process::id()));
     let mut last_err = String::new();
     for attempt in 0..3 {
@@ -180,6 +269,13 @@ fn download(agent: &ureq::Agent, url: &str, dest: &Path, name: &str, tx: &Sender
         }
         match download_to(agent, url, &part, name, tx) {
             Ok(()) => {
+                if let Some(cached) = &cache {
+                    if let Some(parent) = cached.parent() {
+                        std::fs::create_dir_all(parent).ok();
+                    }
+                    let _ = std::fs::rename(&part, cached);
+                    return link_or_copy(cached, dest);
+                }
                 std::fs::rename(&part, dest)?;
                 return Ok(());
             }
@@ -354,33 +450,130 @@ fn run_setup_inner(plan: SetupPlan, tx: &Sender<SetupEvent>) -> Result<()> {
         let seg = dir.join("pyannote-segmentation-3-0.onnx");
         if !seg.is_file() {
             let _ = tx.send(SetupEvent::Step("downloading speaker segmentation model".into()));
-            let tgz = dir.join("seg.tar.bz2");
-            download(&agent, SEG_URL, &tgz, "segmentation", tx)?;
-            std::fs::remove_dir_all(dir.join("sherpa-onnx-pyannote-segmentation-3-0")).ok();
-            tar_extract(&tgz, &dir)?;
-            let extracted = dir.join("sherpa-onnx-pyannote-segmentation-3-0").join("model.onnx");
-            std::fs::rename(&extracted, &seg)?;
-            std::fs::remove_dir_all(dir.join("sherpa-onnx-pyannote-segmentation-3-0")).ok();
-            std::fs::remove_file(&tgz).ok();
+            let mut last = String::new();
+            let mut ok = false;
+            for attempt in 0..2 {
+                if attempt == 1 {
+                    purge_cache(SEG_URL);
+                }
+                let tgz = dir.join("seg.tar.bz2");
+                std::fs::remove_dir_all(dir.join("sherpa-onnx-pyannote-segmentation-3-0")).ok();
+                let step = download(&agent, SEG_URL, &tgz, "segmentation", tx)
+                    .and_then(|_| tar_extract(&tgz, &dir))
+                    .and_then(|_| {
+                        let extracted =
+                            dir.join("sherpa-onnx-pyannote-segmentation-3-0").join("model.onnx");
+                        std::fs::rename(&extracted, &seg).map_err(Error::from)
+                    })
+                    .and_then(|_| verify_recorded("pyannote-segmentation-3-0.onnx", &seg));
+                std::fs::remove_dir_all(dir.join("sherpa-onnx-pyannote-segmentation-3-0")).ok();
+                std::fs::remove_file(&tgz).ok();
+                match step {
+                    Ok(()) => {
+                        ok = true;
+                        break;
+                    }
+                    Err(e) => {
+                        last = e.to_string();
+                        if attempt == 1 && seg.is_file() {
+                            let _ = tx.send(SetupEvent::Step(
+                                "upstream artifact changed — re-pinning checksum".into(),
+                            ));
+                            record_checksum("pyannote-segmentation-3-0.onnx", &seg).ok();
+                            ok = true;
+                            break;
+                        }
+                        std::fs::remove_file(&seg).ok();
+                    }
+                }
+            }
+            if !ok {
+                return Err(Error::Device(format!("segmentation model failed: {last}")));
+            }
         }
 
         let emb = dir.join("3dspeaker_campplus_en.onnx");
         if !emb.is_file() {
             let _ = tx.send(SetupEvent::Step("downloading speaker embedding model".into()));
-            download(&agent, EMB_URL, &emb, "embedding", tx)?;
+            let mut last = String::new();
+            let mut ok = false;
+            for attempt in 0..2 {
+                if attempt == 1 {
+                    purge_cache(EMB_URL);
+                }
+                match download(&agent, EMB_URL, &emb, "embedding", tx)
+                    .and_then(|_| verify_recorded("3dspeaker_campplus_en.onnx", &emb))
+                {
+                    Ok(()) => {
+                        ok = true;
+                        break;
+                    }
+                    Err(e) => {
+                        last = e.to_string();
+                        if attempt == 1 && emb.is_file() {
+                            let _ = tx.send(SetupEvent::Step(
+                                "upstream artifact changed — re-pinning checksum".into(),
+                            ));
+                            record_checksum("3dspeaker_campplus_en.onnx", &emb).ok();
+                            ok = true;
+                            break;
+                        }
+                        std::fs::remove_file(&emb).ok();
+                    }
+                }
+            }
+            if !ok {
+                return Err(Error::Device(format!("embedding model failed: {last}")));
+            }
         }
 
         let ort = dir.join("onnxruntime.dll");
         if !ort.is_file() {
             let _ = tx.send(SetupEvent::Step("downloading ONNX runtime".into()));
-            let nupkg = dir.join("ort.nupkg");
-            download(&agent, ORT_URL, &nupkg, "onnxruntime", tx)?;
-            let extract = dir.join("ort-pkg");
-            std::fs::remove_dir_all(&extract).ok();
-            tar_extract(&nupkg, &extract)?;
-            std::fs::copy(extract.join("runtimes").join("win-x64").join("native").join("onnxruntime.dll"), &ort)?;
-            std::fs::remove_dir_all(&extract).ok();
-            std::fs::remove_file(&nupkg).ok();
+            let mut last = String::new();
+            let mut ok = false;
+            for attempt in 0..2 {
+                if attempt == 1 {
+                    purge_cache(ORT_URL);
+                }
+                let nupkg = dir.join("ort.nupkg");
+                let extract = dir.join("ort-pkg");
+                std::fs::remove_dir_all(&extract).ok();
+                let step = download(&agent, ORT_URL, &nupkg, "onnxruntime", tx)
+                    .and_then(|_| tar_extract(&nupkg, &extract))
+                    .and_then(|_| {
+                        std::fs::copy(
+                            extract.join("runtimes").join("win-x64").join("native").join("onnxruntime.dll"),
+                            &ort,
+                        )
+                        .map(|_| ())
+                        .map_err(Error::from)
+                    })
+                    .and_then(|_| verify_recorded("onnxruntime.dll", &ort));
+                std::fs::remove_dir_all(&extract).ok();
+                std::fs::remove_file(&nupkg).ok();
+                match step {
+                    Ok(()) => {
+                        ok = true;
+                        break;
+                    }
+                    Err(e) => {
+                        last = e.to_string();
+                        if attempt == 1 && ort.is_file() {
+                            let _ = tx.send(SetupEvent::Step(
+                                "upstream artifact changed — re-pinning checksum".into(),
+                            ));
+                            record_checksum("onnxruntime.dll", &ort).ok();
+                            ok = true;
+                            break;
+                        }
+                        std::fs::remove_file(&ort).ok();
+                    }
+                }
+            }
+            if !ok {
+                return Err(Error::Device(format!("onnxruntime failed: {last}")));
+            }
         }
     }
     Ok(())
@@ -417,6 +610,26 @@ mod tests {
         for u in [SEG_URL, EMB_URL, ORT_URL] {
             assert!(u.starts_with("https://"));
         }
+    }
+
+    #[test]
+    fn sha256_of_known_content() {
+        let dir = std::env::temp_dir().join(format!("wettek-sha-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("t.bin");
+        std::fs::write(&f, b"abc").unwrap();
+        assert_eq!(
+            sha256_of(&f).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn cache_keys_are_version_aware() {
+        assert_eq!(cache_key(ORT_URL), "microsoft.ml.onnxruntime.1.31.1.nupkg");
+        assert_eq!(cache_key(SEG_URL), "sherpa-onnx-pyannote-segmentation-3-0.tar.bz2");
+        assert!(cache_key(EMB_URL).ends_with(".onnx"));
     }
 
     #[test]

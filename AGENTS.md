@@ -26,7 +26,9 @@ exception (2026-12-08): first-run setup may install CPython via winget from
 the official python.org package. Setup downloads use officially vetted
 sources with exact version pins only: python.org (via winget manifest),
 PyPI (requirements.txt pins), Hugging Face Systran weights, k2-fsa release
-assets, nuget.org Microsoft.ML.OnnxRuntime.
+assets, nuget.org Microsoft.ML.OnnxRuntime. Artifact integrity is
+TOFU-pinned per machine in %LOCALAPPDATA%\wettek\cache\checksums.json
+(never hardcode checksums in code — upstream rotation must not brick setup).
 
 ## Rust-first rule (owner directive 2026-12-04)
 

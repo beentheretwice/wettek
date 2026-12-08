@@ -42,6 +42,15 @@ three model files exist and `find_models_dir` succeeds. A dead install
 worker surfaces as an error (channel-disconnect detection), double-clicks
 are ignored while running.
 
+Downloads are cached in `%LOCALAPPDATA%\wettek\cache` (keyed by the
+versioned URL filename; pip/HF/winget keep their own caches) — a repair or
+reinstall links from the cache instead of re-downloading. Integrity is
+trust-on-first-use: the first official download records its SHA-256 in
+`cache\checksums.json`; every cache hit and repair must match, a mismatch
+purges the cache entry and retries fresh once, and a still-mismatching
+fresh download is treated as an upstream rotation and re-pinned with a log
+note. Nothing is hardcoded, so upstream version changes never brick setup.
+
 Corner cases (hardened): a download only counts complete when the byte
 count matches content-length (clean-FIN drops are rejected); every download
 retries up to 3 times with 1 s/3 s backoff and per-process `.part` names
