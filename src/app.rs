@@ -920,9 +920,7 @@ impl WettekApp {
         if open {
             egui::Grid::new("devices").num_columns(2).spacing([8.0, 8.0]).show(ui, |ui| {
                 device_picker(ui, crate::i18n::tr(self.lang, crate::i18n::T::Microphone), &self.mics, &mut self.sel_mic, self.lang);
-                ui.end_row();
                 device_picker(ui, crate::i18n::tr(self.lang, crate::i18n::T::SystemAudio), &self.systems, &mut self.sel_sys, self.lang);
-                ui.end_row();
             });
             ui.add_space(theme::SPACE_XS);
             let btn = egui::Button::new(
@@ -1472,6 +1470,10 @@ impl WettekApp {
                         let mut task_i = 0usize;
                         for (idx, line) in summary_text.lines().enumerate() {
                             let t = line.trim();
+                            if t.is_empty() {
+                                ui.add_space(theme::SPACE_XXS);
+                                continue;
+                            }
                             if t.starts_with('#')
                                 && t.trim_start_matches('#').trim().eq_ignore_ascii_case("action items")
                             {
@@ -1504,8 +1506,6 @@ impl WettekApp {
                                             },
                                         );
                                     }
-                                } else if t.is_empty() {
-                                    ui.add_space(theme::SPACE_XXS);
                                 } else {
                                     let rt = if let Some(rest) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
                                         RichText::new(format!("• {rest}")).size(theme::T_BODY)
@@ -2400,14 +2400,20 @@ impl eframe::App for WettekApp {
                     .corner_radius(theme::R_CARD)
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.horizontal_wrapped(|ui| {
-                            let resp = ui.label(RichText::new(shown).color(fg));
+                        ui.horizontal(|ui| {
+                            let text_w = (ui.available_width() - theme::BTN_H).max(80.0);
+                            let resp = ui.add_sized(
+                                [text_w, 0.0],
+                                egui::Label::new(RichText::new(shown).color(fg)).wrap().halign(Align::Min),
+                            );
                             if clipped {
                                 resp.on_hover_text(msg);
                             }
-                            if ui.button("×").clicked() {
-                                self.banner = None;
-                            }
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui.button("×").clicked() {
+                                    self.banner = None;
+                                }
+                            });
                         });
                     });
                 ui.add_space(8.0);
