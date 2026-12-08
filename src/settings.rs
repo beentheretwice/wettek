@@ -30,6 +30,14 @@ pub struct Settings {
     /// Extra global instructions appended to the summarize system prompt.
     #[serde(default)]
     pub summary_extra: String,
+    /// The user's name: injected into the summarize identity block and the
+    /// whisper bias so transcripts and action items use it.
+    #[serde(default)]
+    pub user_name: String,
+    /// Plain respelling, stressed syllable in caps ("ah-MEE-nah"); helps the
+    /// LLM match mis-transcribed variants of the user's name.
+    #[serde(default)]
+    pub user_name_pronunciation: String,
 }
 
 fn default_base_url() -> String {
@@ -58,6 +66,8 @@ impl Default for Settings {
             auto_summarize: false,
             vocab_prompt: String::new(),
             summary_extra: String::new(),
+            user_name: String::new(),
+            user_name_pronunciation: String::new(),
         }
     }
 }

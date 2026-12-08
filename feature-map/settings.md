@@ -15,7 +15,10 @@ Esc → close window (egui default)
 - Labels: `Base URL`, `Model`, `API key (empty = pi auth or KIMI/OPENAI env)`,
   `Max transcript chars`, checkbox `Automatic notes: transcribe + summarize new
   recordings` (stopping a recording queues transcription, which chains into
-  summarize), multiline `Transcription vocabulary` (whisper bias terms;
+  summarize), fields `Your name` + `Name pronunciation` (identity: injected
+  into the summarize system prompt so "Me" and name-mentions resolve to the
+  user, and appended to the whisper bias so transcripts spell it right),
+  multiline `Transcription vocabulary` (whisper bias terms;
   overrides vocab.txt files when non-empty), multiline `Extra summary
   instructions` (appended to the summarize system prompt)
 - Menu: `Language`/`Langue` submenu items `Auto (system)`, `English`, `Français`

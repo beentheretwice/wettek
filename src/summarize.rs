@@ -98,15 +98,37 @@ pub fn parse_chat_response(body: &str) -> Result<String> {
 }
 
 /// Thin shell: POST {base}/chat/completions, return the assistant text.
+/// Identity context so the model can attribute "Me" and name-mentions to
+/// the user (research: system-prompt identity blocks + ASR-side name bias).
+pub fn identity_block(name: &str, pronunciation: &str) -> Option<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let pron = pronunciation.trim();
+    let pronounced = if pron.is_empty() {
+        String::new()
+    } else {
+        format!(" (pronounced {pron})")
+    };
+    Some(format!(
+        "The user — the person speaking on the microphone track, labeled \"Me\" — is {name}{pronounced}. Treat \"Me\" and any mis-transcribed variant of this name as the same person; attribute their action items and decisions under the name {name}."
+    ))
+}
+
 fn call_llm(settings: &Settings, api_key: &str, user: &str) -> Result<String> {
     let url = format!("{}/chat/completions", settings.llm_base_url.trim_end_matches('/'));
 
-    let system = if settings.summary_extra.trim().is_empty() {
-        SYSTEM_PROMPT.to_string()
-    } else {
-        format!("{SYSTEM_PROMPT}
-Additional instructions: {}", settings.summary_extra.trim())
-    };
+    let mut system = SYSTEM_PROMPT.to_string();
+    if let Some(block) = identity_block(&settings.user_name, &settings.user_name_pronunciation) {
+        system.push_str("
+");
+        system.push_str(&block);
+    }
+    if !settings.summary_extra.trim().is_empty() {
+        system.push_str(&format!("
+Additional instructions: {}", settings.summary_extra.trim()));
+    }
     let payload = serde_json::json!({
         "model": settings.llm_model,
         "messages": [
@@ -187,6 +209,18 @@ mod tests {
         assert_eq!(parse_chat_response(body).unwrap(), "Overview: Hi.");
         assert!(parse_chat_response(r#"{"choices":[]}"#).is_err());
         assert!(parse_chat_response("not json").is_err());
+    }
+
+    #[test]
+    fn identity_block_variants() {
+        assert_eq!(identity_block("", "x"), None);
+        assert_eq!(identity_block("   ", ""), None);
+        let b = identity_block("Amina", "ah-MEE-nah").unwrap();
+        assert!(b.contains("labeled \"Me\""));
+        assert!(b.contains("Amina (pronounced ah-MEE-nah)"));
+        let b2 = identity_block("Amina", "").unwrap();
+        assert!(b2.contains("is Amina."));
+        assert!(!b2.contains("pronounced"));
     }
 
     #[test]

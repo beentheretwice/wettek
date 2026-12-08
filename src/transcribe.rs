@@ -36,6 +36,9 @@ pub struct TranscribeOptions {
     pub progress: Option<ProgressTx>,
     /// Whisper bias terms from Settings; wins over vocab.txt files when set.
     pub vocab_text: Option<String>,
+    /// The user's name (plus optional respelling) appended to the whisper
+    /// bias so the transcript spells it right at the source.
+    pub user_name: Option<(String, String)>,
 }
 
 impl Default for TranscribeOptions {
@@ -48,6 +51,7 @@ impl Default for TranscribeOptions {
             pause: None,
             progress: None,
                     vocab_text: None,
+            user_name: None,
         }
     }
 }
@@ -87,6 +91,29 @@ pub struct TranscriptFile {
     pub session: String,
     pub model: String,
     pub utterances: Vec<Utterance>,
+}
+
+/// Combine the base bias list with the user's name (and respelling) into
+/// the final whisper prompt text. Name goes in as a natural phrase plus the
+/// bare spelling so both context and spelling bias apply.
+pub fn merge_vocab_text(base: Option<&str>, user_name: &str, pronunciation: &str) -> Option<String> {
+    let name = user_name.trim();
+    let pron = pronunciation.trim();
+    let name_line = if name.is_empty() {
+        None
+    } else if pron.is_empty() {
+        Some(format!("{name}"))
+    } else {
+        Some(format!("{name}, {pron}"))
+    };
+    let base = base.map(str::trim).filter(|t| !t.is_empty());
+    match (base, name_line) {
+        (None, None) => None,
+        (Some(b), None) => Some(b.to_string()),
+        (None, Some(n)) => Some(n),
+        (Some(b), Some(n)) => Some(format!("{b}
+{n}")),
+    }
 }
 
 /// ASR bias list: cwd (dev), next to the exe, or %APPDATA%\wettek.
@@ -136,15 +163,20 @@ fn run_asr(
     if let Some(lang) = &opts.language {
         cmd.arg("--language").arg(lang);
     }
-    let vocab_file = match opts.vocab_text.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-        Some(text) => {
-            let p = std::env::temp_dir().join(format!("wettek-vocab-{}.txt", std::process::id()));
-            std::fs::write(&p, text).ok().map(|_| p)
-        }
-        None => find_vocab(),
+    let base_text = match opts.vocab_text.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+        Some(text) => Some(text.to_string()),
+        None => find_vocab().and_then(|p| std::fs::read_to_string(p).ok()),
     };
-    if let Some(vocab) = vocab_file {
-        cmd.arg("--prompt-file").arg(&vocab);
+    let (name, pron) = opts
+        .user_name
+        .as_ref()
+        .map(|(n, p)| (n.as_str(), p.as_str()))
+        .unwrap_or(("", ""));
+    if let Some(combined) = merge_vocab_text(base_text.as_deref(), name, pron) {
+        let p = std::env::temp_dir().join(format!("wettek-vocab-{}.txt", std::process::id()));
+        if std::fs::write(&p, combined).is_ok() {
+            cmd.arg("--prompt-file").arg(&p);
+        }
     }
     cmd.stdout(Stdio::null()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| {
@@ -356,6 +388,20 @@ pub fn transcribe_session(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    #[test]
+    fn vocab_merge_combinations() {
+        assert_eq!(merge_vocab_text(None, "", ""), None);
+        assert_eq!(merge_vocab_text(Some("  "), "", ""), None);
+        assert_eq!(merge_vocab_text(Some("SS7, LTE"), "", ""), Some("SS7, LTE".into()));
+        assert_eq!(merge_vocab_text(None, "Amina", ""), Some("Amina".into()));
+        assert_eq!(merge_vocab_text(None, "Amina", "ah-MEE-nah"), Some("Amina, ah-MEE-nah".into()));
+        assert_eq!(
+            merge_vocab_text(Some("SS7"), "Amina", "ah-MEE-nah"),
+            Some("SS7
+Amina, ah-MEE-nah".into())
+        );
+    }
     use super::*;
 
     #[test]

@@ -465,12 +465,21 @@ impl WettekApp {
             let v = self.settings.vocab_prompt.trim().to_string();
             if v.is_empty() { None } else { Some(v) }
         };
+        let user_name = {
+            let n = self.settings.user_name.trim().to_string();
+            if n.is_empty() {
+                None
+            } else {
+                Some((n, self.settings.user_name_pronunciation.trim().to_string()))
+            }
+        };
         std::thread::spawn(move || {
             let opts = crate::transcribe::TranscribeOptions {
                 cancel: Some(cancel),
                 pause: Some(pause),
                 progress: Some(ptx),
                 vocab_text: vocab_override,
+                user_name,
                 ..Default::default()
             };
             let mut log = |_line: String| {};
@@ -1410,6 +1419,16 @@ impl eframe::App for WettekApp {
                             crate::i18n::tr(self.lang, crate::i18n::T::SettingsAutoSummarize),
                         );
                         ui.add_space(4.0);
+                        ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::UserNameLabel)).small().color(FG_DIM));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.settings.user_name)
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::UserPronLabel)).small().color(FG_DIM));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.settings.user_name_pronunciation)
+                                .desired_width(f32::INFINITY),
+                        );
                         ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::VocabLabel)).small().color(FG_DIM));
                         ui.add(
                             egui::TextEdit::multiline(&mut self.settings.vocab_prompt)
