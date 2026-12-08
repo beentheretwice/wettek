@@ -9,7 +9,7 @@ row actions: `view`, context menu (right-click) → "Open folder" / "Copy folder
 
 ## Deterministic Selectors / Accessibility Labels
 - ControlType `Edit` (no UIA name; hint "search titles or \"term + term\" (Ctrl+F)") — sole TextEdit in the list view
-- UIA name: `transcribed` / `summarized` / `imported` / `clear` — filter chips
+- UIA name: `transcribed` / `summarized` / `todo` / `clear` — filter chips
   (ON = accent fill + white text, OFF = card fill + secondary text)
 - UIA name: `view` — opens detail; `transcribe`/`re-transcribe`
   (`transcrire`/`retranscrire`, re-runs overwrite transcript files); `delete`/

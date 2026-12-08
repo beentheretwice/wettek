@@ -9,12 +9,12 @@ use crate::session::{Session, SessionMeta};
 pub struct Filters {
     pub transcribed: bool,
     pub summarized: bool,
-    pub imported: bool,
+    pub todo: bool,
 }
 
 impl Filters {
     pub fn is_empty(&self) -> bool {
-        !self.transcribed && !self.summarized && !self.imported
+        !self.transcribed && !self.summarized && !self.todo
     }
 }
 
@@ -23,6 +23,7 @@ pub fn matches_filters(
     meta: Option<&SessionMeta>,
     has_transcript: bool,
     has_summary: bool,
+    tasks: (usize, usize),
     f: &Filters,
 ) -> bool {
     if f.transcribed && !has_transcript {
@@ -31,7 +32,7 @@ pub fn matches_filters(
     if f.summarized && !has_summary {
         return false;
     }
-    if f.imported && !meta.map(|m| m.app.contains("vibe-import")).unwrap_or(false) {
+    if f.todo && !(tasks.1 > 0 && tasks.0 < tasks.1) {
         return false;
     }
     true
@@ -148,19 +149,17 @@ mod tests {
             title: None,
         };
 
-        assert!(!matches_filters(Some(&meta), false, false, &Filters { transcribed: true, ..Default::default() }));
-        assert!(matches_filters(Some(&meta), true, false, &Filters { transcribed: true, ..Default::default() }));
+        assert!(!matches_filters(Some(&meta), false, false, (0, 0), &Filters { transcribed: true, ..Default::default() }));
+        assert!(matches_filters(Some(&meta), true, false, (0, 0), &Filters { transcribed: true, ..Default::default() }));
 
-        assert!(matches_filters(Some(&meta), true, true, &Filters { summarized: true, ..Default::default() }));
-        assert!(!matches_filters(Some(&meta), true, false, &Filters { summarized: true, ..Default::default() }));
+        assert!(matches_filters(Some(&meta), true, true, (0, 0), &Filters { summarized: true, ..Default::default() }));
+        assert!(!matches_filters(Some(&meta), true, false, (0, 0), &Filters { summarized: true, ..Default::default() }));
 
-        assert!(matches_filters(Some(&meta), false, false, &Filters { imported: true, ..Default::default() }));
         let native = SessionMeta { app: "wettek 0.1.0".into(), ..meta.clone() };
-        assert!(!matches_filters(Some(&native), false, false, &Filters { imported: true, ..Default::default() }));
 
-        assert!(!matches_filters(Some(&meta), true, false, &Filters { transcribed: true, summarized: true, ..Default::default() }));
+        assert!(!matches_filters(Some(&meta), true, false, (0, 0), &Filters { transcribed: true, summarized: true, ..Default::default() }));
 
-        assert!(matches_filters(None, false, false, &Filters::default()));
+        assert!(matches_filters(None, false, false, (0, 0), &Filters::default()));
     }
 
     #[test]

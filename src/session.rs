@@ -79,6 +79,8 @@ impl SessionMeta {
 /// A session as shown in the UI list.
 #[derive(Debug, Clone)]
 pub struct Session {
+    /// (done, total) action items from the session summary; (0, 0) = none.
+    pub tasks: (usize, usize),
     pub dir: PathBuf,
     pub name: String,
     pub meta: Option<SessionMeta>,
@@ -122,7 +124,7 @@ pub enum DeleteChoice {
 
 /// Files removed for a delete choice; `All` removes the whole session dir.
 pub fn delete_targets(dir: &Path, choice: DeleteChoice) -> Vec<PathBuf> {
-    let mut v = vec![dir.join("summary.md")];
+    let mut v = vec![dir.join("summary.md"), dir.join("tasks.json")];
     if matches!(choice, DeleteChoice::SummaryTranscript | DeleteChoice::All) {
         v.push(dir.join("transcript.md"));
         v.push(dir.join("transcript.json"));
@@ -181,7 +183,8 @@ pub fn scan_sessions(root: &Path) -> Vec<Session> {
         if meta.is_none() && files.is_empty() {
             continue;
         }
-        out.push(Session { dir, name, meta, files });
+        let tasks = crate::tasks::counts(&crate::tasks::for_session(&dir));
+        out.push(Session { dir, name, meta, files, tasks });
     }
     out.sort_by(|a, b| b.name.cmp(&a.name));
     out
@@ -211,13 +214,13 @@ mod tests {
     fn delete_targets_by_choice() {
         let dir = Path::new("rec/session1");
         let summary = delete_targets(dir, DeleteChoice::Summary);
-        assert_eq!(summary, vec![dir.join("summary.md")]);
+        assert_eq!(summary, vec![dir.join("summary.md"), dir.join("tasks.json")]);
         let st = delete_targets(dir, DeleteChoice::SummaryTranscript);
         assert!(st.contains(&dir.join("summary.md")));
         assert!(st.contains(&dir.join("transcript.md")));
         assert!(st.contains(&dir.join("transcript.json")));
         assert!(st.contains(&dir.join("spans.json")));
-        assert_eq!(delete_targets(dir, DeleteChoice::All).len(), 4);
+        assert_eq!(delete_targets(dir, DeleteChoice::All).len(), 5);
     }
 
     #[test]

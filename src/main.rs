@@ -18,10 +18,10 @@ mod session;
 mod settings;
 mod setup;
 mod summarize;
+mod tasks;
 mod transcribe;
 mod transcript;
 mod ui_theme;
-mod vibe;
 mod voices;
 mod writer;
 
@@ -99,25 +99,6 @@ fn main() -> eframe::Result<()> {
         };
     }
 
-    if let Some(pos) = args.iter().position(|a| a == "--import-vibe") {
-        let src = args.get(pos + 1).map(PathBuf::from).unwrap_or_else(default_vibe_root);
-        let mut log = |l: String| println!("[import] {l}");
-        let dirs = vibe::scan_vibe_root(&src);
-        println!("[import] {} vibe session(s) in {}", dirs.len(), src.display());
-        let (mut imported, mut skipped, mut failed) = (0, 0, 0);
-        for d in &dirs {
-            match vibe::import_session(d, &root, &mut log) {
-                Ok(Some(_)) => imported += 1,
-                Ok(None) => skipped += 1,
-                Err(e) => {
-                    eprintln!("[import] FAILED {}: {e}", d.display());
-                    failed += 1;
-                }
-            }
-        }
-        println!("[import] done: {imported} imported, {skipped} skipped, {failed} failed");
-        std::process::exit(if failed > 0 { 1 } else { 0 });
-    }
 
     if let Some(pos) = args.iter().position(|a| a == "--selftest") {
         let secs = args
@@ -287,13 +268,6 @@ fn voices_cli(args: &[String], pos: usize) {
     }
 }
 
-/// Default Vibe data root on this machine: %USERPROFILE%\vibe.
-fn default_vibe_root() -> PathBuf {
-    std::env::var("USERPROFILE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("."))
-        .join("vibe")
-}
 
 fn arg_value(args: &[String], flag: &str) -> Option<String> {
     args.iter()

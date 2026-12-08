@@ -22,7 +22,6 @@ WettekNotes --list-devices          # show capture/render devices
 WettekNotes --dir D:\rec            # custom recordings root (default: %APPDATA%\notes\recordings)
 WettekNotes --transcribe recordings/<session>    # transcript.md + transcript.json (Me / Speaker 1..N)
 WettekNotes --summarize recordings/<session>     # summary.md via Kimi for Coding (see Settings)
-WettekNotes --import-vibe [path]     # import Vibe sessions (default %USERPROFILE%\vibe)
 ```
 
 Install for the current user — from the app: **••• → Install to Start Menu**

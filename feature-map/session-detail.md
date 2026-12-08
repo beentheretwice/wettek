@@ -3,7 +3,8 @@
 ## User Path
 List view → row `view` → detail screen: header (`< Recordings`, actions),
 title (relative date when untitled), subtitle (relative date · humanized
-duration · devices), summary card, transcript turns
+duration · devices), summary card (Action Items render as tickable checkboxes persisted to
+tasks.json; done text dims), transcript turns
 (timestamp, colored speaker, text). Right-click transcript line → copy menu.
 
 ## Keyboard Shortcuts
@@ -12,7 +13,8 @@ duration · devices), summary card, transcript turns
 ## Deterministic Selectors / Accessibility Labels
 - Toolbar (single row, wraps only below min width): `< Back`/`< Retour`,
   `summarize`/`résumer` (or `re-summarize`), `copy`/`copier` (hover: full
-  transcript tooltip), `folder`/`dossier` (hover: open-recordings tooltip)
+  transcript tooltip), `folder`/`dossier` (hover: open-recordings tooltip), `delete`/`supprimer`
+(same confirm dialog as the list rows)
 - Context menu on transcript turns and the summary card (right-click;
   rows opt into `Sense::click` via `ui.interact` — hover-only responses
   never fire secondary clicks): `Copy line`/`Copier la ligne`,

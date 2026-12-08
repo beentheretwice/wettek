@@ -25,6 +25,10 @@ None.
 - Status label: `summarizing…`
 - Summary card headings rendered from `summary.md` (`## Overview` etc.)
 
+Summaries' "## Action Items" bullets become tickable tasks (tasks.json,
+done-state survives re-summaries by text match); rows show a done/total
+badge and the `todo`/`à faire` filter chip keeps sessions with open tasks.
+
 ## What Proves It Works
 `summarize` on a session lacking `summary.md` writes the file via the
 configured LLM (default Kimi for Coding) and the card appears without restart;

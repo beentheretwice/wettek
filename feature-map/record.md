@@ -1,5 +1,9 @@
 # Feature: record
 
+The record card is collapsible ("Recording"/"Enregistrement" header,
+`CollapsingHeader`, expanded by default, state persisted; while recording the
+controls always render).
+
 ## User Path
 Launch `notes` → List view → "Start recording" → speak/play audio →
 "Pause (Space)" / "Resume" → "Stop". Or `WettekNotes --selftest 8` headless.

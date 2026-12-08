@@ -53,6 +53,7 @@ struct DetailData {
     subtitle: String,
     summary: Option<String>,
     utterances: Vec<Utterance>,
+    tasks: Vec<crate::tasks::TaskItem>,
 }
 
 pub struct WettekApp {
@@ -114,9 +115,6 @@ pub struct WettekApp {
     sum_done_rx: std::sync::mpsc::Receiver<(PathBuf, Result<std::path::PathBuf, String>)>,
     sum_done_tx: std::sync::mpsc::Sender<(PathBuf, Result<std::path::PathBuf, String>)>,
 
-    import_running: bool,
-    import_done_rx: std::sync::mpsc::Receiver<Result<(usize, usize), String>>,
-    import_done_tx: std::sync::mpsc::Sender<Result<(usize, usize), String>>,
 }
 
 impl WettekApp {
@@ -126,7 +124,6 @@ impl WettekApp {
         recorder.scan_devices_async();
         let sessions = scan_sessions(&root);
         let (dtx, drx) = std::sync::mpsc::channel();
-        let (itx, irx) = std::sync::mpsc::channel();
         let (ptx, prx) = std::sync::mpsc::channel();
         let (stx, srx) = std::sync::mpsc::channel();
         let (itx2, irx2) = std::sync::mpsc::channel();
@@ -176,9 +173,6 @@ impl WettekApp {
             sum_status: HashMap::new(),
             sum_done_rx: srx,
             sum_done_tx: stx,
-            import_running: false,
-            import_done_rx: irx,
-            import_done_tx: itx,
         }
     }
 
@@ -194,35 +188,6 @@ impl WettekApp {
             let res = crate::summarize::summarize_session(&dir, &settings, &mut log)
                 .map_err(|e| e.to_string());
             let _ = tx.send((dir, res));
-        });
-    }
-
-    fn start_import(&mut self) {
-        if self.import_running {
-            return;
-        }
-        self.import_running = true;
-        let tx = self.import_done_tx.clone();
-        let out = self.root.clone();
-        std::thread::spawn(move || {
-            let src = std::env::var("USERPROFILE")
-                .map(PathBuf::from)
-                .unwrap_or_else(|_| PathBuf::from("."))
-                .join("vibe");
-            let mut log = |_l: String| {};
-            let mut imported = 0usize;
-            let mut skipped = 0usize;
-            for d in crate::vibe::scan_vibe_root(&src) {
-                match crate::vibe::import_session(&d, &out, &mut log) {
-                    Ok(Some(_)) => imported += 1,
-                    Ok(None) => skipped += 1,
-                    Err(e) => {
-                        let _ = tx.send(Err(format!("{}: {e}", d.display())));
-                        return;
-                    }
-                }
-            }
-            let _ = tx.send(Ok((imported, skipped)));
         });
     }
 
@@ -261,12 +226,14 @@ impl WettekApp {
                 serde_json::from_value::<Vec<Utterance>>(v.get("utterances")?.clone()).ok()
             })
             .unwrap_or_default();
+        let tasks = crate::tasks::for_session(&dir);
         self.view = View::Detail(Box::new(DetailData {
             dir,
             title,
             subtitle,
             summary,
             utterances,
+            tasks,
         }));
     }
 
@@ -607,28 +574,6 @@ impl WettekApp {
                 }
             }
         }
-        if let Ok(result) = self.import_done_rx.try_recv() {
-            self.import_running = false;
-            match result {
-                Ok((imported, skipped)) => {
-                    self.banner =
-                        Some((
-                            crate::i18n::tr(self.lang, crate::i18n::T::VibeImportResult)
-                                .replace("{a}", &imported.to_string())
-                                .replace("{b}", &skipped.to_string()),
-                            true,
-                        ));
-                    self.sessions = scan_sessions(&self.root);
-                    self.invalidate_index();
-                }
-                Err(e) => {
-                    self.banner = Some((
-                        format!("{}: {e}", crate::i18n::tr(self.lang, crate::i18n::T::VibeImportFailed)),
-                        false,
-                    ))
-                }
-            }
-        }
         while let Ok((dir, msg)) = self.job_progress_rx.try_recv() {
             if let Some(job) = self.jobs.get_mut(&dir) {
                 if let JobState::Running { base_s, cur_s, .. } = &mut job.state {
@@ -820,24 +765,28 @@ impl WettekApp {
         let no_devices = self.mics.is_empty() && self.systems.is_empty();
 
         egui::Grid::new("devices").num_columns(2).spacing([8.0, 8.0]).show(ui, |ui| {
-            device_picker(ui, crate::i18n::tr(self.lang, crate::i18n::T::Microphone), &self.mics, &mut self.sel_mic, self.lang);
-            device_picker(ui, crate::i18n::tr(self.lang, crate::i18n::T::SystemAudio), &self.systems, &mut self.sel_sys, self.lang);
+            egui::CollapsingHeader::new(crate::i18n::tr(self.lang, crate::i18n::T::RecordingSection))
+                .id_salt("record-panel")
+                .default_open(true)
+                .show(ui, |ui| {
+                    device_picker(ui, crate::i18n::tr(self.lang, crate::i18n::T::Microphone), &self.mics, &mut self.sel_mic, self.lang);
+                    device_picker(ui, crate::i18n::tr(self.lang, crate::i18n::T::SystemAudio), &self.systems, &mut self.sel_sys, self.lang);
+                    ui.add_space(theme::SPACE_XS);
+                    let btn = egui::Button::new(
+                        RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::StartRecording))
+                            .size(theme::T_HEADLINE)
+                            .color(RED),
+                    )
+                    .corner_radius(8.0)
+                    .min_size(Vec2::new(ui.available_width(), theme::BTN_H_LG));
+                    if ui.add_enabled(!no_devices, btn).clicked() {
+                        self.start_recording();
+                    }
+                    if no_devices {
+                        ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::LookingForDevices)).small().color(FG_DIM));
+                    }
+                });
         });
-
-        ui.add_space(10.0);
-        let btn = egui::Button::new(
-            RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::StartRecording))
-                .size(theme::T_HEADLINE)
-                .color(RED),
-        )
-            .corner_radius(8.0)
-            .min_size(Vec2::new(ui.available_width(), theme::BTN_H_LG));
-        if ui.add_enabled(!no_devices, btn).clicked() {
-            self.start_recording();
-        }
-        if no_devices {
-            ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::LookingForDevices)).small().color(FG_DIM));
-        }
     }
 
     fn recording_controls(&mut self, ui: &mut egui::Ui, paused: bool) {
@@ -936,7 +885,7 @@ impl WettekApp {
     }
 
     /// Session detail: summary + transcript, in-app (returns true on back).
-    fn detail_view(&mut self, ui: &mut egui::Ui, data: &DetailData) -> bool {
+    fn detail_view(&mut self, ui: &mut egui::Ui, data: &mut DetailData) -> bool {
         let mut back = false;
 
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -964,6 +913,16 @@ impl WettekApp {
                     .clicked()
                 {
                     open_path(&data.dir);
+                }
+                if ui
+                    .add(
+                        egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::Delete))
+                            .min_size(egui::Vec2::new(0.0, theme::BTN_H)),
+                    )
+                    .clicked()
+                {
+                    self.delete_target = Some(data.dir.clone());
+                    self.delete_choice = crate::session::DeleteChoice::Summary;
                 }
                 if !data.utterances.is_empty()
                     && ui
@@ -1065,15 +1024,32 @@ impl WettekApp {
             if let Some(rect) = scroll_target {
                 ui.scroll_to_rect(rect, Some(Align::Center));
             }
+            let mut tasks_changed = false;
             if let Some(summary) = &data.summary {
                 let summary_text = summary.clone();
+                let (before, after) = crate::tasks::split_around_action_items(&summary_text);
                 let card = egui::Frame::group(ui.style())
                     .fill(BG_CARD)
                     .corner_radius(theme::R_CARD)
                     .inner_margin(theme::PAD_SUMMARY)
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        render_light_markdown(ui, summary);
+                        render_light_markdown(ui, &before);
+                        if !data.tasks.is_empty() {
+                            ui.label(RichText::new("Action Items").size(theme::T_BODY).strong());
+                            ui.add_space(theme::SPACE_XXS);
+                            for task in data.tasks.iter_mut() {
+                                let mut done = task.done;
+                                let text = RichText::new(&task.text).size(theme::T_BODY);
+                                let text = if done { text.color(FG_DIM) } else { text };
+                                if ui.checkbox(&mut done, text).changed() {
+                                    task.done = done;
+                                    tasks_changed = true;
+                                }
+                            }
+                            ui.add_space(theme::SPACE_XXS);
+                        }
+                        render_light_markdown(ui, &after);
                     });
                 container_context_menu(&card.response, |ui| {
                     if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::CopySummary)).clicked() {
@@ -1082,6 +1058,13 @@ impl WettekApp {
                         ui.close();
                     }
                 });
+                if tasks_changed {
+                    crate::tasks::save(&data.dir, &data.tasks).ok();
+                    let counts = crate::tasks::counts(&data.tasks);
+                    if let Some(sess) = self.sessions.iter_mut().find(|x| x.dir == data.dir) {
+                        sess.tasks = counts;
+                    }
+                }
                 ui.add_space(12.0);
             }
             if data.utterances.is_empty() {
@@ -1194,6 +1177,7 @@ impl WettekApp {
             session.meta.as_ref(),
             session.dir.join("transcript.md").is_file(),
             session.dir.join("summary.md").is_file(),
+            session.tasks,
             &self.filters,
         )
     }
@@ -1319,8 +1303,8 @@ impl WettekApp {
             if chip(ui, self.filters.summarized, crate::i18n::tr(self.lang, crate::i18n::T::ChipSummarized)) {
                 self.filters.summarized = !self.filters.summarized;
             }
-            if chip(ui, self.filters.imported, crate::i18n::tr(self.lang, crate::i18n::T::ChipImported)) {
-                self.filters.imported = !self.filters.imported;
+            if chip(ui, self.filters.todo, crate::i18n::tr(self.lang, crate::i18n::T::TodoFilter)) {
+                self.filters.todo = !self.filters.todo;
             }
             if !self.filters.is_empty()
                 && chip(ui, false, crate::i18n::tr(self.lang, crate::i18n::T::Clear))
@@ -1391,9 +1375,6 @@ impl WettekApp {
             ui.horizontal(|ui| {
                 if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::StartRecording)).clicked() {
                     self.start_recording();
-                }
-                if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::MenuImportVibe)).clicked() {
-                    self.start_import();
                 }
             });
             return;
@@ -1467,6 +1448,11 @@ impl WettekApp {
                                         .color(FG_DIM),
                                     );
                                 }
+                            }
+                            if session.tasks.1 > 0 {
+                                let (done, total) = session.tasks;
+                                let color = if done == total { GREEN } else { FG_DIM };
+                                ui.label(RichText::new(format!("{done}/{total}")).small().color(color));
                             }
                             ui.label(RichText::new(duration).small().color(FG_DIM));
                             for (kind, size) in &session.files {
@@ -1672,7 +1658,7 @@ impl eframe::App for WettekApp {
         }
 
         let view = std::mem::replace(&mut self.view, View::List);
-        if let View::Detail(data) = view {
+        if let View::Detail(mut data) = view {
 
             let t = if crate::motion::animations_enabled() {
                 let a = ctx.animate_bool_with_time(egui::Id::new("detail-open"), true, 0.22);
@@ -1689,7 +1675,7 @@ impl eframe::App for WettekApp {
                         egui::UiBuilder::new().max_rect(rect).layout(*ui.layout()),
                         |ui| {
                             ui.multiply_opacity(t);
-                            self.detail_view(ui, &data)
+                            self.detail_view(ui, &mut data)
                         },
                     )
                     .inner
@@ -1711,24 +1697,10 @@ impl eframe::App for WettekApp {
 
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Notes").size(theme::T_TITLE).strong());
-                if self.import_running {
-                    ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Importing)).small().color(AMBER));
-                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
 
                     let menu_btn = ui.menu_button(RichText::new("•••").size(theme::T_BODY), |ui| {
                         menu_spacing(ui);
-                        if ui
-                            .add_enabled(!self.import_running, egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::MenuImportVibe)))
-                            .clicked()
-                        {
-                            self.start_import();
-                            ui.close();
-                        }
-                        if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::MenuRefreshDevices)).clicked() {
-                            self.recorder.scan_devices_async();
-                            ui.close();
-                        }
                         if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::MenuOpenFolder)).clicked() {
                             open_path(&self.root);
                             ui.close();
@@ -1947,7 +1919,7 @@ impl eframe::App for WettekApp {
                 if self.mics.is_empty() && self.systems.is_empty() {
                     ctx.request_repaint_after(Duration::from_millis(300));
                 }
-                if self.import_running || !self.jobs.is_empty() || !self.sum_status.is_empty() {
+                if !self.jobs.is_empty() || !self.sum_status.is_empty() {
                     ctx.request_repaint_after(Duration::from_millis(200));
                 }
             }
