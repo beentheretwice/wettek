@@ -115,6 +115,38 @@ pub fn create_session_dir(root: &Path) -> Result<PathBuf> {
     ))
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct JobLock {
+    pub kind: String,
+    pub progress: f32,
+    pub pid: u32,
+}
+
+pub fn write_job_lock(dir: &Path, kind: &str, progress: f32) {
+    let lock = JobLock { kind: kind.to_string(), progress, pid: std::process::id() };
+    if let Ok(json) = serde_json::to_string(&lock) {
+        std::fs::write(dir.join("job.lock"), json).ok();
+    }
+}
+
+pub fn clear_job_lock(dir: &Path) {
+    std::fs::remove_file(dir.join("job.lock")).ok();
+}
+
+/// Sessions with a job.lock at startup: their worker died with a previous
+/// instance (single-instance guarantees no live owner).
+pub fn find_stale_locks(root: &Path) -> Vec<(PathBuf, String, f32)> {
+    let mut out = Vec::new();
+    for session in scan_sessions(root) {
+        if let Ok(raw) = std::fs::read_to_string(session.dir.join("job.lock")) {
+            if let Ok(lock) = serde_json::from_str::<JobLock>(&raw) {
+                out.push((session.dir.clone(), lock.kind, lock.progress));
+            }
+        }
+    }
+    out
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeleteChoice {
     Summary,
@@ -209,6 +241,26 @@ pub fn fmt_duration(secs: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn job_lock_roundtrip_and_stale_scan() {
+        let root = std::env::temp_dir().join(format!("notes-lock-{}", std::process::id()));
+        let dir = root.join("2026-01-01_10-00-00");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("meta.json"), "{}").unwrap();
+        std::fs::write(dir.join("mic.opus"), b"x").unwrap();
+        write_job_lock(&dir, "transcribe", 0.45);
+        let stale = find_stale_locks(&root);
+        assert_eq!(stale.len(), 1);
+        assert_eq!(stale[0].1, "transcribe");
+        assert!((stale[0].2 - 0.45).abs() < 1e-6);
+        write_job_lock(&dir, "transcribe", 0.9);
+        let stale = find_stale_locks(&root);
+        assert!((stale[0].2 - 0.9).abs() < 1e-6);
+        clear_job_lock(&dir);
+        assert!(find_stale_locks(&root).is_empty());
+        std::fs::remove_dir_all(&root).ok();
+    }
 
     #[test]
     fn delete_targets_by_choice() {

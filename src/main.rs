@@ -115,6 +115,8 @@ fn main() -> eframe::Result<()> {
         viewport: egui_viewport(),
         ..Default::default()
     };
+    proc::kill_other_instances("WettekNotes.exe");
+    std::thread::sleep(std::time::Duration::from_millis(300));
     eframe::run_native(
         "Notes",
         options,

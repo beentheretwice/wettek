@@ -94,6 +94,7 @@ pub struct WettekApp {
     cite_dialog: Option<usize>,
     live_partial: (Option<std::time::Instant>, Vec<(String, String, f64)>),
     turns_shown: usize,
+    lock_steps: std::collections::HashMap<(&'static str, PathBuf), u32>,
     delete_target: Option<PathBuf>,
     delete_choice: crate::session::DeleteChoice,
     setup_rx: Option<std::sync::mpsc::Receiver<(Option<String>, crate::setup::Probes)>>,
@@ -135,7 +136,7 @@ impl WettekApp {
         let (ptx, prx) = std::sync::mpsc::channel();
         let (stx, srx) = std::sync::mpsc::channel();
         let (itx2, irx2) = std::sync::mpsc::channel();
-        Self {
+        let mut app = Self {
             recorder,
             root,
             mics: Vec::new(),
@@ -163,6 +164,7 @@ impl WettekApp {
             cite_dialog: None,
             live_partial: (None, Vec::new()),
             turns_shown: 60,
+            lock_steps: std::collections::HashMap::new(),
             delete_target: None,
             delete_choice: crate::session::DeleteChoice::Summary,
             setup_rx: Some(spawn_setup_probe()),
@@ -187,7 +189,25 @@ impl WettekApp {
             sum_status: HashMap::new(),
             sum_done_rx: srx,
             sum_done_tx: stx,
+        };
+        let stale = crate::session::find_stale_locks(&app.root);
+        let mut resumed = 0usize;
+        for (dir, kind, _progress) in stale {
+            if kind == "summarize" {
+                app.start_summarize(dir);
+            } else {
+                app.start_transcribe(dir);
+            }
+            resumed += 1;
         }
+        if resumed > 0 {
+            app.banner = Some((
+                crate::i18n::tr(app.lang, crate::i18n::T::JobsResumed)
+                    .replace("{n}", &resumed.to_string()),
+                true,
+            ));
+        }
+        app
     }
 
     fn start_summarize(&mut self, dir: PathBuf) {
@@ -195,6 +215,7 @@ impl WettekApp {
             return;
         }
         self.sum_status.insert(dir.clone(), "summarizing…".into());
+        crate::session::write_job_lock(&dir, "summarize", 0.0);
         let tx = self.sum_done_tx.clone();
         let settings = self.settings.clone();
         std::thread::spawn(move || {
@@ -344,8 +365,11 @@ impl WettekApp {
         for (speaker, text, start) in grouped {
             let is_user = speaker == "Me";
             let display = if is_user && !user_name.is_empty() { user_name.clone() } else { speaker.clone() };
-            let layout = if is_user { Layout::right_to_left(Align::Min) } else { Layout::left_to_right(Align::Min) };
-            ui.with_layout(layout, |ui| {
+            ui.horizontal(|ui| {
+                if is_user {
+                    let pad = (ui.available_width() - bubble_w).max(0.0);
+                    ui.add_space(pad);
+                }
                 ui.add_space(theme::SPACE_XXS);
                 ui.vertical(|ui| {
                     ui.set_max_width(bubble_w);
@@ -363,6 +387,9 @@ impl WettekApp {
                         });
                 });
             });
+            if is_user {
+                ui.add_space(theme::SPACE_XS);
+            }
             ui.add_space(theme::SPACE_XXS);
         }
     }
@@ -656,6 +683,7 @@ impl WettekApp {
         }
         while let Ok((dir, result)) = self.sum_done_rx.try_recv() {
             self.sum_status.remove(&dir);
+            crate::session::clear_job_lock(&dir);
             match result {
                 Ok(_) => {
                     self.sessions = crate::session::scan_sessions(&self.root);
@@ -685,11 +713,21 @@ impl WettekApp {
                     }
                 }
             }
+            let pct = self.jobs.get(&dir).and_then(|j| j.fraction()).unwrap_or(0.0);
+            let step = (pct * 20.0) as u32;
+            let key = ("joblock-step", dir.clone());
+            let last = self.lock_steps.get(&key).copied().unwrap_or(u32::MAX);
+            if last != step {
+                self.lock_steps.insert(key, step);
+                crate::session::write_job_lock(&dir, "transcribe", pct);
+            }
         }
         while let Ok((dir, result)) = self.transcribe_done_rx.try_recv() {
             self.jobs.remove(&dir);
             match result {
                 Ok(_) => {
+                    crate::session::clear_job_lock(&dir);
+                    self.lock_steps.remove(&("joblock-step", dir.clone()));
                     if matches!(&self.view, View::Detail(d) if d.dir == dir) {
                         self.open_detail(dir.clone());
                     }
@@ -697,8 +735,13 @@ impl WettekApp {
                         self.start_summarize(dir.clone());
                     }
                 }
-                Err(e) if e.contains("cancelled") => {}
+                Err(e) if e.contains("cancelled") => {
+                    crate::session::clear_job_lock(&dir);
+                    self.lock_steps.remove(&("joblock-step", dir.clone()));
+                }
                 Err(e) => {
+                    crate::session::clear_job_lock(&dir);
+                    self.lock_steps.remove(&("joblock-step", dir.clone()));
                     self.banner = Some((
                         format!("{}: {e}", crate::i18n::tr(self.lang, crate::i18n::T::TranscribeFailed)),
                         false,
@@ -761,6 +804,7 @@ impl WettekApp {
             pause: Arc::new(AtomicBool::new(false)),
             state: JobState::Queued,
         };
+        crate::session::write_job_lock(&dir, "transcribe", 0.0);
         self.jobs.insert(dir.clone(), job);
         if self.running_count() < MAX_PARALLEL {
             self.spawn_job(dir);
@@ -1577,12 +1621,11 @@ impl WettekApp {
                 let caption = format!("{} · {}", display, fmt_duration(u.start));
                 let row = ui
                     .scope(|ui| {
-                        let layout = if is_user {
-                            Layout::right_to_left(Align::Min)
-                        } else {
-                            Layout::left_to_right(Align::Min)
-                        };
-                        ui.with_layout(layout, |ui| {
+                        ui.horizontal(|ui| {
+                            if is_user {
+                                let pad = (ui.available_width() - bubble_w).max(0.0);
+                                ui.add_space(pad);
+                            }
                             ui.add_space(theme::SPACE_XXS);
                             ui.vertical(|ui| {
                                 ui.set_max_width(bubble_w);
@@ -1605,6 +1648,9 @@ impl WettekApp {
                                     });
                             });
                         });
+                        if is_user {
+                            ui.add_space(theme::SPACE_XS);
+                        }
                     })
                     .response;
                 if find_terms.is_empty() || matches.contains(&i) {

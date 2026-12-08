@@ -7,6 +7,13 @@ card appears above the list with per-job progress, `pause`/`resume`, `cancel`.
 ## Keyboard Shortcuts
 None.
 
+Jobs are crash-resilient: each running job writes a per-session job.lock
+(kind + live progress, throttled) that is cleared on completion, cancel or
+failure; any lock found at startup means a previous instance died
+(single-instance: the last GUI launch terminates older ones, CLI never
+kills) and the job is restarted automatically with a green "restarted N
+interrupted job(s)" banner.
+
 ## Deterministic Selectors / Accessibility Labels
 - UIA name: `transcribe` (row action), `pause` / `resume` / `cancel` (job row)
 - Progress bar (no UIA name; job row label = the session friendly title, relative-dated and truncated to 36 chars, falling back to the dir name)
