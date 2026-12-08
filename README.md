@@ -25,11 +25,12 @@ wettek --summarize recordings/<session>     # summary.md via Kimi for Coding (se
 wettek --import-vibe [path]     # import Vibe sessions (default %USERPROFILE%\vibe)
 ```
 
-Install for the current user (exe + Start Menu shortcut under
-`%LOCALAPPDATA%\Programs\wettek`, tools/models linked, vocab hardlinked):
+Install for the current user — from the app: **••• → Install to Start Menu**
+(same entry uninstalls when installed; user data in `%APPDATA%\wettek` is
+always kept). Or from a shell after `cargo build --release`:
 
 ```
-powershell -File tools\install.ps1   # after cargo build --release
+powershell -File tools\install.ps1
 ```
 
 ## Output

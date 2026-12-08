@@ -13,3 +13,4 @@ come from these files. Update in the same commit as the feature; delete with it.
 | [summarize.md](summarize.md) | LLM summary (Kimi for Coding) | Detail "summarize" | summary.md written; card appears on reload |
 | [settings.md](settings.md) | LLM settings window | "•••" menu → "Settings…" | Editable endpoint/model/key; Save persists |
 | [import-vibe.md](import-vibe.md) | Vibe session import | "•••" menu → "Import from Vibe" | Imported sessions listed with titles |
+| [self-install.md](self-install.md) | Per-user install/uninstall | "•••" menu → state-dependent entry | Shortcut + install dir appear/disappear; user data preserved |

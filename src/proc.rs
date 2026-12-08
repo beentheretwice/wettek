@@ -1,5 +1,17 @@
 
 
+/// Prevents console-subsystem children (cmd, powershell, python) from
+/// flashing a console window when spawned from the GUI-subsystem exe.
+pub(crate) fn hide_console(cmd: &mut std::process::Command) -> &mut std::process::Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 #[cfg(windows)]
 pub fn set_suspended(pid: u32, suspend: bool) -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};

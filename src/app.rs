@@ -83,6 +83,9 @@ pub struct WettekApp {
         std::sync::mpsc::Sender<(PathBuf, Result<std::path::PathBuf, String>)>,
 
     window_clamped: bool,
+    install_label: &'static str,
+    install_rx: Option<std::sync::mpsc::Receiver<Result<crate::install::Outcome, String>>>,
+    quit_after_install: bool,
     view: View,
     /// Last time something was copied to the clipboard (drives "copied" hint).
     copied_at: Option<std::time::Instant>,
@@ -142,6 +145,9 @@ impl WettekApp {
             transcribe_done_rx: drx,
             transcribe_done_tx: dtx,
             window_clamped: false,
+            install_label: crate::install::menu_label(install_status_now()),
+            install_rx: None,
+            quit_after_install: false,
             view: View::List,
             copied_at: None,
             settings: crate::settings::Settings::load(),
@@ -253,7 +259,40 @@ impl WettekApp {
         }));
     }
 
+    fn start_install_toggle(&mut self) {
+        let Some(layout) = crate::install::layout_from_env() else {
+            self.banner = Some("install: LOCALAPPDATA/APPDATA not set".into());
+            return;
+        };
+        let detected = crate::install::detect(&layout);
+        let steps = match crate::install::status(&layout, &detected) {
+            crate::install::Status::NotInstalled => crate::install::plan_install(&layout, &detected),
+            crate::install::Status::Installed { running_from_install } => {
+                crate::install::plan_uninstall(&layout, running_from_install)
+            }
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::install::run(steps).map_err(|e| e.to_string()));
+        });
+        self.install_rx = Some(rx);
+        self.banner = Some("working…".into());
+    }
+
     fn handle_events(&mut self) {
+        if let Some(rx) = &self.install_rx {
+            if let Ok(res) = rx.try_recv() {
+                self.install_rx = None;
+                match res {
+                    Ok(out) => {
+                        self.banner = Some(out.message);
+                        self.install_label = crate::install::menu_label(install_status_now());
+                        self.quit_after_install = out.quit;
+                    }
+                    Err(e) => self.banner = Some(format!("install: {e}")),
+                }
+            }
+        }
         while let Ok(index) = self.index_rx.try_recv() {
             self.index_building = false;
             self.content_index = Some(index);
@@ -1058,11 +1097,24 @@ impl WettekApp {
     }
 }
 
+fn install_status_now() -> crate::install::Status {
+    match crate::install::layout_from_env() {
+        Some(l) => {
+            let d = crate::install::detect(&l);
+            crate::install::status(&l, &d)
+        }
+        None => crate::install::Status::NotInstalled,
+    }
+}
+
 impl eframe::App for WettekApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.handle_events();
         let ctx = ui.ctx().clone();
 
+        if self.quit_after_install {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         if !self.window_clamped {
             self.window_clamped = true;
             let rect = ui.input(|i| i.viewport().outer_rect);
@@ -1159,8 +1211,16 @@ impl eframe::App for WettekApp {
                             self.show_settings = true;
                             ui.close();
                         }
+                        ui.separator();
+                        if ui
+                            .add_enabled(self.install_rx.is_none(), egui::Button::new(self.install_label))
+                            .clicked()
+                        {
+                            self.start_install_toggle();
+                            ui.close();
+                        }
                     });
-                    menu_btn.response.on_hover_text("Import from Vibe · Refresh devices · Open folder · Settings");
+                    menu_btn.response.on_hover_text("Import from Vibe · Refresh devices · Open folder · Settings · Install/Uninstall");
                 });
             });
             ui.add_space(8.0);

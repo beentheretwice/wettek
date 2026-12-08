@@ -88,7 +88,7 @@ pub struct TranscriptFile {
 
 /// ASR bias list: cwd (dev), next to the exe, or %APPDATA%\wettek.
 /// transcribe.py auto-appends vocab.local.txt found beside the returned file.
-fn find_vocab() -> Option<PathBuf> {
+pub(crate) fn find_vocab() -> Option<PathBuf> {
     let mut candidates = vec![PathBuf::from("vocab.txt")];
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
@@ -128,6 +128,7 @@ fn run_asr(
     log: &mut dyn FnMut(String),
 ) -> Result<()> {
     let mut cmd = Command::new(python);
+    crate::proc::hide_console(&mut cmd);
     cmd.arg(script).arg(input).arg(output).arg("--model").arg(&opts.model);
     if let Some(lang) = &opts.language {
         cmd.arg("--language").arg(lang);

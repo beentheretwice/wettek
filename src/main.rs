@@ -6,6 +6,7 @@ mod app;
 mod audio;
 mod diarize;
 mod motion;
+mod install;
 mod proc;
 mod error;
 mod recorder;
