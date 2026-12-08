@@ -1,4 +1,4 @@
-# Feature Map — wettek (desktop)
+# Feature Map — Notes (desktop)
 
 Contract between code and verification: `verify-cli drive --uia-name` selectors
 come from these files. Update in the same commit as the feature; delete with it.

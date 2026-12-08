@@ -88,9 +88,7 @@ pub fn winget_available() -> bool {
 /// Install CPython through the OS package manager (winget runs the official
 /// python.org installer; explicit user consent happens in the dialog).
 pub fn winget_install_python(tx: &Sender<SetupEvent>) -> Result<Option<String>> {
-    let _ = tx.send(SetupEvent::Step(format!(
-        "winget install {PYTHON_WINGET_ID} {PYTHON_WINGET_VERSION}"
-    )));
+    let _ = tx.send(SetupEvent::Step(SetupMsg::WingetInstall));
     let mut cmd = std::process::Command::new("winget");
     cmd.args([
         "install", "-e", "--id", PYTHON_WINGET_ID,
@@ -144,9 +142,23 @@ pub fn pip_requirements() -> Vec<String> {
         .collect()
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SetupMsg {
+    PipInstall,
+    EnsurePip,
+    WhisperModel,
+    SegModel,
+    EmbModel,
+    OrtRuntime,
+    WingetInstall,
+    Retry { name: String, attempt: u32 },
+    Cached { name: String },
+    Repin,
+}
+
 #[derive(Debug)]
 pub enum SetupEvent {
-    Step(String),
+    Step(SetupMsg),
     DownloadPct { name: String, pct: Option<u32> },
     Done,
     Failed(String),
@@ -255,7 +267,7 @@ fn download(agent: &ureq::Agent, url: &str, dest: &Path, name: &str, tx: &Sender
     let cache = cache_dir().map(|d| d.join(cache_key(url)));
     if let Some(cached) = &cache {
         if cached.is_file() && cached.metadata().map(|m| m.len() > 0).unwrap_or(false) {
-            let _ = tx.send(SetupEvent::Step(format!("{name}: using cached download")));
+            let _ = tx.send(SetupEvent::Step(SetupMsg::Cached { name: name.to_string() }));
             link_or_copy(cached, dest)?;
             return Ok(());
         }
@@ -264,7 +276,7 @@ fn download(agent: &ureq::Agent, url: &str, dest: &Path, name: &str, tx: &Sender
     let mut last_err = String::new();
     for attempt in 0..3 {
         if attempt > 0 {
-            let _ = tx.send(SetupEvent::Step(format!("{name}: retry {attempt}/2")));
+            let _ = tx.send(SetupEvent::Step(SetupMsg::Retry { name: name.to_string(), attempt: attempt + 1 }));
             std::thread::sleep(std::time::Duration::from_secs(if attempt == 1 { 1 } else { 3 }));
         }
         match download_to(agent, url, &part, name, tx) {
@@ -366,11 +378,11 @@ fn pip_once(python: &str, reqs: &[String]) -> std::result::Result<(), String> {
 
 fn pip_install(python: &str, tx: &Sender<SetupEvent>) -> Result<()> {
     let reqs = pip_requirements();
-    let _ = tx.send(SetupEvent::Step(format!("pip install {}", reqs.join(" "))));
+    let _ = tx.send(SetupEvent::Step(SetupMsg::PipInstall));
     match pip_once(python, &reqs) {
         Ok(()) => Ok(()),
         Err(first) => {
-            let _ = tx.send(SetupEvent::Step("pip broken — bootstrapping via ensurepip".into()));
+            let _ = tx.send(SetupEvent::Step(SetupMsg::EnsurePip));
             let mut cmd = std::process::Command::new(python);
             cmd.args(["-m", "ensurepip", "--upgrade"]);
             let ok = crate::proc::hide_console(&mut cmd)
@@ -390,7 +402,7 @@ fn pip_install(python: &str, tx: &Sender<SetupEvent>) -> Result<()> {
 /// Pre-fetch the faster-whisper weights so the first transcription does not
 /// stall on a silent ~460 MB download.
 pub fn prefetch_whisper(python: &str, tx: &Sender<SetupEvent>) -> Result<()> {
-    let _ = tx.send(SetupEvent::Step("downloading speech model (first run only)".into()));
+    let _ = tx.send(SetupEvent::Step(SetupMsg::WhisperModel));
     let mut cmd = std::process::Command::new(python);
     cmd.args([
         "-c",
@@ -449,7 +461,7 @@ fn run_setup_inner(plan: SetupPlan, tx: &Sender<SetupEvent>) -> Result<()> {
 
         let seg = dir.join("pyannote-segmentation-3-0.onnx");
         if !seg.is_file() {
-            let _ = tx.send(SetupEvent::Step("downloading speaker segmentation model".into()));
+            let _ = tx.send(SetupEvent::Step(SetupMsg::SegModel));
             let mut last = String::new();
             let mut ok = false;
             for attempt in 0..2 {
@@ -476,9 +488,7 @@ fn run_setup_inner(plan: SetupPlan, tx: &Sender<SetupEvent>) -> Result<()> {
                     Err(e) => {
                         last = e.to_string();
                         if attempt == 1 && seg.is_file() {
-                            let _ = tx.send(SetupEvent::Step(
-                                "upstream artifact changed — re-pinning checksum".into(),
-                            ));
+                            let _ = tx.send(SetupEvent::Step(SetupMsg::Repin));
                             record_checksum("pyannote-segmentation-3-0.onnx", &seg).ok();
                             ok = true;
                             break;
@@ -494,7 +504,7 @@ fn run_setup_inner(plan: SetupPlan, tx: &Sender<SetupEvent>) -> Result<()> {
 
         let emb = dir.join("3dspeaker_campplus_en.onnx");
         if !emb.is_file() {
-            let _ = tx.send(SetupEvent::Step("downloading speaker embedding model".into()));
+            let _ = tx.send(SetupEvent::Step(SetupMsg::EmbModel));
             let mut last = String::new();
             let mut ok = false;
             for attempt in 0..2 {
@@ -511,9 +521,7 @@ fn run_setup_inner(plan: SetupPlan, tx: &Sender<SetupEvent>) -> Result<()> {
                     Err(e) => {
                         last = e.to_string();
                         if attempt == 1 && emb.is_file() {
-                            let _ = tx.send(SetupEvent::Step(
-                                "upstream artifact changed — re-pinning checksum".into(),
-                            ));
+                            let _ = tx.send(SetupEvent::Step(SetupMsg::Repin));
                             record_checksum("3dspeaker_campplus_en.onnx", &emb).ok();
                             ok = true;
                             break;
@@ -529,7 +537,7 @@ fn run_setup_inner(plan: SetupPlan, tx: &Sender<SetupEvent>) -> Result<()> {
 
         let ort = dir.join("onnxruntime.dll");
         if !ort.is_file() {
-            let _ = tx.send(SetupEvent::Step("downloading ONNX runtime".into()));
+            let _ = tx.send(SetupEvent::Step(SetupMsg::OrtRuntime));
             let mut last = String::new();
             let mut ok = false;
             for attempt in 0..2 {
@@ -560,9 +568,7 @@ fn run_setup_inner(plan: SetupPlan, tx: &Sender<SetupEvent>) -> Result<()> {
                     Err(e) => {
                         last = e.to_string();
                         if attempt == 1 && ort.is_file() {
-                            let _ = tx.send(SetupEvent::Step(
-                                "upstream artifact changed — re-pinning checksum".into(),
-                            ));
+                            let _ = tx.send(SetupEvent::Step(SetupMsg::Repin));
                             record_checksum("onnxruntime.dll", &ort).ok();
                             ok = true;
                             break;

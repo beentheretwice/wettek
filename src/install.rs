@@ -15,10 +15,10 @@ pub struct Layout {
 }
 
 pub fn layout(local_appdata: &Path, appdata: &Path, start_menu: &Path) -> Layout {
-    let install_dir = local_appdata.join("Programs").join("wettek");
+    let install_dir = local_appdata.join("Programs").join("Notes");
     Layout {
-        install_exe: install_dir.join("wettek.exe"),
-        shortcut: start_menu.join("Programs").join("wettek.lnk"),
+        install_exe: install_dir.join("notes.exe"),
+        shortcut: start_menu.join("Programs").join("Notes.lnk"),
         appdata_root: appdata.join("wettek"),
         install_dir,
     }
@@ -65,6 +65,20 @@ pub struct Detected {
 
 pub fn plan_install(l: &Layout, d: &Detected) -> Vec<Step> {
     let mut steps = vec![Step::CopyExe { from: d.current_exe.clone(), to: l.install_exe.clone() }];
+    if let Some(parent) = l.install_dir.parent() {
+        let legacy_dir = parent.join("wettek");
+        if legacy_dir.is_dir() && legacy_dir != l.install_dir {
+            steps.push(Step::RemovePath { path: legacy_dir });
+        }
+        let legacy_lnk = l
+            .shortcut
+            .parent()
+            .map(|p| p.join("wettek.lnk"))
+            .filter(|p| p.is_file());
+        if let Some(lnk) = legacy_lnk {
+            steps.push(Step::RemovePath { path: lnk });
+        }
+    }
     if let Some(tools) = &d.tools_dir {
         steps.push(Step::Junction { link: l.install_dir.join("tools"), target: tools.clone() });
     }
@@ -201,7 +215,7 @@ fn exec_step(step: &Step, quit: &mut bool) -> Result<()> {
             if let Some(parent) = lnk.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            let script = "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:WT_LNK);$s.TargetPath=$env:WT_TARGET;$s.WorkingDirectory=$env:WT_WORKDIR;$s.Description='wettek meeting recorder';$s.Save()";
+            let script = "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:WT_LNK);$s.TargetPath=$env:WT_TARGET;$s.WorkingDirectory=$env:WT_WORKDIR;$s.Description='Notes meeting recorder';$s.Save()";
             let mut cmd = std::process::Command::new("powershell");
             let out = crate::proc::hide_console(&mut cmd)
                 .args(["-NoProfile", "-Command", script])
@@ -259,8 +273,8 @@ mod tests {
     #[test]
     fn layout_paths() {
         let l = test_layout();
-        assert!(l.install_exe.ends_with("Programs/wettek/wettek.exe"));
-        assert!(l.shortcut.ends_with("Start Menu/Programs/wettek.lnk"));
+        assert!(l.install_exe.ends_with("Programs/Notes/notes.exe"));
+        assert!(l.shortcut.ends_with("Start Menu/Programs/Notes.lnk"));
         assert!(l.appdata_root.ends_with("Roaming/wettek"));
     }
 
@@ -290,7 +304,7 @@ mod tests {
         };
         let steps = plan_install(&l, &d);
         assert!(matches!(steps.first(), Some(Step::CopyExe { .. })));
-        assert!(steps.iter().any(|s| matches!(s, Step::Junction { link, .. } if link.ends_with("wettek/tools"))));
+        assert!(steps.iter().any(|s| matches!(s, Step::Junction { link, .. } if link.ends_with("Notes/tools"))));
         assert!(steps.iter().any(|s| matches!(s, Step::HardLink { .. })));
         assert!(matches!(steps.last(), Some(Step::Shortcut { .. })));
         assert!(!steps.iter().any(|s| matches!(s, Step::SelfDelete { .. })));
@@ -317,7 +331,7 @@ mod tests {
     fn uninstall_plan_running_elsewhere_removes_exe() {
         let l = test_layout();
         let steps = plan_uninstall(&l, false);
-        assert!(steps.iter().any(|s| matches!(s, Step::RemovePath { path } if path.ends_with("wettek.exe"))));
+        assert!(steps.iter().any(|s| matches!(s, Step::RemovePath { path } if path.ends_with("notes.exe"))));
         assert!(!steps.iter().any(|s| matches!(s, Step::SelfDelete { .. })));
     }
 
@@ -326,6 +340,6 @@ mod tests {
         let l = test_layout();
         let steps = plan_uninstall(&l, true);
         assert!(matches!(steps.last(), Some(Step::SelfDelete { .. })));
-        assert!(!steps.iter().any(|s| matches!(s, Step::RemovePath { path } if path.ends_with("wettek.exe"))));
+        assert!(!steps.iter().any(|s| matches!(s, Step::RemovePath { path } if path.ends_with("notes.exe"))));
     }
 }

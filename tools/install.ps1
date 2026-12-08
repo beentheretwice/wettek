@@ -1,14 +1,16 @@
 param(
-  [string]$InstallDir = "$env:LOCALAPPDATA\Programs\wettek",
+  [string]$InstallDir = "$env:LOCALAPPDATA\Programs\Notes",
   [string]$RepoRoot = (Split-Path -Parent $PSScriptRoot)
 )
 $ErrorActionPreference = "Stop"
 
-$exe = Join-Path $RepoRoot "target\release\wettek.exe"
+$exe = Join-Path $RepoRoot "target\release\notes.exe"
 if (-not (Test-Path $exe)) { throw "release exe missing: run cargo build --release first" }
 
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-Copy-Item $exe (Join-Path $InstallDir "wettek.exe") -Force
+Copy-Item $exe (Join-Path $InstallDir "notes.exe") -Force
+$legacy = "$env:LOCALAPPDATA\Programs\wettek"
+if (Test-Path $legacy) { Remove-Item -Recurse -Force $legacy }
 
 $toolsLink = Join-Path $InstallDir "tools"
 if (-not (Test-Path $toolsLink)) {
@@ -30,12 +32,14 @@ if (-not (Test-Path $recordings) -and (Test-Path $repoRecordings)) {
   New-Item -ItemType Junction -Path $recordings -Target $repoRecordings | Out-Null
 }
 
-$lnkPath = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\wettek.lnk"
+$lnkPath = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Notes.lnk"
+$legacyLnk = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\wettek.lnk"
+if (Test-Path $legacyLnk) { Remove-Item -Force $legacyLnk }
 $shell = New-Object -ComObject WScript.Shell
 $lnk = $shell.CreateShortcut($lnkPath)
-$lnk.TargetPath = Join-Path $InstallDir "wettek.exe"
+$lnk.TargetPath = Join-Path $InstallDir "notes.exe"
 $lnk.WorkingDirectory = $InstallDir
-$lnk.Description = "wettek meeting recorder"
+$lnk.Description = "Notes meeting recorder"
 $lnk.Save()
 
 Write-Output "installed: $InstallDir"

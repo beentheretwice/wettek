@@ -11,7 +11,12 @@ row actions: `view`, context menu (right-click) → "Open folder" / "Copy folder
 - ControlType `Edit` (no UIA name; hint "search titles or \"term + term\" (Ctrl+F)") — sole TextEdit in the list view
 - UIA name: `transcribed` / `summarized` / `imported` / `clear` — filter chips
   (ON = accent fill + white text, OFF = card fill + secondary text)
-- UIA name: `view` — opens detail; row title label = session title, or the
+- UIA name: `view` — opens detail; `transcribe`/`re-transcribe`
+  (`transcrire`/`retranscrire`, re-runs overwrite transcript files); `delete`/
+  `supprimer` opens a confirm dialog with vertical radios — `Summary only`,
+  `Summary + transcript`, `Summary + transcript + recording` — and danger
+  `Delete` + `Cancel`; success banners are green with the dismiss × on the
+  left; row title label = session title, or the
   relative date for untitled sessions (`Today 15:03` / `Friday 15:31` /
   `04 Dec 15:31`, localized; `src/humantime.rs`); titled rows carry a
   relative-date prefix in the meta line; durations are humanized (`32 s`,

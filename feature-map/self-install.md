@@ -9,9 +9,9 @@ List view → `•••` menu → state-dependent entry (disabled while an inst
 operation is running):
 
 - not installed → UIA name `Install to Start Menu`
-- installed → UIA name `Uninstall wettek`
+- installed → UIA name `Uninstall Notes`
 
-Installed state = `%LOCALAPPDATA%\Programs\wettek\wettek.exe` exists.
+Installed state = `%LOCALAPPDATA%\Programs\Notes\notes.exe` exists (a legacy `Programs\wettek` install + `wettek.lnk` are removed on install).
 
 ## Behavior
 

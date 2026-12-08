@@ -17,12 +17,12 @@ everything the meeting plays goes to `system.opus`.
 
 ```
 cargo run --release            # GUI
-wettek --selftest 8            # headless end-to-end check (records 8 s incl. a pause cycle)
-wettek --list-devices          # show capture/render devices
-wettek --dir D:\rec            # custom recordings root (default: %APPDATA%\wettek\recordings)
-wettek --transcribe recordings/<session>    # transcript.md + transcript.json (Me / Speaker 1..N)
-wettek --summarize recordings/<session>     # summary.md via Kimi for Coding (see Settings)
-wettek --import-vibe [path]     # import Vibe sessions (default %USERPROFILE%\vibe)
+notes --selftest 8            # headless end-to-end check (records 8 s incl. a pause cycle)
+notes --list-devices          # show capture/render devices
+notes --dir D:\rec            # custom recordings root (default: %APPDATA%\wettek\recordings)
+notes --transcribe recordings/<session>    # transcript.md + transcript.json (Me / Speaker 1..N)
+notes --summarize recordings/<session>     # summary.md via Kimi for Coding (see Settings)
+notes --import-vibe [path]     # import Vibe sessions (default %USERPROFILE%\vibe)
 ```
 
 Install for the current user — from the app: **••• → Install to Start Menu**

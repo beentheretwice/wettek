@@ -20,6 +20,8 @@ pub const AMBER: Color32 = Color32::from_rgb(0xFF, 0xD6, 0x0A);
 /// Semantic danger pair (banner, errors). Contrast-tested below like the rest.
 pub const BG_DANGER: Color32 = Color32::from_rgb(0x46, 0x1E, 0x1E);
 pub const TEXT_DANGER: Color32 = Color32::from_rgb(0xFF, 0xB4, 0xB4);
+pub const BG_SUCCESS: Color32 = Color32::from_rgb(0x1E, 0x3A, 0x28);
+pub const TEXT_SUCCESS: Color32 = GREEN;
 
 /// 4-tier scale on the 1.272 (sqrt-phi) modular ratio from body 14, per
 /// proportional-layout-system (dense desktop tool): 11 / 14 / 18 / 23.
@@ -133,7 +135,7 @@ pub fn apply(ctx: &egui::Context) {
 
     ctx.all_styles_mut(|s| {
         s.text_styles = [
-            (egui::TextStyle::Heading, egui::FontId::new(T_TITLE, egui::FontFamily::Proportional)),
+            (egui::TextStyle::Heading, egui::FontId::new(T_HEADLINE, egui::FontFamily::Proportional)),
             (egui::TextStyle::Body, egui::FontId::new(T_BODY, egui::FontFamily::Proportional)),
             (egui::TextStyle::Button, egui::FontId::new(T_BODY, egui::FontFamily::Proportional)),
             (egui::TextStyle::Small, egui::FontId::new(T_FOOTNOTE, egui::FontFamily::Proportional)),

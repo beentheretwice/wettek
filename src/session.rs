@@ -113,6 +113,36 @@ pub fn create_session_dir(root: &Path) -> Result<PathBuf> {
     ))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeleteChoice {
+    Summary,
+    SummaryTranscript,
+    All,
+}
+
+/// Files removed for a delete choice; `All` removes the whole session dir.
+pub fn delete_targets(dir: &Path, choice: DeleteChoice) -> Vec<PathBuf> {
+    let mut v = vec![dir.join("summary.md")];
+    if matches!(choice, DeleteChoice::SummaryTranscript | DeleteChoice::All) {
+        v.push(dir.join("transcript.md"));
+        v.push(dir.join("transcript.json"));
+        v.push(dir.join("spans.json"));
+    }
+    v
+}
+
+pub fn execute_delete(dir: &Path, choice: DeleteChoice) -> std::io::Result<()> {
+    if choice == DeleteChoice::All {
+        return std::fs::remove_dir_all(dir);
+    }
+    for f in delete_targets(dir, choice) {
+        if f.is_file() {
+            std::fs::remove_file(f)?;
+        }
+    }
+    Ok(())
+}
+
 /// Write `meta.json` atomically: tmp file + rename.
 pub fn write_meta(dir: &Path, meta: &SessionMeta) -> Result<()> {
     let json = serde_json::to_string_pretty(meta)
@@ -176,6 +206,34 @@ pub fn fmt_duration(secs: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delete_targets_by_choice() {
+        let dir = Path::new("rec/session1");
+        let summary = delete_targets(dir, DeleteChoice::Summary);
+        assert_eq!(summary, vec![dir.join("summary.md")]);
+        let st = delete_targets(dir, DeleteChoice::SummaryTranscript);
+        assert!(st.contains(&dir.join("summary.md")));
+        assert!(st.contains(&dir.join("transcript.md")));
+        assert!(st.contains(&dir.join("transcript.json")));
+        assert!(st.contains(&dir.join("spans.json")));
+        assert_eq!(delete_targets(dir, DeleteChoice::All).len(), 4);
+    }
+
+    #[test]
+    fn execute_delete_removes_only_chosen() {
+        let dir = std::env::temp_dir().join(format!("notes-del-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["summary.md", "transcript.md", "transcript.json", "meta.json"] {
+            std::fs::write(dir.join(f), b"x").unwrap();
+        }
+        execute_delete(&dir, DeleteChoice::SummaryTranscript).unwrap();
+        assert!(!dir.join("summary.md").exists());
+        assert!(!dir.join("transcript.md").exists());
+        assert!(dir.join("meta.json").exists());
+        execute_delete(&dir, DeleteChoice::All).unwrap();
+        assert!(!dir.exists());
+    }
 
     #[test]
     fn meta_roundtrip() {

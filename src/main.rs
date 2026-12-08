@@ -191,6 +191,42 @@ pub(crate) fn centered_position(w: f32, h: f32) -> Option<[f32; 2]> {
 /// exception in DESIGN.md); height follows the 1.618 aspect, capped at 85%
 /// of the work-area height. Restored sessions override via eframe
 /// persistence; off-screen restores are re-clamped in the first frame.
+/// Window/taskbar icon drawn in code: dark square + accent waveform bars.
+fn app_icon() -> eframe::egui::IconData {
+    const S: usize = 64;
+    let mut rgba = vec![0u8; S * S * 4];
+    for px in rgba.chunks_exact_mut(4) {
+        px.copy_from_slice(&[0x1C, 0x1C, 0x1E, 0xFF]);
+    }
+    let (ax, ay) = (46.0f32, 10.0f32);
+    let (bx, by) = (18.0f32, 38.0f32);
+    let (dx, dy) = (bx - ax, by - ay);
+    let len2 = dx * dx + dy * dy;
+    for y in 0..S {
+        for x in 0..S {
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            let t = ((px - ax) * dx + (py - ay) * dy) / len2;
+            let tc = t.clamp(0.0, 1.0);
+            let (cx, cy) = (ax + dx * tc, ay + dy * tc);
+            let dist = ((px - cx).powi(2) + (py - cy).powi(2)).sqrt();
+            let half_w = if tc > 0.75 { 4.5 * (1.0 - (tc - 0.75) / 0.25) } else { 4.5 };
+            let i = (y * S + x) * 4;
+            if (0.0..=1.0).contains(&t) && dist <= half_w {
+                let col: [u8; 4] = if tc > 0.85 {
+                    [0xE8, 0xE8, 0xED, 0xFF]
+                } else {
+                    [0x0A, 0x84, 0xFF, 0xFF]
+                };
+                rgba[i..i + 4].copy_from_slice(&col);
+            }
+            if (50..54).contains(&y) && (14..50).contains(&x) {
+                rgba[i..i + 4].copy_from_slice(&[0x40, 0x9C, 0xFF, 0xFF]);
+            }
+        }
+    }
+    eframe::egui::IconData { rgba, width: S as u32, height: S as u32 }
+}
+
 fn egui_viewport() -> eframe::egui::ViewportBuilder {
     const W: f32 = 440.0;
     let height = match work_area_logical() {
@@ -200,7 +236,8 @@ fn egui_viewport() -> eframe::egui::ViewportBuilder {
     let mut vb = eframe::egui::ViewportBuilder::default()
         .with_inner_size([W, height])
         .with_min_inner_size([380.0, 460.0])
-        .with_title("wettek");
+        .with_title("Notes")
+        .with_icon(std::sync::Arc::new(app_icon()));
     if let Some(p) = centered_position(W, height) {
         vb = vb.with_position(p);
     }

@@ -1922,6 +1922,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2bf50223579dc7cdcfb3bfcacf7069ff68243f8c363f62ffa99cf000a6b9c451"
 
 [[package]]
+name = "notes"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "crossbeam-channel",
+ "eframe",
+ "hound",
+ "opus-pure",
+ "ort",
+ "rubato",
+ "rustfft",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+ "ureq",
+ "wasapi",
+ "windows-sys 0.52.0",
+]
+
+[[package]]
 name = "num-complex"
 version = "0.4.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3713,27 +3734,6 @@ name = "weezl"
 version = "0.1.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
-
-[[package]]
-name = "wettek"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "crossbeam-channel",
- "eframe",
- "hound",
- "opus-pure",
- "ort",
- "rubato",
- "rustfft",
- "serde",
- "serde_json",
- "sha2",
- "thiserror 2.0.21",
- "ureq",
- "wasapi",
- "windows-sys 0.52.0",
-]
 
 [[package]]
 name = "winapi-util"
