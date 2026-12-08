@@ -157,6 +157,7 @@ fn run_asr(
     script: &Path,
     input: &Path,
     output: &Path,
+    partial: &Path,
     opts: &TranscribeOptions,
     log: &mut dyn FnMut(String),
 ) -> Result<()> {
@@ -181,13 +182,34 @@ fn run_asr(
             cmd.arg("--prompt-file").arg(&p);
         }
     }
-    cmd.stdout(Stdio::null()).stderr(Stdio::piped());
+    cmd.arg("--stream");
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| {
         Error::Device(format!(
             "cannot start python ('{python}'): {e}. Install Python 3 + `pip install -r requirements.txt`"
         ))
     })?;
     let pid = child.id();
+
+    let (seg_tx, seg_rx) = std::sync::mpsc::channel::<String>();
+    if let Some(out_pipe) = child.stdout.take() {
+        let partial_path = partial.to_path_buf();
+        std::thread::spawn(move || {
+            use std::io::{BufRead, BufReader, Write};
+            let mut file = std::fs::File::create(&partial_path).ok();
+            for line in BufReader::new(out_pipe).lines() {
+                let Ok(l) = line else { break };
+                if l.trim_start().starts_with('{') {
+                    if let Some(f) = file.as_mut() {
+                        let _ = writeln!(f, "{l}");
+                        let _ = f.flush();
+                    }
+                    let _ = seg_tx.send(l);
+                }
+            }
+        });
+    }
+    std::thread::spawn(move || while seg_rx.recv().is_ok() {});
 
     let (line_tx, line_rx) = std::sync::mpsc::channel::<String>();
     if let Some(err) = child.stderr.take() {
@@ -356,7 +378,10 @@ pub fn transcribe_session(
             tmeta.duration_s,
             opts.model
         ));
-        run_asr(&python, &script, &audio, &out, opts, log)?;
+        let partial = dir.join(format!("{}.partial.jsonl", kind.label()));
+        let result = run_asr(&python, &script, &audio, &out, &partial, opts, log);
+        fs::remove_file(&partial).ok();
+        result?;
         let json = fs::read_to_string(&out)?;
         parsed.insert(*kind, transcript::parse_track_json(&json)?);
     }

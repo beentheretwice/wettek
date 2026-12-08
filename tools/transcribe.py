@@ -18,6 +18,7 @@ def main() -> int:
     p.add_argument("output")
     p.add_argument("--model", default="small")
     p.add_argument("--language", default=None, help="ISO code; default = auto-detect")
+    p.add_argument("--stream", action="store_true", help="emit each segment as a JSON line on stdout as it is decoded")
     p.add_argument("--prompt-file", default=None, help="text file used as initial_prompt (names/jargon bias)")
     args = p.parse_args()
 
@@ -60,22 +61,23 @@ def main() -> int:
         "segments": [],
     }
     for seg in segments:
-        out["segments"].append(
-            {
-                "start": round(seg.start, 3),
-                "end": round(seg.end, 3),
-                "text": seg.text.strip(),
-                "words": [
-                    {
-                        "start": round(w.start, 3),
-                        "end": round(w.end, 3),
-                        "word": w.word,
-                        "prob": round(w.probability, 3),
-                    }
-                    for w in (seg.words or [])
-                ],
-            }
-        )
+        entry = {
+            "start": round(seg.start, 3),
+            "end": round(seg.end, 3),
+            "text": seg.text.strip(),
+            "words": [
+                {
+                    "start": round(w.start, 3),
+                    "end": round(w.end, 3),
+                    "word": w.word,
+                    "prob": round(w.probability, 3),
+                }
+                for w in (seg.words or [])
+            ],
+        }
+        out["segments"].append(entry)
+        if args.stream:
+            print(json.dumps(entry, ensure_ascii=False), flush=True)
         print(f"progress {seg.end:.1f}", file=sys.stderr, flush=True)
 
     with open(args.output, "w", encoding="utf-8") as f:

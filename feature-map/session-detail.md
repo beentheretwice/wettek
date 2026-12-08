@@ -7,7 +7,13 @@ duration · devices), summary card (Action Items render as tickable checkboxes p
 tasks.json; done text dims; summarized lines carry [n] citation buttons on
 the right — click opens a scrollable dialog of the cited transcript turns
 with [time] Speaker: full sentence, validated against the turn count so
-out-of-range or invented refs never render), transcript turns as chat
+out-of-range or invented refs never render), during (re)transcription the detail streams live partial bubbles (amber
+"live preview" caption, animated dots, 1 s polling of the worker's
+partial JSONL); on retranscription the old transcript stays visible below a
+"previous transcript — replaced when done" divider at 50% opacity, and a
+regenerating summary dims likewise (research: keep stale content visible,
+marked, replace atomically). Old summaries without citations show an
+"Add citations & tasks" chip that re-summarizes in place. Transcript turns as chat
 bubbles (user's "Me" turns right-aligned in accent bubbles labeled with the
 settings name when set, others left in card bubbles, max 0.618 width,
 caption "Name · mm:ss" above each)

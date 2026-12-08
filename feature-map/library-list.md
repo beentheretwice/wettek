@@ -7,6 +7,11 @@ row actions: `view`, context menu (right-click) → "Open folder" / "Copy folder
 ## Keyboard Shortcuts
 - Ctrl+F → focus search field
 
+The list is virtualized (ScrollArea::show_rows with a token-derived uniform
+row stride) — thousands of recordings render in O(viewport) memory; the
+transcript uses chunked infinite scroll (60-turn chunks auto-extend near the
+bottom, find-navigation force-extends to its target).
+
 ## Deterministic Selectors / Accessibility Labels
 - ControlType `Edit` (no UIA name; placeholder "Search…"/"Rechercher…") — sole TextEdit in the list view
 - UIA name: `transcribed` / `summarized` / `todo` / `clear` — filter chips

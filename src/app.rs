@@ -92,6 +92,8 @@ pub struct WettekApp {
     auto_stop: crate::silence::AutoStop,
     copy_dialog: bool,
     cite_dialog: Option<usize>,
+    live_partial: (Option<std::time::Instant>, Vec<(String, String, f64)>),
+    turns_shown: usize,
     delete_target: Option<PathBuf>,
     delete_choice: crate::session::DeleteChoice,
     setup_rx: Option<std::sync::mpsc::Receiver<(Option<String>, crate::setup::Probes)>>,
@@ -159,6 +161,8 @@ impl WettekApp {
             auto_stop: crate::silence::AutoStop::default(),
             copy_dialog: false,
             cite_dialog: None,
+            live_partial: (None, Vec::new()),
+            turns_shown: 60,
             delete_target: None,
             delete_choice: crate::session::DeleteChoice::Summary,
             setup_rx: Some(spawn_setup_probe()),
@@ -237,6 +241,7 @@ impl WettekApp {
             })
             .unwrap_or_default();
         self.copy_dialog = false;
+        self.turns_shown = 60;
         let tasks = crate::tasks::for_session(&dir);
         let has_transcript = dir.join("transcript.md").is_file();
         let citations = crate::citations::load(&dir);
@@ -282,6 +287,84 @@ impl WettekApp {
     fn recheck_setup(&mut self) {
         self.setup = None;
         self.setup_rx = Some(spawn_setup_probe());
+    }
+
+    fn render_live_partial(&mut self, ui: &mut egui::Ui, data: &DetailData) {
+        let stale = self
+            .live_partial
+            .0
+            .map(|t| t.elapsed().as_millis() > 900)
+            .unwrap_or(true);
+        if stale {
+            let mut items: Vec<(String, String, f64)> = Vec::new();
+            for (file, speaker) in [("mic.partial.jsonl", "Me"), ("system.partial.jsonl", "Them")] {
+                if let Ok(content) = std::fs::read_to_string(data.dir.join(file)) {
+                    for line in content.lines() {
+                        if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
+                let text = v.get("text").and_then(|t| t.as_str()).unwrap_or("").trim();
+                let start = v.get("start").and_then(|t| t.as_f64()).unwrap_or(0.0);
+                if !text.is_empty() {
+                    items.push((speaker.to_string(), text.to_string(), start));
+                }
+                        }
+                    }
+                }
+            }
+            items.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
+            self.live_partial = (Some(std::time::Instant::now()), items);
+        }
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::TranscribingLive))
+                    .small()
+                    .color(AMBER),
+            );
+            let phase = (std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() / 500)
+                .unwrap_or(0)
+                % 3) as usize;
+            let dots = "•".repeat(1 + phase);
+            ui.label(RichText::new(dots).small().color(AMBER));
+        });
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+        let user_name = self.settings.user_name.trim().to_string();
+        let bubble_w = (ui.available_width() * 0.618).max(200.0);
+        let items = self.live_partial.1.clone();
+        let mut grouped: Vec<(String, String, f64)> = Vec::new();
+        for (speaker, text, start) in items {
+            if let Some(last) = grouped.last_mut() {
+                if last.0 == speaker {
+                    last.1 = format!("{} {}", last.1, text);
+                    continue;
+                }
+            }
+            grouped.push((speaker, text, start));
+        }
+        for (speaker, text, start) in grouped {
+            let is_user = speaker == "Me";
+            let display = if is_user && !user_name.is_empty() { user_name.clone() } else { speaker.clone() };
+            let layout = if is_user { Layout::right_to_left(Align::Min) } else { Layout::left_to_right(Align::Min) };
+            ui.with_layout(layout, |ui| {
+                ui.add_space(theme::SPACE_XXS);
+                ui.vertical(|ui| {
+                    ui.set_max_width(bubble_w);
+                    ui.label(
+                        RichText::new(format!("{} · {}", display, crate::session::fmt_duration(start)))
+                .small()
+                .color(FG_DIM),
+                    );
+                    egui::Frame::default()
+                        .fill(if is_user { theme::ACCENT } else { BG_CARD })
+                        .inner_margin(egui::Margin::same(theme::SPACE_SM as i8))
+                        .show(ui, |ui| {
+                ui.set_max_width((bubble_w - 2.0 * theme::SPACE_SM).max(80.0));
+                ui.label(RichText::new(text).size(theme::T_BODY));
+                        });
+                });
+            });
+            ui.add_space(theme::SPACE_XXS);
+        }
     }
 
     fn delete_dialog(&mut self, ui: &mut egui::Ui) {
@@ -1329,6 +1412,7 @@ impl WettekApp {
             }
             let mut tasks_changed = false;
             let mut cite_clicked: Option<usize> = None;
+            let mut enhance_clicked = false;
             if let Some(summary) = &data.summary {
                 let summary_text = summary.clone();
                 let card = egui::Frame::group(ui.style())
@@ -1337,6 +1421,9 @@ impl WettekApp {
                     .inner_margin(theme::PAD_SUMMARY)
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
+                        if self.sum_status.contains_key(&data.dir) {
+                            ui.multiply_opacity(0.6);
+                        }
                         let mut in_tasks = false;
                         let mut task_i = 0usize;
                         for (idx, line) in summary_text.lines().enumerate() {
@@ -1407,6 +1494,16 @@ impl WettekApp {
                             });
                             let _ = row;
                         }
+                        if data.citations.is_empty() && !self.sum_status.contains_key(&data.dir) {
+                            ui.add_space(theme::SPACE_XS);
+                            if ui
+                                .add(egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::EnhanceCitations)))
+                                .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipEnhance))
+                                .clicked()
+                            {
+                                enhance_clicked = true;
+                            }
+                        }
                     });
                 let sum_secondary = pointer_in_visible(ui, card.response.rect)
                     && ui.input(|i| i.pointer.secondary_clicked());
@@ -1420,6 +1517,9 @@ impl WettekApp {
                 if let Some(idx) = cite_clicked {
                     self.cite_dialog = Some(idx);
                 }
+                if enhance_clicked {
+                    self.start_summarize(data.dir.clone());
+                }
                 if tasks_changed {
                     crate::tasks::save(&data.dir, &data.tasks).ok();
                     let counts = crate::tasks::counts(&data.tasks);
@@ -1430,15 +1530,40 @@ impl WettekApp {
                 ui.add_space(12.0);
             }
             if data.utterances.is_empty() {
-                let key = if data.has_transcript {
-                    crate::i18n::T::TranscriptEmpty
+                if self.jobs.contains_key(&data.dir) {
+                    self.render_live_partial(ui, data);
                 } else {
-                    crate::i18n::T::NoTranscriptYet
-                };
-                ui.label(RichText::new(crate::i18n::tr(self.lang, key)).color(FG_DIM).italics());
+                    self.live_partial = (None, Vec::new());
+                    let key = if data.has_transcript {
+                        crate::i18n::T::TranscriptEmpty
+                    } else {
+                        crate::i18n::T::NoTranscriptYet
+                    };
+                    ui.label(RichText::new(crate::i18n::tr(self.lang, key)).color(FG_DIM).italics());
+                }
             }
+            let retranscribing = self.jobs.contains_key(&data.dir) && data.has_transcript;
+            if retranscribing {
+                self.render_live_partial(ui, data);
+                ui.add_space(theme::SPACE_XS);
+                ui.label(
+                    RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::PrevTranscript))
+                        .small()
+                        .color(AMBER),
+                );
+            }
+            if let Some(target) = matches.get(self.find_sel) {
+                if *target >= self.turns_shown {
+                    self.turns_shown = (*target + 60).min(turns.len());
+                }
+            }
+            let total_turns = turns.len();
             let user_name = self.settings.user_name.trim().to_string();
-            for (i, u) in turns.iter().enumerate() {
+            let old_scope = ui.scope(|ui| {
+            if retranscribing {
+                ui.multiply_opacity(0.5);
+            }
+            for (i, u) in turns.iter().enumerate().take(self.turns_shown) {
                 if !find_terms.is_empty() && !matches.contains(&i) {
                     continue;
                 }
@@ -1499,6 +1624,17 @@ impl WettekApp {
                     }
                 });
                 ui.add_space(theme::SPACE_XS);
+            }
+            });
+            let _ = old_scope;
+            if self.turns_shown < total_turns {
+                let last_bottom = turn_rects.last().map(|r| r.bottom()).unwrap_or(0.0);
+                let clip_bottom = ui.clip_rect().bottom();
+                ui.label(RichText::new("…").small().color(FG_DIM));
+                if last_bottom < clip_bottom + 400.0 {
+                    self.turns_shown = (self.turns_shown + 60).min(total_turns);
+                    ui.ctx().request_repaint();
+                }
             }
             self.detail_turn_rects = turn_rects;
         });
@@ -1785,16 +1921,18 @@ impl WettekApp {
                 }
             });
         }
+        let stride = row_stride();
         ScrollArea::vertical()
             .auto_shrink([false, true])
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
-            .show(ui, |ui| {
-
-            let now = crate::humantime::now_local();
-            for session in visible {
-                self.session_row(ui, &session, now);
-            }
-        });
+            .show_rows(ui, stride, visible.len(), |ui, range| {
+                let now = crate::humantime::now_local();
+                for i in range {
+                    if let Some(session) = visible.get(i) {
+                        self.session_row(ui, session, now);
+                    }
+                }
+            });
     }
 
     fn session_row(&mut self, ui: &mut egui::Ui, session: &Session, now: crate::humantime::Now) {
@@ -1960,6 +2098,16 @@ fn spawn_setup_probe() -> std::sync::mpsc::Receiver<(Option<String>, crate::setu
 
 /// Context menu that opens on secondary clicks anywhere in the container,
 /// even over child widgets, without adding any extra (click-stealing) widget.
+/// Uniform session-row stride for ScrollArea::show_rows virtualization:
+/// title line + spacing + meta line + card paddings + inter-card spacing.
+fn row_stride() -> f32 {
+    theme::T_HEADLINE * 1.4
+        + theme::SPACE_XS
+        + theme::T_FOOTNOTE * 1.4
+        + 2.0 * theme::PAD_ROW
+        + theme::SPACE_XS
+}
+
 fn pointer_in_visible(ui: &egui::Ui, rect: egui::Rect) -> bool {
     ui.input(|i| i.pointer.interact_pos().or_else(|| i.pointer.hover_pos()))
         .map(|p| rect.intersect(ui.clip_rect()).contains(p))
