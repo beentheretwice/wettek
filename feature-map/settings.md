@@ -36,7 +36,7 @@ Esc → close window (egui default)
 - Menu: `Language`/`Langue` submenu items `Auto (system)`, `English`, `Français`
 
 ## What Proves It Works
-Editing `Model` → Save → `%APPDATA%/notes/settings.json` contains the new
+Editing `Model` → Save → `%APPDATA%/WettekNotes/settings.json` contains the new
 value on next launch (`vocab_prompt` / `summary_extra` persist the same way);
 with Automatic notes on, stopping a recording produces transcript + summary +
 generated title with zero clicks (verified live: silent test session titled

@@ -32,7 +32,7 @@ pub struct VoiceStore {
 
 pub fn voices_path() -> PathBuf {
     let base = std::env::var("APPDATA").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("."));
-    base.join("notes").join("voices.json")
+    base.join("WettekNotes").join("voices.json")
 }
 
 impl VoiceStore {

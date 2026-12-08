@@ -42,7 +42,7 @@ three model files exist and `find_models_dir` succeeds. A dead install
 worker surfaces as an error (channel-disconnect detection), double-clicks
 are ignored while running.
 
-Downloads are cached in `%LOCALAPPDATA%\notes\cache` (keyed by the
+Downloads are cached in `%LOCALAPPDATA%\WettekNotes\cache` (keyed by the
 versioned URL filename; pip/HF/winget keep their own caches) — a repair or
 reinstall links from the cache instead of re-downloading. Integrity is
 trust-on-first-use: the first official download records its SHA-256 in

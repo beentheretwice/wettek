@@ -184,7 +184,7 @@ pub fn download_complete(got: u64, total: Option<u64>) -> bool {
 /// assets). Only completeness-checked downloads ever enter the cache.
 pub fn cache_dir() -> Option<PathBuf> {
     let base = std::env::var("LOCALAPPDATA").ok().map(PathBuf::from)?;
-    Some(base.join("notes").join("cache"))
+    Some(base.join("WettekNotes").join("cache"))
 }
 
 fn cache_key(url: &str) -> &str {

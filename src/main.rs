@@ -37,7 +37,7 @@ fn main() -> eframe::Result<()> {
     let root = arg_value(&args, "--dir").map(PathBuf::from).unwrap_or_else(|| {
         let base =
             std::env::var("APPDATA").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("."));
-        base.join("notes").join("recordings")
+        base.join("WettekNotes").join("recordings")
     });
     std::fs::create_dir_all(&root).ok();
 
@@ -118,7 +118,7 @@ fn main() -> eframe::Result<()> {
     proc::kill_other_instances("WettekNotes.exe");
     std::thread::sleep(std::time::Duration::from_millis(300));
     eframe::run_native(
-        "Notes",
+        "WettekNotes",
         options,
         Box::new(move |cc| {
             ui_theme::apply(&cc.egui_ctx);

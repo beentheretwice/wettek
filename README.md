@@ -19,13 +19,13 @@ everything the meeting plays goes to `system.opus`.
 cargo run --release            # GUI
 WettekNotes --selftest 8            # headless end-to-end check (records 8 s incl. a pause cycle)
 WettekNotes --list-devices          # show capture/render devices
-WettekNotes --dir D:\rec            # custom recordings root (default: %APPDATA%\notes\recordings)
+WettekNotes --dir D:\rec            # custom recordings root (default: %APPDATA%\WettekNotes\recordings)
 WettekNotes --transcribe recordings/<session>    # transcript.md + transcript.json (Me / Speaker 1..N)
 WettekNotes --summarize recordings/<session>     # summary.md via Kimi for Coding (see Settings)
 ```
 
 Install for the current user — from the app: **••• → Install to Start Menu**
-(same entry uninstalls when installed; user data in `%APPDATA%\notes` is
+(same entry uninstalls when installed; user data in `%APPDATA%\WettekNotes` is
 always kept). Or from a shell after `cargo build --release`:
 
 ```

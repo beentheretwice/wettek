@@ -19,7 +19,7 @@ pub fn layout(local_appdata: &Path, appdata: &Path, start_menu: &Path) -> Layout
     Layout {
         install_exe: install_dir.join("WettekNotes.exe"),
         shortcut: start_menu.join("Programs").join("Notes.lnk"),
-        appdata_root: appdata.join("notes"),
+        appdata_root: appdata.join("WettekNotes"),
         install_dir,
     }
 }
@@ -261,7 +261,7 @@ mod tests {
         let l = test_layout();
         assert!(l.install_exe.ends_with("Programs/WettekNotes/WettekNotes.exe"));
         assert!(l.shortcut.ends_with("Start Menu/Programs/Notes.lnk"));
-        assert!(l.appdata_root.ends_with("Roaming/notes"));
+        assert!(l.appdata_root.ends_with("Roaming/WettekNotes"));
     }
 
     #[test]
