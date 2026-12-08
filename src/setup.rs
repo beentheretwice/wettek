@@ -104,6 +104,10 @@ pub fn winget_install_python(tx: &Sender<SetupEvent>) -> Result<Option<String>> 
         .output()
         .map_err(|e| Error::Device(format!("winget not runnable: {e}")))?;
     if !out.status.success() {
+        let found = find_python();
+        if found.is_some() {
+            return Ok(found);
+        }
         let err = String::from_utf8_lossy(&out.stderr);
         let tail: String = err.lines().rev().take(3).collect::<Vec<_>>().join(" | ");
         return Err(Error::Device(format!("winget install failed: {tail}")));
@@ -155,11 +159,37 @@ fn http_agent() -> ureq::Agent {
         .into()
 }
 
+/// A download counts as complete only when the byte count matches the
+/// announced content-length (a dropped connection can end with a clean FIN).
+pub fn download_complete(got: u64, total: Option<u64>) -> bool {
+    match total {
+        Some(t) => got == t,
+        None => got > 0,
+    }
+}
+
+/// Download with up to 3 attempts (1 s / 3 s backoff) and a per-process
+/// temp name so concurrent instances never clobber each other's partials.
 fn download(agent: &ureq::Agent, url: &str, dest: &Path, name: &str, tx: &Sender<SetupEvent>) -> Result<()> {
-    let part = dest.with_extension("part");
-    download_to(agent, url, &part, name, tx)?;
-    std::fs::rename(&part, dest)?;
-    Ok(())
+    let part = dest.with_extension(format!("{}.part", std::process::id()));
+    let mut last_err = String::new();
+    for attempt in 0..3 {
+        if attempt > 0 {
+            let _ = tx.send(SetupEvent::Step(format!("{name}: retry {attempt}/2")));
+            std::thread::sleep(std::time::Duration::from_secs(if attempt == 1 { 1 } else { 3 }));
+        }
+        match download_to(agent, url, &part, name, tx) {
+            Ok(()) => {
+                std::fs::rename(&part, dest)?;
+                return Ok(());
+            }
+            Err(e) => {
+                last_err = e.to_string();
+                std::fs::remove_file(&part).ok();
+            }
+        }
+    }
+    Err(Error::Device(format!("download {name} failed after 3 attempts: {last_err}")))
 }
 
 fn download_to(agent: &ureq::Agent, url: &str, dest: &Path, name: &str, tx: &Sender<SetupEvent>) -> Result<()> {
@@ -181,7 +211,9 @@ fn download_to(agent: &ureq::Agent, url: &str, dest: &Path, name: &str, tx: &Sen
     let mut got: u64 = 0;
     let mut last_pct: i64 = -1;
     loop {
-        let n = reader.read(&mut buf)?;
+        let n = reader
+            .read(&mut buf)
+            .map_err(|e| Error::Device(format!("download {name} interrupted: {e}")))?;
         if n == 0 {
             break;
         }
@@ -193,6 +225,13 @@ fn download_to(agent: &ureq::Agent, url: &str, dest: &Path, name: &str, tx: &Sen
             last_pct = whole;
             let _ = tx.send(SetupEvent::DownloadPct { name: name.to_string(), pct });
         }
+    }
+    drop(file);
+    if !download_complete(got, total) {
+        return Err(Error::Device(format!(
+            "download {name} incomplete: {got} of {} bytes",
+            total.unwrap_or(0)
+        )));
     }
     let _ = tx.send(SetupEvent::DownloadPct { name: name.to_string(), pct: Some(100) });
     Ok(())
@@ -317,6 +356,7 @@ fn run_setup_inner(plan: SetupPlan, tx: &Sender<SetupEvent>) -> Result<()> {
             let _ = tx.send(SetupEvent::Step("downloading speaker segmentation model".into()));
             let tgz = dir.join("seg.tar.bz2");
             download(&agent, SEG_URL, &tgz, "segmentation", tx)?;
+            std::fs::remove_dir_all(dir.join("sherpa-onnx-pyannote-segmentation-3-0")).ok();
             tar_extract(&tgz, &dir)?;
             let extracted = dir.join("sherpa-onnx-pyannote-segmentation-3-0").join("model.onnx");
             std::fs::rename(&extracted, &seg)?;
@@ -336,6 +376,7 @@ fn run_setup_inner(plan: SetupPlan, tx: &Sender<SetupEvent>) -> Result<()> {
             let nupkg = dir.join("ort.nupkg");
             download(&agent, ORT_URL, &nupkg, "onnxruntime", tx)?;
             let extract = dir.join("ort-pkg");
+            std::fs::remove_dir_all(&extract).ok();
             tar_extract(&nupkg, &extract)?;
             std::fs::copy(extract.join("runtimes").join("win-x64").join("native").join("onnxruntime.dll"), &ort)?;
             std::fs::remove_dir_all(&extract).ok();
@@ -376,6 +417,15 @@ mod tests {
         for u in [SEG_URL, EMB_URL, ORT_URL] {
             assert!(u.starts_with("https://"));
         }
+    }
+
+    #[test]
+    fn completeness_check() {
+        assert!(download_complete(100, Some(100)));
+        assert!(!download_complete(99, Some(100)));
+        assert!(!download_complete(0, Some(100)));
+        assert!(download_complete(5, None));
+        assert!(!download_complete(0, None));
     }
 
     #[test]

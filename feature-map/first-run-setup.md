@@ -41,3 +41,12 @@ line → install → percentage log advances → dialog closes → banner → th
 three model files exist and `find_models_dir` succeeds. A dead install
 worker surfaces as an error (channel-disconnect detection), double-clicks
 are ignored while running.
+
+Corner cases (hardened): a download only counts complete when the byte
+count matches content-length (clean-FIN drops are rejected); every download
+retries up to 3 times with 1 s/3 s backoff and per-process `.part` names
+(concurrent instances never clobber each other); every artifact step is
+idempotent so Retry after a crash resumes only what is missing; stale
+extract dirs are cleaned before re-extraction; winget "already installed"
+falls back to interpreter detection instead of erroring; broken pip is
+recovered via ensurepip.
