@@ -42,6 +42,10 @@ pub struct Settings {
     /// conversation's language.
     #[serde(default)]
     pub summary_language: String,
+    /// Wire format of the LLM endpoint: "openai" (chat/completions) or
+    /// "anthropic" (Messages API).
+    #[serde(default = "default_api_format")]
+    pub llm_api_format: String,
 }
 
 fn default_base_url() -> String {
@@ -50,6 +54,10 @@ fn default_base_url() -> String {
 fn default_model() -> String {
     "kimi-for-coding".into()
 }
+fn default_api_format() -> String {
+    "openai".into()
+}
+
 fn default_language() -> String {
     "auto".into()
 }
@@ -73,6 +81,7 @@ impl Default for Settings {
             user_name: String::new(),
             user_name_pronunciation: String::new(),
             summary_language: String::new(),
+            llm_api_format: default_api_format(),
         }
     }
 }

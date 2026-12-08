@@ -128,8 +128,58 @@ pub fn identity_block(name: &str, pronunciation: &str) -> Option<String> {
     ))
 }
 
+/// Endpoint URL per wire format; tolerant of bases already ending in /v1.
+pub fn endpoint_url(base: &str, format: &str) -> String {
+    let base = base.trim_end_matches('/');
+    if format == "anthropic" {
+        if base.ends_with("/v1") { format!("{base}/messages") } else { format!("{base}/v1/messages") }
+    } else if base.ends_with("/v1") {
+        format!("{base}/chat/completions")
+    } else {
+        format!("{base}/v1/chat/completions")
+    }
+}
+
+/// Anthropic Messages API request body (system is a top-level field).
+pub fn anthropic_payload(model: &str, system: &str, user: &str) -> serde_json::Value {
+    serde_json::json!({
+        "model": model,
+        "max_tokens": 4096,
+        "system": system,
+        "messages": [{"role": "user", "content": user}],
+    })
+}
+
+#[derive(Debug, Deserialize)]
+struct AnthropicResponse {
+    content: Vec<AnthropicBlock>,
+}
+#[derive(Debug, Deserialize)]
+struct AnthropicBlock {
+    #[serde(rename = "type")]
+    kind: String,
+    text: Option<String>,
+}
+
+/// Extract the assistant text from a Messages API response body.
+pub fn parse_anthropic_response(body: &str) -> Result<String> {
+    let parsed: AnthropicResponse = serde_json::from_str(body)
+        .map_err(|e| Error::Device(format!("anthropic response parse: {e}; body: {}", &body[..body.len().min(200)])))?;
+    let text: String = parsed
+        .content
+        .iter()
+        .filter(|b| b.kind == "text")
+        .filter_map(|b| b.text.clone())
+        .collect::<Vec<_>>()
+        .join("");
+    if text.trim().is_empty() {
+        return Err(Error::Device("anthropic response had no text content".into()));
+    }
+    Ok(text)
+}
+
 fn call_llm(settings: &Settings, api_key: &str, user: &str) -> Result<String> {
-    let url = format!("{}/chat/completions", settings.llm_base_url.trim_end_matches('/'));
+    let url = endpoint_url(&settings.llm_base_url, &settings.llm_api_format);
 
     let mut system = SYSTEM_PROMPT.to_string();
     if let Some(block) = identity_block(&settings.user_name, &settings.user_name_pronunciation) {
@@ -146,21 +196,30 @@ fn call_llm(settings: &Settings, api_key: &str, user: &str) -> Result<String> {
         system.push_str(&format!("
 Additional instructions: {}", settings.summary_extra.trim()));
     }
-    let payload = serde_json::json!({
-        "model": settings.llm_model,
-        "messages": [
-            {"role": "system", "content": system},
-            {"role": "user", "content": user},
-        ],
-    });
+    let anthropic = settings.llm_api_format == "anthropic";
+    let payload = if anthropic {
+        anthropic_payload(&settings.llm_model, &system, user)
+    } else {
+        serde_json::json!({
+            "model": settings.llm_model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+        })
+    };
     let config = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(180)))
         .http_status_as_error(false)
         .build();
     let agent: ureq::Agent = config.into();
-    let mut resp = agent
-        .post(&url)
-        .header("Authorization", &format!("Bearer {api_key}"))
+    let mut req = agent.post(&url);
+    req = if anthropic {
+        req.header("x-api-key", api_key).header("anthropic-version", "2023-06-01")
+    } else {
+        req.header("Authorization", &format!("Bearer {api_key}"))
+    };
+    let mut resp = req
         .send_json(&payload)
         .map_err(|e| Error::Device(format!("LLM request failed: {e}")))?;
     let status = resp.status().as_u16();
@@ -172,7 +231,11 @@ Additional instructions: {}", settings.summary_extra.trim()));
         let snippet: String = body.chars().take(300).collect();
         return Err(Error::Device(format!("LLM HTTP {status}: {snippet}")));
     }
-    parse_chat_response(&body)
+    if anthropic {
+        parse_anthropic_response(&body)
+    } else {
+        parse_chat_response(&body)
+    }
 }
 
 /// Summarize one session: reads transcript.md, writes summary.md next to it.
@@ -226,6 +289,32 @@ mod tests {
         assert_eq!(parse_chat_response(body).unwrap(), "Overview: Hi.");
         assert!(parse_chat_response(r#"{"choices":[]}"#).is_err());
         assert!(parse_chat_response("not json").is_err());
+    }
+
+    #[test]
+    fn endpoint_urls() {
+        assert_eq!(endpoint_url("https://api.anthropic.com", "anthropic"), "https://api.anthropic.com/v1/messages");
+        assert_eq!(endpoint_url("https://api.anthropic.com/v1/", "anthropic"), "https://api.anthropic.com/v1/messages");
+        assert_eq!(endpoint_url("https://api.kimi.com/coding/v1", "openai"), "https://api.kimi.com/coding/v1/chat/completions");
+        assert_eq!(endpoint_url("http://localhost:11434", "openai"), "http://localhost:11434/v1/chat/completions");
+    }
+
+    #[test]
+    fn anthropic_payload_shape() {
+        let p = anthropic_payload("claude-sonnet-4-5", "sys", "usr");
+        assert_eq!(p["model"], "claude-sonnet-4-5");
+        assert_eq!(p["system"], "sys");
+        assert_eq!(p["max_tokens"], 4096);
+        assert_eq!(p["messages"][0]["role"], "user");
+        assert!(p.get("messages").unwrap().as_array().unwrap().iter().all(|m| m["role"] != "system"));
+    }
+
+    #[test]
+    fn parses_anthropic_shape() {
+        let body = "{\"id\":\"msg_1\",\"content\":[{\"type\":\"text\",\"text\":\"TITLE: X\"},{\"type\":\"text\",\"text\":\"\\n\\nBody\"}]}";
+        assert_eq!(parse_anthropic_response(body).unwrap(), "TITLE: X\n\nBody");
+        assert!(parse_anthropic_response(r#"{"content":[]}"#).is_err());
+        assert!(parse_anthropic_response("not json").is_err());
     }
 
     #[test]

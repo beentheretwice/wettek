@@ -7,13 +7,18 @@ four sections with a sticky Save button:
   whisper name bias)
 - **Transcription**: `Transcription vocabulary` (multiline whisper bias;
   overrides vocab.txt files when non-empty)
-- **Summaries (OpenAI-compatible LLM)**: `Base URL`, `Model`, `API key`
+- **Summaries**: `API format` combo (`OpenAI-compatible` = chat/completions +
+  Bearer; `Anthropic (Messages API)` = /v1/messages + x-api-key +
+  anthropic-version, system as top-level field), `Base URL`, `Model`, `API key`
   (masked), `Max transcript chars`, `Summary language` (empty = follow the
   conversation; set = force, incl. the generated title), `Extra summary
   instructions` (multiline), checkbox `Automatic notes: transcribe +
   summarize new recordings`
 - **App**: `Language` combo (Auto (system) / English / Français; saves
   immediately, same setting as the "•••" → Language submenu)
+
+Modal body scrolls with `max_height = screen height − 220` (logical), sticky
+Save below; section headers `You`/`Transcription`/`Summaries`/`App`.
 
 ## Keyboard Shortcuts
 Esc → close window (egui default)

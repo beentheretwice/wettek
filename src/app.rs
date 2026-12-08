@@ -1411,7 +1411,7 @@ impl eframe::App for WettekApp {
                         ui.set_width(380.0);
                         let lang = self.lang;
                         egui::ScrollArea::vertical()
-                            .max_height(500.0)
+                            .max_height((ui.ctx().content_rect().height() - 220.0).max(280.0))
                             .auto_shrink([false, true])
                             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
                             .show(ui, |ui| {
@@ -1436,6 +1436,24 @@ impl eframe::App for WettekApp {
                                 );
 
                                 settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
+                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::ApiFormatLabel));
+                                let cur_fmt = self.settings.llm_api_format.clone();
+                                egui::ComboBox::from_id_salt("settings-api-format")
+                                    .selected_text(if cur_fmt == "anthropic" {
+                                        "Anthropic (Messages API)"
+                                    } else {
+                                        "OpenAI-compatible"
+                                    })
+                                    .show_ui(ui, |ui| {
+                                        for (code, label) in [
+                                            ("openai", "OpenAI-compatible"),
+                                            ("anthropic", "Anthropic (Messages API)"),
+                                        ] {
+                                            if ui.selectable_label(cur_fmt == code, label).clicked() {
+                                                self.settings.llm_api_format = code.to_string();
+                                            }
+                                        }
+                                    });
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::BaseUrl));
                                 ui.add(egui::TextEdit::singleline(&mut self.settings.llm_base_url).desired_width(f32::INFINITY));
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::Model));
