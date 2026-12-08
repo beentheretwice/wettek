@@ -6,6 +6,8 @@ mod app;
 mod audio;
 mod diarize;
 mod motion;
+mod humantime;
+mod i18n;
 mod install;
 mod proc;
 mod error;

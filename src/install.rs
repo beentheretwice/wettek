@@ -36,10 +36,10 @@ pub enum Status {
     Installed { running_from_install: bool },
 }
 
-pub fn menu_label(status: Status) -> &'static str {
+pub fn entry_key(status: Status) -> crate::i18n::T {
     match status {
-        Status::NotInstalled => "Install to Start Menu",
-        Status::Installed { .. } => "Uninstall wettek",
+        Status::NotInstalled => crate::i18n::T::InstallEntry,
+        Status::Installed { .. } => crate::i18n::T::UninstallEntry,
     }
 }
 
@@ -134,8 +134,14 @@ pub fn status(l: &Layout, d: &Detected) -> Status {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutcomeKind {
+    Installed,
+    Uninstalled,
+}
+
 pub struct Outcome {
-    pub message: String,
+    pub kind: OutcomeKind,
     pub quit: bool,
 }
 
@@ -144,11 +150,11 @@ pub fn run(steps: Vec<Step>) -> Result<Outcome> {
     for step in &steps {
         exec_step(step, &mut quit)?;
     }
-    let message = match steps.first() {
-        Some(Step::CopyExe { .. }) => "installed — wettek is in the Start Menu".to_string(),
-        _ => "uninstalled — Start Menu shortcut and program files removed".to_string(),
+    let kind = match steps.first() {
+        Some(Step::CopyExe { .. }) => OutcomeKind::Installed,
+        _ => OutcomeKind::Uninstalled,
     };
-    Ok(Outcome { message, quit })
+    Ok(Outcome { kind, quit })
 }
 
 #[cfg(windows)]
@@ -259,15 +265,15 @@ mod tests {
     }
 
     #[test]
-    fn label_flips_with_status() {
-        assert_eq!(menu_label(Status::NotInstalled), "Install to Start Menu");
+    fn entry_key_flips_with_status() {
+        assert_eq!(entry_key(Status::NotInstalled), crate::i18n::T::InstallEntry);
         assert_eq!(
-            menu_label(Status::Installed { running_from_install: true }),
-            "Uninstall wettek"
+            entry_key(Status::Installed { running_from_install: true }),
+            crate::i18n::T::UninstallEntry
         );
         assert_eq!(
-            menu_label(Status::Installed { running_from_install: false }),
-            "Uninstall wettek"
+            entry_key(Status::Installed { running_from_install: false }),
+            crate::i18n::T::UninstallEntry
         );
     }
 

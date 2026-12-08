@@ -3,6 +3,10 @@
 Contract between code and verification: `verify-cli drive --uia-name` selectors
 come from these files. Update in the same commit as the feature; delete with it.
 
+Selectors are documented in English. The UI is localized (auto OS detection +
+••• → Language / Langue): force English before selector verification, or map
+labels via `src/i18n.rs` (`tr()` table) for the active language.
+
 | File | Feature | Reachable via | Proven by |
 |---|---|---|---|
 | [record.md](record.md) | Two-track recording (mic + system) | List view, "Start recording" | mic.opus + system.opus + meta.json in a new session dir |

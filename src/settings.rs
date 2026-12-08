@@ -19,6 +19,9 @@ pub struct Settings {
     pub llm_api_key_file: String,
     #[serde(default = "default_max_chars")]
     pub summary_max_chars: usize,
+    /// "auto" (OS UI language) | "en" | "fr"
+    #[serde(default = "default_language")]
+    pub language: String,
 }
 
 fn default_base_url() -> String {
@@ -27,6 +30,10 @@ fn default_base_url() -> String {
 fn default_model() -> String {
     "kimi-for-coding".into()
 }
+fn default_language() -> String {
+    "auto".into()
+}
+
 fn default_max_chars() -> usize {
     120_000
 }
@@ -39,6 +46,7 @@ impl Default for Settings {
             llm_api_key: String::new(),
             llm_api_key_file: String::new(),
             summary_max_chars: default_max_chars(),
+            language: default_language(),
         }
     }
 }
