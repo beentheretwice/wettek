@@ -1331,7 +1331,6 @@ impl WettekApp {
             let mut cite_clicked: Option<usize> = None;
             if let Some(summary) = &data.summary {
                 let summary_text = summary.clone();
-                let (before, after) = crate::tasks::split_around_action_items(&summary_text);
                 let card = egui::Frame::group(ui.style())
                     .fill(BG_CARD)
                     .corner_radius(theme::R_CARD)
@@ -2027,18 +2026,14 @@ fn collapse_header(ui: &mut egui::Ui, id: &str, label: &str, tip: &str) -> bool 
             ]
         };
         ui.painter().add(egui::Shape::convex_polygon(points, FG_DIM, egui::Stroke::NONE));
-        ui.label(RichText::new(label).size(theme::T_BODY).strong());
-        let rest = ui.available_width();
-        if rest > 0.0 {
-            ui.allocate_exact_size(egui::vec2(rest, 1.0), egui::Sense::hover());
-        }
+        ui.add(egui::Label::new(RichText::new(label).size(theme::T_BODY).strong()).selectable(false));
     });
-    if inner
-        .response
-        .interact(egui::Sense::click())
-        .on_hover_text(tip)
-        .clicked()
-    {
+    let hovered = pointer_in_visible(ui, inner.response.rect);
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    inner.response.clone().on_hover_text(tip);
+    if hovered && ui.input(|i| i.pointer.primary_clicked()) {
         open = !open;
         ui.ctx().data_mut(|d| d.insert_persisted(eid, open));
     }
