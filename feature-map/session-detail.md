@@ -2,7 +2,8 @@
 
 ## User Path
 List view → row `view` → detail screen: header (`< Recordings`, actions),
-title, subtitle (date · duration · devices), summary card, transcript turns
+title (relative date when untitled), subtitle (relative date · humanized
+duration · devices), summary card, transcript turns
 (timestamp, colored speaker, text). Right-click transcript line → copy menu.
 
 ## Keyboard Shortcuts

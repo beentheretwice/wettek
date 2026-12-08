@@ -318,7 +318,7 @@ impl WettekApp {
             self.sum_status.remove(&dir);
             match result {
                 Ok(_) => {
-
+                    self.sessions = crate::session::scan_sessions(&self.root);
                     if matches!(&self.view, View::Detail(d) if d.dir == dir) {
                         self.open_detail(dir.clone());
                     }
@@ -368,9 +368,18 @@ impl WettekApp {
         while let Ok((dir, result)) = self.transcribe_done_rx.try_recv() {
             self.jobs.remove(&dir);
             match result {
-                Ok(_) => {}
+                Ok(_) => {
+                    if self.settings.auto_summarize {
+                        self.start_summarize(dir.clone());
+                    }
+                }
                 Err(e) if e.contains("cancelled") => {}
-                Err(e) => self.banner = Some(format!("transcription failed: {e}")),
+                Err(e) => {
+                    self.banner = Some(format!(
+                        "{}: {e}",
+                        crate::i18n::tr(self.lang, crate::i18n::T::TranscribeFailed)
+                    ))
+                }
             }
             self.pump_queue();
         }
@@ -1378,6 +1387,12 @@ impl eframe::App for WettekApp {
                         ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::MaxChars)).small().color(FG_DIM));
                         ui.add(egui::DragValue::new(&mut self.settings.summary_max_chars).range(10_000..=1_000_000));
                         ui.add_space(8.0);
+                        ui.add_space(4.0);
+                        ui.checkbox(
+                            &mut self.settings.auto_summarize,
+                            crate::i18n::tr(self.lang, crate::i18n::T::SettingsAutoSummarize),
+                        );
+                        ui.add_space(4.0);
                         if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::Save)).clicked() {
                             match self.settings.save() {
                                 Ok(()) => {

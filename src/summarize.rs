@@ -20,7 +20,9 @@ are none)\n\
 ## Decisions\n(bullets, or \"none\")\n\
 Rules: be factual, no filler, keep the language of the transcript, attribute \
 statements to the speaker labels given (Me, Speaker 1, …). Never invent \
-content that is not in the transcript.";
+content that is not in the transcript. Before the summary, output the first \
+line as \"TITLE: <short meeting title, max 8 words, in the transcript's \
+language>\", then one blank line, then the summary sections.";
 
 /// Truncate a transcript for the context window, keeping head and tail
 /// (openings set context; endings carry action items).
@@ -56,6 +58,31 @@ struct Choice {
 #[derive(Debug, Deserialize)]
 struct Message {
     content: String,
+}
+
+/// Split "TITLE: ..." first line from the model output; the rest is the
+/// summary body. Titles are unquoted and capped at 80 chars.
+pub fn split_title_summary(raw: &str) -> (Option<String>, String) {
+    let trimmed = raw.trim();
+    let Some((first, rest)) = trimmed.split_once('\n') else {
+        return (None, trimmed.to_string());
+    };
+    let Some(title_raw) = first.trim().strip_prefix("TITLE:") else {
+        return (None, trimmed.to_string());
+    };
+    let title: String = title_raw.trim().trim_matches('"').trim().chars().take(80).collect();
+    let body = rest.trim().to_string();
+    if title.is_empty() { (None, body) } else { (Some(title), body) }
+}
+
+/// Persist a generated title into the session's meta.json (atomic).
+pub fn set_session_title(dir: &Path, title: &str) -> Result<()> {
+    let meta_path = dir.join("meta.json");
+    let raw = fs::read_to_string(&meta_path)?;
+    let mut meta: crate::session::SessionMeta = serde_json::from_str(&raw)
+        .map_err(|e| Error::Device(format!("meta.json parse: {e}")))?;
+    meta.title = Some(title.to_string());
+    crate::session::write_meta(dir, &meta)
 }
 
 /// Extract the assistant text from a chat/completions response body.
@@ -118,9 +145,16 @@ pub fn summarize_session(dir: &Path, settings: &Settings, log: &mut dyn FnMut(St
         .unwrap_or_default();
     let user = build_user_prompt(&title, &truncate_transcript(&transcript, settings.summary_max_chars));
     log(format!("summarizing with {} …", settings.llm_model));
-    let summary = call_llm(settings, &api_key, &user)?;
+    let raw = call_llm(settings, &api_key, &user)?;
+    let (title, summary) = split_title_summary(&raw);
     let out = dir.join("summary.md");
     fs::write(&out, &summary)?;
+    if let Some(t) = &title {
+        match set_session_title(dir, t) {
+            Ok(()) => log(format!("titled: {t}")),
+            Err(e) => log(format!("title not saved: {e}")),
+        }
+    }
     log(format!("wrote {}", out.display()));
     Ok(out)
 }
@@ -147,6 +181,31 @@ mod tests {
         assert_eq!(parse_chat_response(body).unwrap(), "Overview: Hi.");
         assert!(parse_chat_response(r#"{"choices":[]}"#).is_err());
         assert!(parse_chat_response("not json").is_err());
+    }
+
+    #[test]
+    fn splits_title_line() {
+        let raw = ["TITLE: Weekly sync recap", "", "## Overview", "All good."].join("\n");
+        let (t, body) = split_title_summary(&raw);
+        assert_eq!(t.as_deref(), Some("Weekly sync recap"));
+        assert_eq!(body, ["## Overview", "All good."].join("\n"));
+    }
+
+    #[test]
+    fn split_without_marker_keeps_everything() {
+        let raw = ["## Overview", "No title here."].join("\n");
+        let (t, body) = split_title_summary(&raw);
+        assert_eq!(t, None);
+        assert_eq!(body, raw);
+    }
+
+    #[test]
+    fn split_strips_quotes_and_empty() {
+        let (t, _) = split_title_summary(&["TITLE: \"Quoted title\"", "", "Body"].join("\n"));
+        assert_eq!(t.as_deref(), Some("Quoted title"));
+        let (t2, body2) = split_title_summary(&["TITLE:", "", "Body"].join("\n"));
+        assert_eq!(t2, None);
+        assert_eq!(body2, "Body");
     }
 
     #[test]

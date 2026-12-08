@@ -10,7 +10,11 @@ row actions: `view`, context menu (right-click) → "Open folder" / "Copy folder
 ## Deterministic Selectors / Accessibility Labels
 - ControlType `Edit` (no UIA name; hint "search titles or \"term + term\" (Ctrl+F)") — sole TextEdit in the list view
 - UIA name: `transcribed` / `summarized` / `imported` / `clear` — filter chips
-- UIA name: `view` — opens detail; row title label = session title/date
+- UIA name: `view` — opens detail; row title label = session title, or the
+  relative date for untitled sessions (`Today 15:03` / `Friday 15:31` /
+  `04 Dec 15:31`, localized; `src/humantime.rs`); titled rows carry a
+  relative-date prefix in the meta line; durations are humanized (`32 s`,
+  `49 min`, `1 h 5 min`)
 - UIA name: `transcribe` — visible only when no transcript and no job
 
 ## What Proves It Works

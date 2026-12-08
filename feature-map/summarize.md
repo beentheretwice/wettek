@@ -3,7 +3,11 @@
 ## User Path
 Detail view (transcript exists) → `summarize` → status `summarizing…` →
 summary card renders (Overview / Key Takeaways / Action Items / Decisions).
-Or `wettek --summarize <session-dir>`.
+Or `wettek --summarize <session-dir>`. Summarizing also generates a session
+title (model outputs a `TITLE:` line, parsed by `split_title_summary`) that
+is persisted into `meta.json` and shown in list + detail; with Settings →
+"Auto-summarize after transcription" enabled, transcription completion
+triggers summarize automatically.
 
 ## Keyboard Shortcuts
 None.
@@ -16,4 +20,7 @@ None.
 ## What Proves It Works
 `summarize` on a session lacking `summary.md` writes the file via the
 configured LLM (default Kimi for Coding) and the card appears without restart;
-errors surface in the banner (≤120 chars, full text on hover).
+untitled sessions gain a `title` in `meta.json` (list shows it with a
+relative-date prefix in the meta line); with auto-summarize on, a finished
+transcription job starts summarizing without user action; errors surface in
+the banner (≤120 chars, full text on hover).

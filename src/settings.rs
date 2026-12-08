@@ -22,6 +22,8 @@ pub struct Settings {
     /// "auto" (OS UI language) | "en" | "fr"
     #[serde(default = "default_language")]
     pub language: String,
+    #[serde(default)]
+    pub auto_summarize: bool,
 }
 
 fn default_base_url() -> String {
@@ -47,6 +49,7 @@ impl Default for Settings {
             llm_api_key_file: String::new(),
             summary_max_chars: default_max_chars(),
             language: default_language(),
+            auto_summarize: false,
         }
     }
 }
