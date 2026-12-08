@@ -14,7 +14,10 @@ tasks.json; done text dims), transcript turns
 - Toolbar (single row, wraps only below min width): `< Back`/`< Retour`,
   `summarize`/`résumer` (or `re-summarize`), `copy`/`copier` (hover: full
   transcript tooltip), `folder`/`dossier` (hover: open-recordings tooltip), `delete`/`supprimer`
-(same confirm dialog as the list rows)
+(same confirm dialog as the list rows), `transcribe`/`re-transcribe`;
+`summarize` shows whenever a summary or transcript exists; an existing but
+empty transcript shows "transcript is empty — no speech detected" instead of
+the no-transcript hint
 - Context menu on transcript turns and the summary card (right-click;
   rows opt into `Sense::click` via `ui.interact` — hover-only responses
   never fire secondary clicks): `Copy line`/`Copier la ligne`,

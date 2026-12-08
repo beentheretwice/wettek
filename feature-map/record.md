@@ -9,9 +9,9 @@ expiry stops the recording (Automatic notes then chains transcribe +
 summarize) and shows a green "stopped automatically after silence" banner.
 Paused recordings never auto-stop.
 
-The record card is collapsible ("Recording"/"Enregistrement" header,
-`CollapsingHeader`, expanded by default, state persisted; while recording the
-controls always render).
+The record card is collapsible ("Recording"/"Enregistrement" header row with
+a painter-drawn triangle, whole row clickable, state persisted; expanded by
+default; while recording the controls always render).
 
 ## User Path
 Launch `notes` → List view → "Start recording" → speak/play audio →

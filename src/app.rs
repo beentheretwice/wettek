@@ -54,6 +54,7 @@ struct DetailData {
     summary: Option<String>,
     utterances: Vec<Utterance>,
     tasks: Vec<crate::tasks::TaskItem>,
+    has_transcript: bool,
 }
 
 pub struct WettekApp {
@@ -231,6 +232,7 @@ impl WettekApp {
             })
             .unwrap_or_default();
         let tasks = crate::tasks::for_session(&dir);
+        let has_transcript = dir.join("transcript.md").is_file();
         self.view = View::Detail(Box::new(DetailData {
             dir,
             title,
@@ -238,6 +240,7 @@ impl WettekApp {
             summary,
             utterances,
             tasks,
+            has_transcript,
         }));
     }
 
@@ -770,29 +773,29 @@ impl WettekApp {
     fn idle_controls(&mut self, ui: &mut egui::Ui) {
         let no_devices = self.mics.is_empty() && self.systems.is_empty();
 
-        egui::Grid::new("devices").num_columns(2).spacing([8.0, 8.0]).show(ui, |ui| {
-            egui::CollapsingHeader::new(crate::i18n::tr(self.lang, crate::i18n::T::RecordingSection))
-                .id_salt("record-panel")
-                .default_open(true)
-                .show(ui, |ui| {
-                    device_picker(ui, crate::i18n::tr(self.lang, crate::i18n::T::Microphone), &self.mics, &mut self.sel_mic, self.lang);
-                    device_picker(ui, crate::i18n::tr(self.lang, crate::i18n::T::SystemAudio), &self.systems, &mut self.sel_sys, self.lang);
-                    ui.add_space(theme::SPACE_XS);
-                    let btn = egui::Button::new(
-                        RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::StartRecording))
-                            .size(theme::T_HEADLINE)
-                            .color(RED),
-                    )
-                    .corner_radius(8.0)
-                    .min_size(Vec2::new(ui.available_width(), theme::BTN_H_LG));
-                    if ui.add_enabled(!no_devices, btn).clicked() {
-                        self.start_recording();
-                    }
-                    if no_devices {
-                        ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::LookingForDevices)).small().color(FG_DIM));
-                    }
-                });
-        });
+        let open = collapse_header(ui, "record-panel", crate::i18n::tr(self.lang, crate::i18n::T::RecordingSection));
+        if open {
+            egui::Grid::new("devices").num_columns(2).spacing([8.0, 8.0]).show(ui, |ui| {
+                device_picker(ui, crate::i18n::tr(self.lang, crate::i18n::T::Microphone), &self.mics, &mut self.sel_mic, self.lang);
+                ui.end_row();
+                device_picker(ui, crate::i18n::tr(self.lang, crate::i18n::T::SystemAudio), &self.systems, &mut self.sel_sys, self.lang);
+                ui.end_row();
+            });
+            ui.add_space(theme::SPACE_XS);
+            let btn = egui::Button::new(
+                RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::StartRecording))
+                    .size(theme::T_HEADLINE)
+                    .color(RED),
+            )
+            .corner_radius(8.0)
+            .min_size(Vec2::new(ui.available_width(), theme::BTN_H_LG));
+            if ui.add_enabled(!no_devices, btn).clicked() {
+                self.start_recording();
+            }
+            if no_devices {
+                ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::LookingForDevices)).small().color(FG_DIM));
+            }
+        }
     }
 
     fn recording_controls(&mut self, ui: &mut egui::Ui, paused: bool) {
@@ -987,6 +990,22 @@ impl WettekApp {
                 {
                     open_path(&data.dir);
                 }
+                {
+                    let key = if data.has_transcript {
+                        crate::i18n::T::Retranscribe
+                    } else {
+                        crate::i18n::T::Transcribe
+                    };
+                    if ui
+                        .add(
+                            egui::Button::new(crate::i18n::tr(self.lang, key))
+                                .min_size(egui::Vec2::new(0.0, theme::BTN_H)),
+                        )
+                        .clicked()
+                    {
+                        self.start_transcribe(data.dir.clone());
+                    }
+                }
                 if ui
                     .add(
                         egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::Delete))
@@ -1009,7 +1028,7 @@ impl WettekApp {
                     ui.ctx().copy_text(format_transcript(data));
                     self.copied_at = Some(std::time::Instant::now());
                 }
-                if !data.utterances.is_empty() {
+                if data.summary.is_some() || !data.utterances.is_empty() {
                     if let Some(status) = self.sum_status.get(&data.dir) {
                         ui.label(RichText::new(status).small().color(AMBER));
                     } else {
@@ -1141,11 +1160,12 @@ impl WettekApp {
                 ui.add_space(12.0);
             }
             if data.utterances.is_empty() {
-                ui.label(
-                    RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::NoTranscriptYet))
-                        .color(FG_DIM)
-                        .italics(),
-                );
+                let key = if data.has_transcript {
+                    crate::i18n::T::TranscriptEmpty
+                } else {
+                    crate::i18n::T::NoTranscriptYet
+                };
+                ui.label(RichText::new(crate::i18n::tr(self.lang, key)).color(FG_DIM).italics());
             }
             for (i, u) in turns.iter().enumerate() {
                 if !find_terms.is_empty() && !matches.contains(&i) {
@@ -1666,6 +1686,38 @@ fn setup_msg_text(lang: crate::i18n::Lang, msg: &crate::setup::SetupMsg) -> Stri
     }
 }
 
+/// Full-width collapsible section header: painter-drawn triangle (no font
+/// glyph) + label, whole row clickable, state persisted.
+fn collapse_header(ui: &mut egui::Ui, id: &str, label: &str) -> bool {
+    let eid = egui::Id::new(id);
+    let mut open = ui.ctx().data_mut(|d| d.get_persisted::<bool>(eid)).unwrap_or(true);
+    let inner = ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(theme::SPACE_MD, theme::SPACE_MD), egui::Sense::hover());
+        let c = rect.center();
+        let r = 4.5;
+        let points = if open {
+            vec![
+                egui::pos2(c.x - r, c.y - r / 2.0),
+                egui::pos2(c.x + r, c.y - r / 2.0),
+                egui::pos2(c.x, c.y + r / 2.0),
+            ]
+        } else {
+            vec![
+                egui::pos2(c.x - r / 2.0, c.y - r),
+                egui::pos2(c.x - r / 2.0, c.y + r),
+                egui::pos2(c.x + r / 2.0, c.y),
+            ]
+        };
+        ui.painter().add(egui::Shape::convex_polygon(points, FG_DIM, egui::Stroke::NONE));
+        ui.label(RichText::new(label).size(theme::T_BODY).strong());
+    });
+    if inner.response.interact(egui::Sense::click()).clicked() {
+        open = !open;
+        ui.ctx().data_mut(|d| d.insert_persisted(eid, open));
+    }
+    open
+}
+
 fn menu_spacing(ui: &mut egui::Ui) {
     ui.spacing_mut().button_padding = egui::vec2(theme::SPACE_MD, theme::SPACE_XS);
     ui.spacing_mut().item_spacing.y = theme::SPACE_XXS;
@@ -1833,12 +1885,12 @@ impl eframe::App for WettekApp {
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal_wrapped(|ui| {
-                            if ui.button("×").clicked() {
-                                self.banner = None;
-                            }
                             let resp = ui.label(RichText::new(shown).color(fg));
                             if clipped {
                                 resp.on_hover_text(msg);
+                            }
+                            if ui.button("×").clicked() {
+                                self.banner = None;
                             }
                         });
                     });
