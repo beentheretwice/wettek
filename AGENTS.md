@@ -97,8 +97,10 @@ file, and the `rust-win-audio` skill — not in code comments.
 - Windows-only for now: gate platform code with `cfg(windows)` rather than
   pretending to be portable.
 - Public pushes to GitHub go through an orphan snapshot branch (single
-  squashed commit from sanitized master) — never push local master directly:
-  pre-sanitization history contains house/employer terms and real transcript
-  fragments. Audit before every snapshot: no keys (runtime reads
+  squashed commit from sanitized master) — never push local master directly.
+  Repo git identity is `beentheretwice` + GitHub noreply (repo-local config;
+  do not revert to a personal email — GitHub attributes commits by email).
+  Never push master directly: pre-sanitization history contains
+  house/employer terms and real transcript fragments. Audit before every snapshot: no keys (runtime reads
   `~/.pi/agent/auth.json`), no real meeting content in fixtures, no ASR
   vocab files (both are personal, untracked).
