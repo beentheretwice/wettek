@@ -1290,10 +1290,21 @@ impl WettekApp {
                 ui.set_width(ui.available_width());
                 ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Tasks)).size(theme::T_HEADLINE).strong());
                 for dir in dirs {
-                    let name = dir
-                        .file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_default();
+                    let name = self
+                        .sessions
+                        .iter()
+                        .find(|x| x.dir == dir)
+                        .map(|x| {
+                            x.meta
+                                .as_ref()
+                                .and_then(|m| m.title.clone())
+                                .unwrap_or_else(|| pretty_name(&x.name))
+                        })
+                        .map(|t| crate::humantime::relative_title(self.lang, &t, crate::humantime::now_local()))
+                        .unwrap_or_else(|| {
+                            dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+                        });
+                    let name: String = name.chars().take(36).collect();
                     let Some(job) = self.jobs.get(&dir) else { continue };
                     let (frac, paused, queued) = match &job.state {
                         JobState::Queued => (None, false, true),

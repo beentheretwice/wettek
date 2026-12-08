@@ -9,7 +9,7 @@ None.
 
 ## Deterministic Selectors / Accessibility Labels
 - UIA name: `transcribe` (row action), `pause` / `resume` / `cancel` (job row)
-- Progress bar (no UIA name; identified by job row label = session dir name)
+- Progress bar (no UIA name; job row label = the session friendly title, relative-dated and truncated to 36 chars, falling back to the dir name)
 - Percent label, e.g. `47%`
 
 ## What Proves It Works
