@@ -1,7 +1,7 @@
 # Feature: library-list
 
 ## User Path
-Launch `notes` → List view → search field + chips above "Previous recordings";
+Launch `WettekNotes` → List view → "Note list"/"Liste des notes" header, search field + filter chips on one row;
 row actions: `view`, context menu (right-click) → "Open folder" / "Copy folder path".
 
 ## Keyboard Shortcuts
@@ -20,7 +20,9 @@ row actions: `view`, context menu (right-click) → "Open folder" / "Copy folder
   relative date for untitled sessions (`Today 15:03` / `Friday 15:31` /
   `04 Dec 15:31`, localized; `src/humantime.rs`); titled rows carry a
   relative-date prefix in the meta line; durations are humanized (`32 s`,
-  `49 min`, `1 h 5 min`)
+  `49 min`, `1 h 5 min`); size shows a single total with the per-track
+  breakdown in its hover tooltip; task counts render as filled pills
+  (accent = open items, green = all done)
 - UIA name: `transcribe` — visible only when no transcript and no job
 
 ## What Proves It Works

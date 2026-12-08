@@ -9,12 +9,12 @@ expiry stops the recording (Automatic notes then chains transcribe +
 summarize) and shows a green "stopped automatically after silence" banner.
 Paused recordings never auto-stop.
 
-The record card is collapsible ("Recording"/"Enregistrement" header row with
+The record card is collapsible ("Note taking"/"Prise de note" header row with
 a painter-drawn triangle, whole row clickable, state persisted; expanded by
 default; while recording the controls always render).
 
 ## User Path
-Launch `notes` → List view → "Start recording" → speak/play audio →
+Launch `WettekNotes` → List view → "Start" → speak/play audio →
 "Pause (Space)" / "Resume" → "Stop". Or `WettekNotes --selftest 8` headless.
 
 ## Keyboard Shortcuts
@@ -22,7 +22,7 @@ Launch `notes` → List view → "Start recording" → speak/play audio →
 - Space → pause/resume while recording
 
 ## Deterministic Selectors / Accessibility Labels
-- UIA name: `Start recording` (process `notes`)
+- UIA name: `Start`/`Démarrer` (process `notes`)
 - UIA name: `Pause (Space)` / `Resume (Space)` (recording state)
 - UIA name: `Stop`
 - UIA name: `REC` / `PAUSED` chip; painted dot (no text)

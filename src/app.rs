@@ -776,7 +776,12 @@ impl WettekApp {
     fn idle_controls(&mut self, ui: &mut egui::Ui) {
         let no_devices = self.mics.is_empty() && self.systems.is_empty();
 
-        let open = collapse_header(ui, "record-panel", crate::i18n::tr(self.lang, crate::i18n::T::RecordingSection));
+        let open = collapse_header(
+            ui,
+            "record-panel",
+            crate::i18n::tr(self.lang, crate::i18n::T::RecordingSection),
+            crate::i18n::tr(self.lang, crate::i18n::T::TipCollapse),
+        );
         if open {
             egui::Grid::new("devices").num_columns(2).spacing([8.0, 8.0]).show(ui, |ui| {
                 device_picker(ui, crate::i18n::tr(self.lang, crate::i18n::T::Microphone), &self.mics, &mut self.sel_mic, self.lang);
@@ -792,7 +797,11 @@ impl WettekApp {
             )
             .corner_radius(8.0)
             .min_size(Vec2::new(ui.available_width(), theme::BTN_H_LG));
-            if ui.add_enabled(!no_devices, btn).clicked() {
+            if ui
+                .add_enabled(!no_devices, btn)
+                .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipStart))
+                .clicked()
+            {
                 self.start_recording();
             }
             if no_devices {
@@ -903,7 +912,7 @@ impl WettekApp {
             )
                 .corner_radius(theme::R_BUTTON)
                 .min_size(Vec2::new(ui.available_width() / 2.0 - theme::SPACE_XS, theme::BTN_H));
-            if ui.add(pause_btn).on_hover_text("Toggle pause (Space)").clicked() {
+            if ui.add(pause_btn).on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipPauseRec)).clicked() {
                 self.recorder.set_paused(!paused);
             }
             if let Some(secs) = warning_remaining {
@@ -949,7 +958,7 @@ impl WettekApp {
             )
                 .corner_radius(8.0)
                 .min_size(Vec2::new(ui.available_width(), theme::BTN_H));
-            if ui.add(stop_btn).clicked() {
+            if ui.add(stop_btn).on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipStop)).clicked() {
                 self.recorder.stop();
             }
             if expired {
@@ -978,6 +987,7 @@ impl WettekApp {
                     )
                     .min_size(egui::Vec2::new(0.0, theme::BTN_H)),
                 )
+                .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipBack))
                 .clicked()
             {
                 back = true;
@@ -1011,11 +1021,17 @@ impl WettekApp {
                     } else {
                         crate::i18n::T::Transcribe
                     };
+                    let tip = if data.has_transcript {
+                        crate::i18n::tr(self.lang, crate::i18n::T::TipRetranscribe)
+                    } else {
+                        crate::i18n::tr(self.lang, crate::i18n::T::TipTranscribe)
+                    };
                     if ui
                         .add(
                             egui::Button::new(crate::i18n::tr(self.lang, key))
                                 .min_size(egui::Vec2::new(0.0, theme::BTN_H)),
                         )
+                        .on_hover_text(tip)
                         .clicked()
                     {
                         self.start_transcribe(data.dir.clone());
@@ -1026,6 +1042,7 @@ impl WettekApp {
                         egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::Delete))
                             .min_size(egui::Vec2::new(0.0, theme::BTN_H)),
                     )
+                    .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipDelete))
                     .clicked()
                 {
                     self.delete_target = Some(data.dir.clone());
@@ -1056,8 +1073,14 @@ impl WettekApp {
             } else {
                 crate::i18n::tr(self.lang, crate::i18n::T::Summarize)
             };
+                        let tip = if data.summary.is_some() {
+                            crate::i18n::tr(self.lang, crate::i18n::T::TipReSummarize)
+                        } else {
+                            crate::i18n::tr(self.lang, crate::i18n::T::TipSummarize)
+                        };
                         if ui
                             .add(egui::Button::new(label).min_size(egui::Vec2::new(0.0, theme::BTN_H)))
+                            .on_hover_text(tip)
                             .clicked()
                         {
                             self.start_summarize(data.dir.clone());
@@ -1379,11 +1402,16 @@ impl WettekApp {
                             }
                             if !queued {
                                 let label = if paused {
-                    crate::i18n::tr(self.lang, crate::i18n::T::JobResume)
-                } else {
-                    crate::i18n::tr(self.lang, crate::i18n::T::JobPause)
-                };
-                                if ui.button(label).clicked() {
+                                    crate::i18n::tr(self.lang, crate::i18n::T::JobResume)
+                                } else {
+                                    crate::i18n::tr(self.lang, crate::i18n::T::JobPause)
+                                };
+                                let tip = if paused {
+                                    crate::i18n::tr(self.lang, crate::i18n::T::TipJobResume)
+                                } else {
+                                    crate::i18n::tr(self.lang, crate::i18n::T::TipJobPause)
+                                };
+                                if ui.button(label).on_hover_text(tip).clicked() {
                                     pause.store(!paused, Ordering::Relaxed);
                                     if let Some(j) = self.jobs.get_mut(&dir) {
                                         if let JobState::Running { paused, .. } = &mut j.state {
@@ -1408,7 +1436,7 @@ impl WettekApp {
                     .desired_width(search_w)
                     .hint_text(crate::i18n::tr(self.lang, crate::i18n::T::SearchHint)),
             );
-            let chip = |ui: &mut egui::Ui, on: bool, label: &str| {
+            let chip = |ui: &mut egui::Ui, on: bool, label: &str, tip: &str| {
                 ui.spacing_mut().button_padding = egui::vec2(theme::SPACE_XS, theme::SPACE_XXS);
                 let text = RichText::new(label).size(theme::T_BODY);
                 let btn = if on {
@@ -1418,19 +1446,19 @@ impl WettekApp {
                         .fill(theme::BG_CARD)
                         .stroke(egui::Stroke::new(1.0, theme::SEPARATOR))
                 };
-                ui.add(btn.corner_radius(theme::R_PILL)).clicked()
+                ui.add(btn.corner_radius(theme::R_PILL)).on_hover_text(tip).clicked()
             };
-            if chip(ui, self.filters.transcribed, crate::i18n::tr(self.lang, crate::i18n::T::ChipTranscribed)) {
+            if chip(ui, self.filters.transcribed, crate::i18n::tr(self.lang, crate::i18n::T::ChipTranscribed), crate::i18n::tr(self.lang, crate::i18n::T::TipChipTranscribed)) {
                 self.filters.transcribed = !self.filters.transcribed;
             }
-            if chip(ui, self.filters.summarized, crate::i18n::tr(self.lang, crate::i18n::T::ChipSummarized)) {
+            if chip(ui, self.filters.summarized, crate::i18n::tr(self.lang, crate::i18n::T::ChipSummarized), crate::i18n::tr(self.lang, crate::i18n::T::TipChipSummarized)) {
                 self.filters.summarized = !self.filters.summarized;
             }
-            if chip(ui, self.filters.todo, crate::i18n::tr(self.lang, crate::i18n::T::TodoFilter)) {
+            if chip(ui, self.filters.todo, crate::i18n::tr(self.lang, crate::i18n::T::TodoFilter), crate::i18n::tr(self.lang, crate::i18n::T::TipChipTodo)) {
                 self.filters.todo = !self.filters.todo;
             }
             if !self.filters.is_empty()
-                && chip(ui, false, crate::i18n::tr(self.lang, crate::i18n::T::Clear))
+                && chip(ui, false, crate::i18n::tr(self.lang, crate::i18n::T::Clear), crate::i18n::tr(self.lang, crate::i18n::T::ClearSearchFilters))
             {
                 self.filters = crate::search::Filters::default();
             }
@@ -1478,19 +1506,7 @@ impl WettekApp {
 
     fn session_list(&mut self, ui: &mut egui::Ui) {
         self.search_bar(ui);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::PreviousRecordings)).strong());
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::ListTagline))
-                            .small()
-                            .color(FG_DIM),
-                    )
-                    .truncate(),
-                );
-            });
-        });
+        ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::PreviousRecordings)).strong());
         ui.add_space(4.0);
 
         if self.sessions.is_empty() {
@@ -1574,27 +1590,48 @@ impl WettekApp {
                             }
                             if session.tasks.1 > 0 {
                                 let (done, total) = session.tasks;
-                                let color = if done == total { GREEN } else { FG_DIM };
-                                ui.label(RichText::new(format!("{done}/{total}")).small().color(color));
+                                let (fill, txt) = if done == total {
+                                    (GREEN, egui::Color32::from_rgb(0x0B, 0x26, 0x14))
+                                } else {
+                                    (theme::ACCENT, egui::Color32::WHITE)
+                                };
+                                egui::Frame::default()
+                                    .fill(fill)
+                                    .inner_margin(egui::Margin::symmetric(
+                                        theme::SPACE_XS as i8,
+                                        theme::SPACE_XXS as i8,
+                                    ))
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            RichText::new(format!("{done}/{total}"))
+                                                .small()
+                                                .color(txt)
+                                                .strong(),
+                                        );
+                                    });
                             }
                             ui.label(RichText::new(duration).small().color(FG_DIM));
-                            for (kind, size) in &session.files {
-                                ui.label(
-                                    RichText::new(format!("{} {}", kind.label(), fmt_bytes(*size)))
-                                        .small()
-                                        .color(FG_DIM),
-                                );
-                            }
+                            let track_details: String = session
+                                .files
+                                .iter()
+                                .map(|(kind, size)| format!("{} {}", kind.label(), fmt_bytes(*size)))
+                                .collect::<Vec<_>>()
+                                .join(" · ");
                             ui.label(
-                                RichText::new(format!("· total {}", fmt_bytes(session.total_bytes())))
+                                RichText::new(fmt_bytes(session.total_bytes()))
                                     .small()
                                     .color(FG_DIM),
-                            );
+                            )
+                            .on_hover_text(track_details);
                         });
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
 
-                        if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::View)).clicked() {
+                        if ui
+                            .add(egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::View)))
+                            .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipView))
+                            .clicked()
+                        {
                             self.open_detail(session.dir.clone());
                         }
                         let tpath = session.dir.join("transcript.md");
@@ -1616,10 +1653,19 @@ impl WettekApp {
                                 } else {
                                     crate::i18n::tr(self.lang, crate::i18n::T::Transcribe)
                                 };
-                                if ui.button(label).clicked() {
+                                let tip = if has_transcript {
+                                    crate::i18n::tr(self.lang, crate::i18n::T::TipRetranscribe)
+                                } else {
+                                    crate::i18n::tr(self.lang, crate::i18n::T::TipTranscribe)
+                                };
+                                if ui.add(egui::Button::new(label)).on_hover_text(tip).clicked() {
                                     self.start_transcribe(session.dir.clone());
                                 }
-                                if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::Delete)).clicked() {
+                                if ui
+                                    .add(egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::Delete)))
+                                    .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipDelete))
+                                    .clicked()
+                                {
                                     self.delete_target = Some(session.dir.clone());
                                     self.delete_choice = crate::session::DeleteChoice::Summary;
                                 }
@@ -1718,7 +1764,7 @@ fn setup_msg_text(lang: crate::i18n::Lang, msg: &crate::setup::SetupMsg) -> Stri
 
 /// Full-width collapsible section header: painter-drawn triangle (no font
 /// glyph) + label, whole row clickable, state persisted.
-fn collapse_header(ui: &mut egui::Ui, id: &str, label: &str) -> bool {
+fn collapse_header(ui: &mut egui::Ui, id: &str, label: &str, tip: &str) -> bool {
     let eid = egui::Id::new(id);
     let mut open = ui.ctx().data_mut(|d| d.get_persisted::<bool>(eid)).unwrap_or(true);
     let inner = ui.horizontal(|ui| {
@@ -1741,7 +1787,12 @@ fn collapse_header(ui: &mut egui::Ui, id: &str, label: &str) -> bool {
         ui.painter().add(egui::Shape::convex_polygon(points, FG_DIM, egui::Stroke::NONE));
         ui.label(RichText::new(label).size(theme::T_BODY).strong());
     });
-    if inner.response.interact(egui::Sense::click()).clicked() {
+    if inner
+        .response
+        .interact(egui::Sense::click())
+        .on_hover_text(tip)
+        .clicked()
+    {
         open = !open;
         ui.ctx().data_mut(|d| d.insert_persisted(eid, open));
     }

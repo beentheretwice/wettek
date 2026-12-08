@@ -9,7 +9,7 @@ labels via `src/i18n.rs` (`tr()` table) for the active language.
 
 | File | Feature | Reachable via | Proven by |
 |---|---|---|---|
-| [record.md](record.md) | Two-track recording (mic + system) | List view, "Start recording" | mic.opus + system.opus + meta.json in a new session dir |
+| [record.md](record.md) | Two-track recording (mic + system) | List view, "Start" | mic.opus + system.opus + meta.json in a new session dir |
 | [library-list.md](library-list.md) | Session list, search, filter chips | List view (default) | Rows render; chips filter; title search narrows |
 | [session-detail.md](session-detail.md) | In-app detail: summary + transcript | Row "view" button | Title, summary card, speaker-colored transcript lines |
 | [find-in-transcript.md](find-in-transcript.md) | Find bar: filter/highlight/navigate | Detail view find field | n/N counter; prev/next scrolls to match |
