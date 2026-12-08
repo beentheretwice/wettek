@@ -34,7 +34,7 @@ Contrast: every text token on both surfaces unit-tested ≥ 4.5:1
 | Radii | `R_CARD` 10 · `R_BUTTON` 8 · `R_PILL` 20 |
 | Spacing tokens | phi progression of 16dp base: `SPACE_XS` 6 · `SPACE_SM` 10 · `SPACE_MD` 16 (implemented steps of the 4/6/10/16/26/42/68 progression; gate: `phi-tokens.config.json` + check-phi-tokens at pre-commit) |
 | Padding | `PAD_WINDOW`/`PAD_CARD`/`PAD_SUMMARY` = `SPACE_MD` 16 · `PAD_ROW` = `SPACE_SM` 10 |
-| Control heights | `BTN_H` 38 · `BTN_H_LG` 44 (≥32dp mouse-target floor) |
+| Control heights | `BTN_H`/`BTN_H_LG` 44 — touch-friendly floor, enforced globally via `spacing.interact_size` (every button/checkbox/combo ≥44×44) |
 | Global spacing | `item_spacing` 10/10 · `button_padding` 10/6 · `window_margin` 16 |
 | Field widths | search/find fields = `available_width × 0.382`, clamped (140–220 / 130–210) |
 | Fonts | Segoe UI + Segoe UI Bold, runtime-loaded from `C:\Windows\Fonts`, silent fallback to egui defaults |

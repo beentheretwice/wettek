@@ -659,7 +659,7 @@ impl WettekApp {
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             back = true;
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .add(egui::Button::new(
                     RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Back)).color(theme::ACCENT_TEXT).size(theme::T_BODY),

@@ -210,7 +210,7 @@ pub fn tr(lang: Lang, key: T) -> &'static str {
         (En, Copied) => "copied",
         (Fr, Copied) => "copié",
         (En, FindHint) => "find in transcript",
-        (Fr, FindHint) => "chercher dans la transcription",
+        (Fr, FindHint) => "chercher dans le texte",
         (En, Prev) => "prev",
         (Fr, Prev) => "préc.",
         (En, Next) => "next",

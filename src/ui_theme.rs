@@ -50,8 +50,9 @@ pub const PAD_ROW: f32 = SPACE_SM;
 pub const PAD_SUMMARY: f32 = SPACE_MD;
 pub const PAD_WINDOW: f32 = SPACE_MD;
 
-/// Comfortable control heights; both satisfy the 32dp mouse-target floor.
-pub const BTN_H: f32 = 38.0;
+/// Touch-friendly control floor (44dp) applied globally via
+/// spacing.interact_size; BTN_H kept for explicit min_size call sites.
+pub const BTN_H: f32 = 44.0;
 pub const BTN_H_LG: f32 = 44.0;
 
 /// WCAG relative luminance of a color (sRGB, 0..=1).
@@ -134,6 +135,7 @@ pub fn apply(ctx: &egui::Context) {
     ctx.all_styles_mut(|s| {
         s.spacing.item_spacing = egui::vec2(SPACE_SM, SPACE_SM);
         s.spacing.button_padding = egui::vec2(SPACE_SM, SPACE_XS);
+        s.spacing.interact_size = egui::vec2(BTN_H, BTN_H);
         s.spacing.window_margin = egui::Margin::same(SPACE_MD as i8);
         s.animation_time = 0.12;
 
