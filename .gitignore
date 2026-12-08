@@ -32,3 +32,4 @@ node_modules/
 # tasks.json
 # tasks/ 
 vocab.local.txt
+vocab.txt

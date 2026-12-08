@@ -92,12 +92,13 @@ file, and the `rust-win-audio` skill — not in code comments.
 
 - `feat:` / `fix:` / `chore:` / `docs:` prefixes; commit per plan task.
 - Never commit: `recordings/`, `tools/diarize/`, `tools/models/`, `__pycache__`,
-  `vocab.local.txt` (private ASR terms; auto-appended by transcribe.py).
+  `vocab.txt` / `vocab.local.txt` (personal ASR bias lists, untracked;
+  transcribe.py auto-appends both when present).
 - Windows-only for now: gate platform code with `cfg(windows)` rather than
   pretending to be portable.
 - Public pushes to GitHub go through an orphan snapshot branch (single
   squashed commit from sanitized master) — never push local master directly:
   pre-sanitization history contains house/employer terms and real transcript
   fragments. Audit before every snapshot: no keys (runtime reads
-  `~/.pi/agent/auth.json`), no real meeting content in fixtures, no employer
-  terms outside `vocab.local.txt`.
+  `~/.pi/agent/auth.json`), no real meeting content in fixtures, no ASR
+  vocab files (both are personal, untracked).
