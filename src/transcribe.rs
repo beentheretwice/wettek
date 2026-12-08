@@ -250,7 +250,8 @@ pub(crate) fn decode_to_16k(audio: &Path, work: &Path) -> Result<Vec<f32>> {
         "{}.16k.wav",
         audio.file_stem().unwrap_or_default().to_string_lossy()
     ));
-    let status = Command::new("ffmpeg")
+    let mut cmd = Command::new("ffmpeg");
+    let status = crate::proc::hide_console(&mut cmd)
         .args(["-y", "-v", "error", "-i"])
         .arg(audio)
         .args(["-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le"])
