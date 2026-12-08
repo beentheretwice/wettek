@@ -46,6 +46,9 @@ pub struct Settings {
     /// "anthropic" (Messages API).
     #[serde(default = "default_api_format")]
     pub llm_api_format: String,
+    /// Python interpreter used for transcription; empty = auto-detect.
+    #[serde(default)]
+    pub python_path: String,
 }
 
 fn default_base_url() -> String {
@@ -82,6 +85,7 @@ impl Default for Settings {
             user_name_pronunciation: String::new(),
             summary_language: String::new(),
             llm_api_format: default_api_format(),
+            python_path: String::new(),
         }
     }
 }

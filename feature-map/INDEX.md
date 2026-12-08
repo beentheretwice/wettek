@@ -18,3 +18,4 @@ labels via `src/i18n.rs` (`tr()` table) for the active language.
 | [settings.md](settings.md) | LLM settings window | "•••" menu → "Settings…" | Editable endpoint/model/key; Save persists |
 | [import-vibe.md](import-vibe.md) | Vibe session import | "•••" menu → "Import from Vibe" | Imported sessions listed with titles |
 | [self-install.md](self-install.md) | Per-user install/uninstall | "•••" menu → state-dependent entry | Shortcut + install dir appear/disappear; user data preserved |
+| [first-run-setup.md](first-run-setup.md) | Dependency check + guided install | automatic at startup when components missing | Dialog lists missing parts; install shows progress; banner on completion |

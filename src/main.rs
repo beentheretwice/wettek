@@ -15,6 +15,7 @@ mod recorder;
 mod search;
 mod session;
 mod settings;
+mod setup;
 mod summarize;
 mod transcribe;
 mod transcript;

@@ -39,6 +39,8 @@ pub struct TranscribeOptions {
     /// The user's name (plus optional respelling) appended to the whisper
     /// bias so the transcript spells it right at the source.
     pub user_name: Option<(String, String)>,
+    /// Python interpreter to run the worker with; empty/None = "python".
+    pub python: Option<String>,
 }
 
 impl Default for TranscribeOptions {
@@ -52,6 +54,7 @@ impl Default for TranscribeOptions {
             progress: None,
                     vocab_text: None,
             user_name: None,
+            python: None,
         }
     }
 }
@@ -328,7 +331,12 @@ pub fn transcribe_session(
         .map_err(|e| Error::Device(format!("corrupt meta.json: {e}")))?;
 
     let script = find_worker_script()?;
-    let python = std::env::var("WETTEK_PYTHON").unwrap_or_else(|_| "python".to_string());
+    let python = opts
+        .python
+        .clone()
+        .filter(|p| !p.trim().is_empty())
+        .or_else(|| std::env::var("WETTEK_PYTHON").ok())
+        .unwrap_or_else(|| "python".to_string());
     let work = dir.join(".work");
     fs::create_dir_all(&work)?;
 

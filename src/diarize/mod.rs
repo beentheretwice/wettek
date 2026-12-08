@@ -65,6 +65,7 @@ pub fn find_models_dir() -> Option<PathBuf> {
     candidates.into_iter().find(|d| {
         d.join("pyannote-segmentation-3-0.onnx").is_file()
             && d.join("3dspeaker_campplus_en.onnx").is_file()
+            && d.join("onnxruntime.dll").is_file()
     })
 }
 

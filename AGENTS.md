@@ -21,7 +21,12 @@ These are decided. Don't re-litigate them in reviews or plans; follow them.
 **Never download executables.** Libraries are OK: crates.io crates, pip
 packages, native *libraries* fetched by the build (e.g. ONNX Runtime DLL via
 `ort`), and model/data files (ONNX, ggml). If a tool only ships as an exe,
-find its library form or reimplement the piece in Rust.
+find its library form or reimplement the piece in Rust. Owner-approved
+exception (2026-12-08): first-run setup may install CPython via winget from
+the official python.org package. Setup downloads use officially vetted
+sources with exact version pins only: python.org (via winget manifest),
+PyPI (requirements.txt pins), Hugging Face Systran weights, k2-fsa release
+assets, nuget.org Microsoft.ML.OnnxRuntime.
 
 ## Rust-first rule (owner directive 2026-12-04)
 

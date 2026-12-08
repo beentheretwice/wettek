@@ -85,6 +85,8 @@ pub struct WettekApp {
     window_clamped: bool,
     install_status: crate::install::Status,
     lang: crate::i18n::Lang,
+    setup_rx: Option<std::sync::mpsc::Receiver<(Option<String>, crate::setup::Probes)>>,
+    setup: Option<SetupUi>,
     install_rx: Option<std::sync::mpsc::Receiver<Result<crate::install::Outcome, String>>>,
     quit_after_install: bool,
     view: View,
@@ -148,6 +150,8 @@ impl WettekApp {
             transcribe_done_tx: dtx,
             window_clamped: false,
             install_status: install_status_now(),
+            setup_rx: Some(spawn_setup_probe()),
+            setup: None,
             install_rx: None,
             quit_after_install: false,
             view: View::List,
@@ -262,6 +266,138 @@ impl WettekApp {
         }));
     }
 
+    fn start_setup_install(&mut self) {
+        let Some(setup) = &mut self.setup else { return };
+        if setup.running {
+            return;
+        }
+        let missing = setup.missing.clone();
+        let install_python = missing.contains(&crate::setup::Missing::Python);
+        let pip = install_python || missing.contains(&crate::setup::Missing::FasterWhisper);
+        let models = missing.contains(&crate::setup::Missing::Models);
+        if install_python && !setup.winget {
+            return;
+        }
+        let plan = crate::setup::SetupPlan {
+            python_bin: setup.python_bin.clone(),
+            install_python,
+            pip,
+            models,
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || crate::setup::run_setup(plan, tx));
+        setup.events = Some(rx);
+        setup.running = true;
+        setup.failed = None;
+        setup.log.clear();
+        setup.pct = None;
+    }
+
+    fn recheck_setup(&mut self) {
+        self.setup = None;
+        self.setup_rx = Some(spawn_setup_probe());
+    }
+
+    fn setup_dialog(&mut self, ui: &mut egui::Ui) {
+        if self.setup.is_none() {
+            return;
+        }
+        use crate::i18n::T;
+        use crate::setup::Missing;
+        let lang = self.lang;
+        let (mut install, mut recheck, mut close, mut open_python) = (false, false, false, false);
+        egui::Window::new(crate::i18n::tr(lang, T::SetupTitle))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ui.ctx(), |ui| {
+                let Some(setup) = self.setup.as_mut() else { return };
+                ui.set_width(360.0);
+                ui.label(crate::i18n::tr(lang, T::SetupIntro));
+                ui.add_space(theme::SPACE_XS);
+                for m in &setup.missing {
+                    let key = match m {
+                        Missing::Python => T::SetupMissingPython,
+                        Missing::FasterWhisper => T::SetupMissingPip,
+                        Missing::Models => T::SetupMissingModels,
+                    };
+                    ui.label(format!("• {}", crate::i18n::tr(lang, key)));
+                }
+                let python_blocked = setup.missing.contains(&Missing::Python) && !setup.winget;
+                if python_blocked {
+                    ui.add_space(theme::SPACE_XS);
+                    ui.label(
+                        RichText::new(crate::i18n::tr(lang, T::SetupPythonManual)).color(AMBER),
+                    );
+                    if ui.button("python.org").clicked() {
+                        open_python = true;
+                    }
+                }
+                if setup.running {
+                    match setup.pct {
+                        Some(p) => {
+                            ui.add(
+                                egui::ProgressBar::new(p as f32 / 100.0).show_percentage(),
+                            );
+                        }
+                        None => {
+                            ui.add(egui::ProgressBar::new(1.0).animate(true));
+                        }
+                    }
+                }
+                for line in &setup.log {
+                    ui.label(RichText::new(line).small().color(FG_DIM));
+                }
+                if let Some(e) = &setup.failed {
+                    ui.label(
+                        RichText::new(format!(
+                            "{}: {e}",
+                            crate::i18n::tr(lang, T::SetupFailedPrefix)
+                        ))
+                        .color(theme::TEXT_DANGER),
+                    );
+                }
+                ui.add_space(theme::SPACE_XS);
+                ui.horizontal(|ui| {
+                    let label = if setup.failed.is_some() {
+                        crate::i18n::tr(lang, T::SetupRetry)
+                    } else {
+                        crate::i18n::tr(lang, T::SetupInstall)
+                    };
+                    if ui
+                        .add_enabled(!setup.running && !python_blocked, egui::Button::new(label))
+                        .clicked()
+                    {
+                        install = true;
+                    }
+                    if ui
+                        .add_enabled(!setup.running, egui::Button::new(crate::i18n::tr(lang, T::SetupRecheck)))
+                        .clicked()
+                    {
+                        recheck = true;
+                    }
+                    if ui
+                        .add_enabled(!setup.running, egui::Button::new(crate::i18n::tr(lang, T::SetupClose)))
+                        .clicked()
+                    {
+                        close = true;
+                    }
+                });
+            });
+        if install {
+            self.start_setup_install();
+        }
+        if recheck {
+            self.recheck_setup();
+        }
+        if close {
+            self.setup = None;
+        }
+        if open_python {
+            open_path(std::path::Path::new("https://www.python.org/downloads/"));
+        }
+    }
+
     fn start_install_toggle(&mut self) {
         let Some(layout) = crate::install::layout_from_env() else {
             self.banner = Some(crate::i18n::tr(self.lang, crate::i18n::T::InstallEnvMissing).into());
@@ -283,6 +419,69 @@ impl WettekApp {
     }
 
     fn handle_events(&mut self) {
+        if let Some(rx) = &self.setup_rx {
+            if let Ok((python_bin, probes)) = rx.try_recv() {
+                self.setup_rx = None;
+                let missing = crate::setup::missing(&probes);
+                if missing.is_empty() {
+                    if self.settings.python_path.trim().is_empty() {
+                        if let Some(bin) = python_bin.filter(|b| b != "python") {
+                            self.settings.python_path = bin;
+                            let _ = self.settings.save();
+                        }
+                    }
+                } else {
+                    self.setup = Some(SetupUi::new(missing, python_bin));
+                }
+            }
+        }
+        if let Some(setup) = &mut self.setup {
+            let mut done = false;
+            if let Some(rx) = &setup.events {
+                loop {
+                    let ev = match rx.try_recv() {
+                        Ok(ev) => ev,
+                        Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            setup.running = false;
+                            if setup.failed.is_none() {
+                                setup.failed = Some("setup worker stopped unexpectedly".into());
+                            }
+                            break;
+                        }
+                    };
+                    {
+                    match ev {
+                        crate::setup::SetupEvent::Step(msg) => {
+                            setup.pct = None;
+                            setup.log.push(msg);
+                        }
+                        crate::setup::SetupEvent::DownloadPct { name, pct } => {
+                            setup.pct = pct;
+                            setup.log.push(match pct {
+                                Some(p) => format!("{name}: {p}%"),
+                                None => format!("{name}: …"),
+                            });
+                        }
+                        crate::setup::SetupEvent::Done => done = true,
+                        crate::setup::SetupEvent::Failed(e) => {
+                            setup.running = false;
+                            setup.failed = Some(e);
+                        }
+                    }
+                    }
+                }
+                let overflow = setup.log.len().saturating_sub(5);
+                if overflow > 0 {
+                    setup.log.drain(..overflow);
+                }
+            }
+            if done {
+                self.setup = None;
+                self.setup_rx = Some(spawn_setup_probe());
+                self.banner = Some(crate::i18n::tr(self.lang, crate::i18n::T::SetupDone).to_string());
+            }
+        }
         if let Some(rx) = &self.install_rx {
             if let Ok(res) = rx.try_recv() {
                 self.install_rx = None;
@@ -473,6 +672,10 @@ impl WettekApp {
                 Some((n, self.settings.user_name_pronunciation.trim().to_string()))
             }
         };
+        let python = {
+            let p = self.settings.python_path.trim().to_string();
+            if p.is_empty() { None } else { Some(p) }
+        };
         std::thread::spawn(move || {
             let opts = crate::transcribe::TranscribeOptions {
                 cancel: Some(cancel),
@@ -480,6 +683,7 @@ impl WettekApp {
                 progress: Some(ptx),
                 vocab_text: vocab_override,
                 user_name,
+                python,
                 ..Default::default()
             };
             let mut log = |_line: String| {};
@@ -1229,6 +1433,42 @@ impl WettekApp {
     }
 }
 
+struct SetupUi {
+    missing: Vec<crate::setup::Missing>,
+    python_bin: Option<String>,
+    winget: bool,
+    running: bool,
+    events: Option<std::sync::mpsc::Receiver<crate::setup::SetupEvent>>,
+    log: Vec<String>,
+    pct: Option<u32>,
+    failed: Option<String>,
+}
+
+impl SetupUi {
+    fn new(missing: Vec<crate::setup::Missing>, python_bin: Option<String>) -> Self {
+        Self {
+            missing,
+            python_bin,
+            winget: crate::setup::winget_available(),
+            running: false,
+            events: None,
+            log: Vec::new(),
+            pct: None,
+            failed: None,
+        }
+    }
+}
+
+fn spawn_setup_probe() -> std::sync::mpsc::Receiver<(Option<String>, crate::setup::Probes)> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let py = crate::setup::find_python();
+        let probes = crate::setup::probe_with(py.as_deref());
+        let _ = tx.send((py, probes));
+    });
+    rx
+}
+
 fn settings_header(ui: &mut egui::Ui, text: &str) {
     ui.add_space(theme::SPACE_SM);
     ui.label(RichText::new(text).size(theme::T_HEADLINE).strong());
@@ -1539,6 +1779,8 @@ impl eframe::App for WettekApp {
                     });
                 self.show_settings = open;
             }
+
+            self.setup_dialog(ui);
             self.record_card(ui);
             ui.add_space(12.0);
             self.tasks_card(ui);
