@@ -29,6 +29,13 @@ Summaries' "## Action Items" bullets become tickable tasks (tasks.json,
 done-state survives re-summaries by text match); rows show a done/total
 badge and the `todo`/`à faire` filter chip keeps sessions with open tasks.
 
+Citations (NotebookLM-style): the prompt numbers merged transcript turns
+([n] [mm:ss] Speaker: text) and requires trailing [n]/[n,m] markers per
+claim; strip_summary removes markers from the stored summary (inline and
+trailing, keeping out-of-range bracketed numbers like years as text),
+validates refs against the turn count, and persists citations.json — bad
+model output degrades to "no button", never to a broken dialog.
+
 ## What Proves It Works
 `summarize` on a session lacking `summary.md` writes the file via the
 configured LLM (default Kimi for Coding) and the card appears without restart;

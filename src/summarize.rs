@@ -20,9 +20,13 @@ are none)\n\
 ## Decisions\n(bullets, or \"none\")\n\
 Rules: be factual, no filler, keep the language of the transcript, attribute \
 statements to the speaker labels given (Me, Speaker 1, …). Never invent \
-content that is not in the transcript. Before the summary, output the first \
-line as \"TITLE: <short meeting title, max 8 words, in the transcript's \
-language>\", then one blank line, then the summary sections.";
+content that is not in the transcript. The transcript lines are numbered \
+like [12]; after EVERY sentence or bullet in Overview, Key Takeaways, \
+Action Items and Decisions, append the numbers of the transcript lines \
+that directly support it, as trailing markers like [12] or [3, 7] — \
+never invent numbers beyond the transcript. Before the summary, output \
+the first line as \"TITLE: <short meeting title, max 8 words, in the \
+transcript's language>\", then one blank line, then the summary sections.";
 
 /// Truncate a transcript for the context window, keeping head and tail
 /// (openings set context; endings carry action items).
@@ -251,12 +255,33 @@ pub fn summarize_session(dir: &Path, settings: &Settings, log: &mut dyn FnMut(St
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
-    let user = build_user_prompt(&title, &truncate_transcript(&transcript, settings.max_transcript_chars));
+    let utterances: Vec<crate::transcript::Utterance> = fs::read_to_string(dir.join("transcript.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| serde_json::from_value::<Vec<crate::transcript::Utterance>>(v.get("utterances")?.clone()).ok())
+        .unwrap_or_default();
+    let turns = crate::transcript::merge_turns(&utterances, 2.0);
+    let numbered = if turns.is_empty() {
+        transcript.clone()
+    } else {
+        let triples: Vec<(String, String, f64)> = turns
+            .iter()
+            .map(|t| (t.speaker.clone(), t.text.clone(), t.start))
+            .collect();
+        crate::citations::numbered_transcript(&triples)
+    };
+    let user = build_user_prompt(&title, &truncate_transcript(&numbered, settings.max_transcript_chars));
     log(format!("summarizing with {} …", settings.llm_model));
     let raw = call_llm(settings, &api_key, &user)?;
     let (title, summary) = split_title_summary(&raw);
+    let max_line = turns.len() as u32;
+    let (summary, citations) = crate::citations::strip_summary(&summary, max_line);
+    if summary.trim().is_empty() {
+        return Err(Error::Device("model returned an empty summary".into()));
+    }
     let out = dir.join("summary.md");
     fs::write(&out, &summary)?;
+    crate::citations::save(dir, &citations).ok();
     if let Some(t) = &title {
         match set_session_title(dir, t) {
             Ok(()) => log(format!("titled: {t}")),

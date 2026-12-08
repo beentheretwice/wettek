@@ -4,7 +4,13 @@
 List view → row `view` → detail screen: header (`< Recordings`, actions),
 title (relative date when untitled), subtitle (relative date · humanized
 duration · devices), summary card (Action Items render as tickable checkboxes persisted to
-tasks.json; done text dims), transcript turns
+tasks.json; done text dims; summarized lines carry [n] citation buttons on
+the right — click opens a scrollable dialog of the cited transcript turns
+with [time] Speaker: full sentence, validated against the turn count so
+out-of-range or invented refs never render), transcript turns as chat
+bubbles (user's "Me" turns right-aligned in accent bubbles labeled with the
+settings name when set, others left in card bubbles, max 0.618 width,
+caption "Name · mm:ss" above each)
 (timestamp, colored speaker, text). Right-click transcript line → copy menu.
 
 ## Keyboard Shortcuts

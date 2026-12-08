@@ -124,7 +124,7 @@ pub enum DeleteChoice {
 
 /// Files removed for a delete choice; `All` removes the whole session dir.
 pub fn delete_targets(dir: &Path, choice: DeleteChoice) -> Vec<PathBuf> {
-    let mut v = vec![dir.join("summary.md"), dir.join("tasks.json")];
+    let mut v = vec![dir.join("summary.md"), dir.join("tasks.json"), dir.join("citations.json")];
     if matches!(choice, DeleteChoice::SummaryTranscript | DeleteChoice::All) {
         v.push(dir.join("transcript.md"));
         v.push(dir.join("transcript.json"));
@@ -214,13 +214,13 @@ mod tests {
     fn delete_targets_by_choice() {
         let dir = Path::new("rec/session1");
         let summary = delete_targets(dir, DeleteChoice::Summary);
-        assert_eq!(summary, vec![dir.join("summary.md"), dir.join("tasks.json")]);
+        assert_eq!(summary, vec![dir.join("summary.md"), dir.join("tasks.json"), dir.join("citations.json")]);
         let st = delete_targets(dir, DeleteChoice::SummaryTranscript);
         assert!(st.contains(&dir.join("summary.md")));
         assert!(st.contains(&dir.join("transcript.md")));
         assert!(st.contains(&dir.join("transcript.json")));
         assert!(st.contains(&dir.join("spans.json")));
-        assert_eq!(delete_targets(dir, DeleteChoice::All).len(), 5);
+        assert_eq!(delete_targets(dir, DeleteChoice::All).len(), 6);
     }
 
     #[test]

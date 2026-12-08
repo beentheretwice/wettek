@@ -55,6 +55,7 @@ struct DetailData {
     utterances: Vec<Utterance>,
     tasks: Vec<crate::tasks::TaskItem>,
     has_transcript: bool,
+    citations: std::collections::HashMap<usize, Vec<u32>>,
 }
 
 pub struct WettekApp {
@@ -90,6 +91,7 @@ pub struct WettekApp {
     silence: crate::silence::SilenceMonitor,
     auto_stop: crate::silence::AutoStop,
     copy_dialog: bool,
+    cite_dialog: Option<usize>,
     delete_target: Option<PathBuf>,
     delete_choice: crate::session::DeleteChoice,
     setup_rx: Option<std::sync::mpsc::Receiver<(Option<String>, crate::setup::Probes)>>,
@@ -156,6 +158,7 @@ impl WettekApp {
             silence: crate::silence::SilenceMonitor::new(crate::silence::DEFAULT_THRESHOLD),
             auto_stop: crate::silence::AutoStop::default(),
             copy_dialog: false,
+            cite_dialog: None,
             delete_target: None,
             delete_choice: crate::session::DeleteChoice::Summary,
             setup_rx: Some(spawn_setup_probe()),
@@ -236,6 +239,7 @@ impl WettekApp {
         self.copy_dialog = false;
         let tasks = crate::tasks::for_session(&dir);
         let has_transcript = dir.join("transcript.md").is_file();
+        let citations = crate::citations::load(&dir);
         self.view = View::Detail(Box::new(DetailData {
             dir,
             title,
@@ -244,6 +248,7 @@ impl WettekApp {
             utterances,
             tasks,
             has_transcript,
+            citations,
         }));
     }
 
@@ -1272,7 +1277,58 @@ impl WettekApp {
                     self.copy_dialog = false;
                 }
             }
+            if let Some(idx) = self.cite_dialog {
+                use crate::i18n::T;
+                let lang = self.lang;
+                let mut close = false;
+                egui::Window::new(crate::i18n::tr(lang, T::CitationsTitle))
+                    .collapsible(false)
+                    .resizable(false)
+                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    .show(ui.ctx(), |ui| {
+                        ui.set_width(420.0);
+                        egui::ScrollArea::vertical()
+                            .max_height((ui.ctx().content_rect().height() * 0.5).max(160.0))
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                if let Some(refs) = data.citations.get(&idx) {
+                                    let turns = crate::transcript::merge_turns(&data.utterances, 2.0);
+                                    let mut sorted: Vec<u32> = refs.clone();
+                                    sorted.sort_unstable();
+                                    sorted.dedup();
+                                    for r in sorted {
+                                        if let Some(t) = turns.get((r as usize).saturating_sub(1)) {
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "[{}] {}: {}",
+                                                    crate::session::fmt_duration(t.start),
+                                                    t.speaker,
+                                                    t.text
+                                                ))
+                                                .size(theme::T_BODY),
+                                            );
+                                            ui.add_space(theme::SPACE_XXS);
+                                        }
+                                    }
+                                }
+                            });
+                        ui.separator();
+                        if ui
+                            .add(
+                                egui::Button::new(crate::i18n::tr(lang, T::Cancel))
+                                    .min_size(egui::Vec2::new(ui.available_width(), theme::BTN_H)),
+                            )
+                            .clicked()
+                        {
+                            close = true;
+                        }
+                    });
+                if close {
+                    self.cite_dialog = None;
+                }
+            }
             let mut tasks_changed = false;
+            let mut cite_clicked: Option<usize> = None;
             if let Some(summary) = &data.summary {
                 let summary_text = summary.clone();
                 let (before, after) = crate::tasks::split_around_action_items(&summary_text);
@@ -1282,30 +1338,89 @@ impl WettekApp {
                     .inner_margin(theme::PAD_SUMMARY)
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        render_light_markdown(ui, &before);
-                        if !data.tasks.is_empty() {
-                            ui.label(RichText::new("Action Items").size(theme::T_BODY).strong());
-                            ui.add_space(theme::SPACE_XXS);
-                            for task in data.tasks.iter_mut() {
-                                let mut done = task.done;
-                                let text = RichText::new(&task.text).size(theme::T_BODY);
-                                let text = if done { text.color(FG_DIM) } else { text };
-                                if ui.checkbox(&mut done, text).changed() {
-                                    task.done = done;
-                                    tasks_changed = true;
-                                }
+                        let mut in_tasks = false;
+                        let mut task_i = 0usize;
+                        for (idx, line) in summary_text.lines().enumerate() {
+                            let t = line.trim();
+                            if t.starts_with('#')
+                                && t.trim_start_matches('#').trim().eq_ignore_ascii_case("action items")
+                            {
+                                in_tasks = true;
+                                ui.label(RichText::new("Action Items").size(theme::T_BODY).strong());
+                                continue;
                             }
-                            ui.add_space(theme::SPACE_XXS);
+                            if t.starts_with('#') {
+                                in_tasks = false;
+                            }
+                            let cite_refs = data.citations.get(&idx).cloned().unwrap_or_default();
+                            let has_cite = !cite_refs.is_empty();
+                            let row = ui.horizontal(|ui| {
+                                let reserve = if has_cite { theme::BTN_H + theme::SPACE_SM } else { 0.0 };
+                                let text_w = (ui.available_width() - reserve).max(80.0);
+                                if in_tasks {
+                                    if let Some(task) = data.tasks.get_mut(task_i) {
+                                        task_i += 1;
+                                        let mut done = task.done;
+                                        let text = RichText::new(&task.text).size(theme::T_BODY);
+                                        let text = if done { text.color(FG_DIM) } else { text };
+                                        ui.allocate_ui_with_layout(
+                                            egui::vec2(text_w, 0.0),
+                                            egui::Layout::left_to_right(Align::Min),
+                                            |ui| {
+                                                if ui.checkbox(&mut done, text).changed() {
+                                                    task.done = done;
+                                                    tasks_changed = true;
+                                                }
+                                            },
+                                        );
+                                    }
+                                } else if t.is_empty() {
+                                    ui.add_space(theme::SPACE_XXS);
+                                } else {
+                                    let rt = if let Some(rest) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
+                                        RichText::new(format!("• {rest}")).size(theme::T_BODY)
+                                    } else if t.starts_with('#') {
+                                        RichText::new(t.trim_start_matches('#').trim())
+                                            .size(theme::T_BODY)
+                                            .strong()
+                                    } else {
+                                        RichText::new(t).size(theme::T_BODY)
+                                    };
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(text_w, 0.0),
+                                        egui::Layout::top_down(Align::Min),
+                                        |ui| {
+                                            ui.label(rt);
+                                        },
+                                    );
+                                }
+                                if has_cite {
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if ui
+                                            .add(egui::Button::new(format!("[{}]", cite_refs.len())))
+                                            .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipCite))
+                                            .clicked()
+                                        {
+                                            cite_clicked = Some(idx);
+                                        }
+                                    });
+                                }
+                            });
+                            let _ = row;
                         }
-                        render_light_markdown(ui, &after);
                     });
-                container_context_menu(&card.response, |ui| {
+                let sum_secondary = pointer_in_visible(ui, card.response.rect)
+                    && ui.input(|i| i.pointer.secondary_clicked());
+                container_context_menu(&card.response, sum_secondary, |ui| {
                     if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::CopySummary)).clicked() {
                         ui.ctx().copy_text(summary_text.clone());
                         self.copied_at = Some(std::time::Instant::now());
                         ui.close();
                     }
                 });
+                if let Some(idx) = cite_clicked {
+                    self.cite_dialog = Some(idx);
+                }
                 if tasks_changed {
                     crate::tasks::save(&data.dir, &data.tasks).ok();
                     let counts = crate::tasks::counts(&data.tasks);
@@ -1323,27 +1438,49 @@ impl WettekApp {
                 };
                 ui.label(RichText::new(crate::i18n::tr(self.lang, key)).color(FG_DIM).italics());
             }
+            let user_name = self.settings.user_name.trim().to_string();
             for (i, u) in turns.iter().enumerate() {
                 if !find_terms.is_empty() && !matches.contains(&i) {
                     continue;
                 }
+                let is_user = u.speaker == "Me";
+                let display = if is_user && !user_name.is_empty() {
+                    user_name.clone()
+                } else {
+                    u.speaker.clone()
+                };
+                let bubble_w = (ui.available_width() * 0.618).max(200.0);
+                let caption = format!("{} · {}", display, fmt_duration(u.start));
                 let row = ui
                     .scope(|ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(fmt_duration(u.start))
-                                    .monospace()
-                                    .size(theme::T_FOOTNOTE)
-                                    .color(FG_DIM),
-                            );
-                            ui.label(
-                                RichText::new(&u.speaker)
-                                    .size(theme::T_SUBHEAD)
-                                    .strong()
-                                    .color(theme::speaker_color(&u.speaker)),
-                            );
+                        let layout = if is_user {
+                            Layout::right_to_left(Align::Min)
+                        } else {
+                            Layout::left_to_right(Align::Min)
+                        };
+                        ui.with_layout(layout, |ui| {
+                            ui.add_space(theme::SPACE_XXS);
+                            ui.vertical(|ui| {
+                                ui.set_max_width(bubble_w);
+                                ui.horizontal(|ui| {
+                                    if is_user {
+                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                            ui.label(RichText::new(&caption).small().color(FG_DIM));
+                                        });
+                                    } else {
+                                        ui.label(RichText::new(&caption).small().color(FG_DIM));
+                                    }
+                                });
+                                let fill = if is_user { theme::ACCENT } else { BG_CARD };
+                                egui::Frame::default()
+                                    .fill(fill)
+                                    .inner_margin(egui::Margin::same(theme::SPACE_SM as i8))
+                                    .show(ui, |ui| {
+                                        ui.set_max_width((bubble_w - 2.0 * theme::SPACE_SM).max(80.0));
+                                        highlighted_text(ui, &u.text, &find_terms);
+                                    });
+                            });
                         });
-                        highlighted_text(ui, &u.text, &find_terms);
                     })
                     .response;
                 if find_terms.is_empty() || matches.contains(&i) {
@@ -1351,7 +1488,8 @@ impl WettekApp {
                 }
                 let (text, stamp, speaker) =
                     (u.text.clone(), fmt_duration(u.start), u.speaker.clone());
-                container_context_menu(&row, |ui| {
+                let turn_secondary = pointer_in_visible(ui, row.rect) && ui.input(|i| i.pointer.secondary_clicked());
+                container_context_menu(&row, turn_secondary, |ui| {
                     if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::CopyLine)).clicked() {
                         ui.ctx().copy_text(text.clone());
                         ui.close();
@@ -1361,7 +1499,7 @@ impl WettekApp {
                         ui.close();
                     }
                 });
-                ui.add_space(6.0);
+                ui.add_space(theme::SPACE_XS);
             }
             self.detail_turn_rects = turn_rects;
         });
@@ -1762,19 +1900,16 @@ impl WettekApp {
                 });
             });
                 let dir = session.dir.clone();
-                let pointer_in_card = ui
-                    .input(|i| i.pointer.interact_pos().or_else(|| i.pointer.hover_pos()))
-                    .map(|pos| card.response.rect.contains(pos))
-                    .unwrap_or(false);
+                let pointer_in_card = pointer_in_visible(ui, card.response.rect);
                 if pointer_in_card {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
                 card.response.clone().on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipView));
-                let card_clicked = pointer_in_card && ui.input(|i| i.pointer.primary_clicked());
-                if card_clicked {
+                if pointer_in_card && ui.input(|i| i.pointer.primary_clicked()) {
                     self.open_detail(dir.clone());
                 }
-                container_context_menu(&card.response, |ui| {
+                let secondary = pointer_in_card && ui.input(|i| i.pointer.secondary_clicked());
+                container_context_menu(&card.response, secondary, |ui| {
             if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::OpenFolder)).clicked() {
                 open_path(&dir);
                 ui.close();
@@ -1826,11 +1961,19 @@ fn spawn_setup_probe() -> std::sync::mpsc::Receiver<(Option<String>, crate::setu
 
 /// Context menu that opens on secondary clicks anywhere in the container,
 /// even over child widgets, without adding any extra (click-stealing) widget.
-fn container_context_menu(response: &egui::Response, add: impl FnOnce(&mut egui::Ui)) {
+fn pointer_in_visible(ui: &egui::Ui, rect: egui::Rect) -> bool {
+    ui.input(|i| i.pointer.interact_pos().or_else(|| i.pointer.hover_pos()))
+        .map(|p| rect.intersect(ui.clip_rect()).contains(p))
+        .unwrap_or(false)
+}
+
+/// Context menu for a container, gated by a clip-aware secondary click so
+/// scrolled-out rows never steal clicks from widgets above the scroll area.
+fn container_context_menu(response: &egui::Response, open_trigger: bool, add: impl FnOnce(&mut egui::Ui)) {
     egui::Popup::context_menu(response)
-        .open_memory(if response.container_secondary_clicked() {
+        .open_memory(if open_trigger {
             Some(egui::SetOpenCommand::Bool(true))
-        } else if response.container_clicked() {
+        } else if response.clicked() {
             Some(egui::SetOpenCommand::Bool(false))
         } else {
             None
