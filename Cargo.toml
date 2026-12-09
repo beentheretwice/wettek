@@ -11,9 +11,11 @@ path = "src/main.rs"
 winresource = "0.1"
 
 [dependencies]
+native-theme = { version = "0.8", features = ["windows", "palettes"] }
+native-theme-egui = "0.8"
 chrono = "0.4.45"
 crossbeam-channel = "0.5.17"
-eframe = { version = "0.38.0", default-features = false, features = ["default_fonts", "glow", "clipboard", "accesskit", "persistence"] }
+eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "clipboard", "accesskit", "persistence"] }
 hound = "3.5.1"
 opus-pure = "0.2.6"
 ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "tracing", "load-dynamic"] }
