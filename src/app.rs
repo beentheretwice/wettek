@@ -1,0 +1,2847 @@
+
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use eframe::egui::{self, Align, ComboBox, Layout, RichText, ScrollArea, Vec2};
+
+use crate::audio::DeviceInfo;
+use crate::recorder::{Event, Recorder, State};
+use crate::session::{Session, SessionMeta, TrackKind, fmt_bytes, fmt_duration, scan_sessions};
+use crate::transcribe::TranscribeProgress;
+use crate::transcript::Utterance;
+use crate::ui_theme::{self as theme};
+
+const MAX_PARALLEL: usize = 2;
+
+struct Job {
+    cancel: Arc<AtomicBool>,
+    pause: Arc<AtomicBool>,
+    state: JobState,
+}
+
+enum JobState {
+    Queued,
+    Running { base_s: f64, cur_s: f64, total_s: f64, paused: bool },
+}
+
+impl Job {
+    fn fraction(&self) -> Option<f32> {
+        match &self.state {
+            JobState::Running { base_s, cur_s, total_s, .. } if *total_s > 0.0 => {
+                Some(((base_s + cur_s) / total_s).clamp(0.0, 1.0) as f32)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Which screen is showing. List = recorder + sessions; Detail = one session.
+enum View {
+    List,
+    Detail(Box<DetailData>),
+}
+
+struct DetailData {
+    dir: PathBuf,
+    title: String,
+    subtitle: String,
+    summary: Option<String>,
+    utterances: Vec<Utterance>,
+    tasks: Vec<crate::tasks::TaskItem>,
+    has_transcript: bool,
+    citations: std::collections::HashMap<usize, Vec<u32>>,
+}
+
+pub struct WettekApp {
+    recorder: Recorder,
+    root: PathBuf,
+
+    mics: Vec<DeviceInfo>,
+    systems: Vec<DeviceInfo>,
+    sel_mic: Option<String>,
+    sel_sys: Option<String>,
+
+    levels: HashMap<TrackKind, f32>,
+    levels_smooth: HashMap<TrackKind, f32>,
+    progress: HashMap<TrackKind, (f64, u64)>,
+    active_devices: HashMap<TrackKind, String>,
+    track_errors: HashMap<TrackKind, String>,
+
+    sessions: Vec<Session>,
+    banner: Option<(String, bool)>,
+
+    jobs: HashMap<PathBuf, Job>,
+    job_queue: Vec<PathBuf>,
+    job_progress_rx: std::sync::mpsc::Receiver<(PathBuf, TranscribeProgress)>,
+    job_progress_tx: std::sync::mpsc::Sender<(PathBuf, TranscribeProgress)>,
+    transcribe_done_rx:
+        std::sync::mpsc::Receiver<(PathBuf, Result<std::path::PathBuf, String>)>,
+    transcribe_done_tx:
+        std::sync::mpsc::Sender<(PathBuf, Result<std::path::PathBuf, String>)>,
+
+    window_clamped: bool,
+    install_status: crate::install::Status,
+    lang: crate::i18n::Lang,
+    silence: crate::silence::SilenceMonitor,
+    auto_stop: crate::silence::AutoStop,
+    copy_dialog: bool,
+    cite_dialog: Option<usize>,
+    live_partial: (Option<std::time::Instant>, Vec<(String, String, f64)>),
+    turns_shown: usize,
+    lock_steps: std::collections::HashMap<(&'static str, PathBuf), u32>,
+    delete_target: Option<PathBuf>,
+    delete_choice: crate::session::DeleteChoice,
+    setup_rx: Option<std::sync::mpsc::Receiver<(Option<String>, crate::setup::Probes)>>,
+    setup: Option<SetupUi>,
+    install_rx: Option<std::sync::mpsc::Receiver<Result<crate::install::Outcome, String>>>,
+    quit_after_install: bool,
+    view: View,
+    /// Last time something was copied to the clipboard (drives "copied" hint).
+    copied_at: Option<std::time::Instant>,
+
+    settings: crate::settings::Settings,
+    show_settings: bool,
+
+    query: String,
+    filters: crate::search::Filters,
+    content_index: Option<std::sync::Arc<crate::search::ContentIndex>>,
+    content_hits: Vec<(PathBuf, usize)>,
+    index_building: bool,
+    index_rx: std::sync::mpsc::Receiver<std::sync::Arc<crate::search::ContentIndex>>,
+    index_tx: std::sync::mpsc::Sender<std::sync::Arc<crate::search::ContentIndex>>,
+    find_query: String,
+    /// Ordinal of the current find-match (drives prev/next + scroll-to).
+    find_sel: usize,
+    /// Turn rects from the previous detail frame (parallel to filtered order).
+    detail_turn_rects: Vec<egui::Rect>,
+    sum_status: HashMap<PathBuf, String>,
+    sum_done_rx: std::sync::mpsc::Receiver<(PathBuf, Result<std::path::PathBuf, String>)>,
+    sum_done_tx: std::sync::mpsc::Sender<(PathBuf, Result<std::path::PathBuf, String>)>,
+
+}
+
+impl WettekApp {
+    pub fn new(root: PathBuf) -> Self {
+        let settings = crate::settings::Settings::load();
+        let recorder = Recorder::new();
+        recorder.scan_devices_async();
+        let sessions = scan_sessions(&root);
+        let (dtx, drx) = std::sync::mpsc::channel();
+        let (ptx, prx) = std::sync::mpsc::channel();
+        let (stx, srx) = std::sync::mpsc::channel();
+        let (itx2, irx2) = std::sync::mpsc::channel();
+        let mut app = Self {
+            recorder,
+            root,
+            mics: Vec::new(),
+            systems: Vec::new(),
+            sel_mic: None,
+            sel_sys: None,
+            levels: HashMap::new(),
+            levels_smooth: HashMap::new(),
+            progress: HashMap::new(),
+            active_devices: HashMap::new(),
+            track_errors: HashMap::new(),
+            sessions,
+            banner: None,
+            jobs: HashMap::new(),
+            job_queue: Vec::new(),
+            job_progress_rx: prx,
+            job_progress_tx: ptx,
+            transcribe_done_rx: drx,
+            transcribe_done_tx: dtx,
+            window_clamped: false,
+            install_status: install_status_now(),
+            silence: crate::silence::SilenceMonitor::new(crate::silence::DEFAULT_THRESHOLD),
+            auto_stop: crate::silence::AutoStop::default(),
+            copy_dialog: false,
+            cite_dialog: None,
+            live_partial: (None, Vec::new()),
+            turns_shown: 60,
+            lock_steps: std::collections::HashMap::new(),
+            delete_target: None,
+            delete_choice: crate::session::DeleteChoice::Summary,
+            setup_rx: Some(spawn_setup_probe()),
+            setup: None,
+            install_rx: None,
+            quit_after_install: false,
+            view: View::List,
+            copied_at: None,
+            lang: crate::i18n::resolve(&settings.language),
+            settings,
+            show_settings: false,
+            query: String::new(),
+            filters: crate::search::Filters::default(),
+            content_index: None,
+            content_hits: Vec::new(),
+            index_building: false,
+            index_rx: irx2,
+            index_tx: itx2,
+            find_query: String::new(),
+            find_sel: 0,
+            detail_turn_rects: Vec::new(),
+            sum_status: HashMap::new(),
+            sum_done_rx: srx,
+            sum_done_tx: stx,
+        };
+        let stale = crate::session::find_stale_locks(&app.root);
+        let mut resumed = 0usize;
+        for (dir, kind, _progress) in stale {
+            if kind == "summarize" {
+                app.start_summarize(dir);
+            } else {
+                app.start_transcribe(dir);
+            }
+            resumed += 1;
+        }
+        if resumed > 0 {
+            app.banner = Some((
+                crate::i18n::tr(app.lang, crate::i18n::T::JobsResumed)
+                    .replace("{n}", &resumed.to_string()),
+                true,
+            ));
+        }
+        app
+    }
+
+    fn start_summarize(&mut self, dir: PathBuf) {
+        if self.sum_status.contains_key(&dir) {
+            return;
+        }
+        self.sum_status.insert(dir.clone(), "summarizing…".into());
+        crate::session::write_job_lock(&dir, "summarize", 0.0);
+        let tx = self.sum_done_tx.clone();
+        let settings = self.settings.clone();
+        std::thread::spawn(move || {
+            let mut log = |_l: String| {};
+            let res = crate::summarize::summarize_session(&dir, &settings, &mut log)
+                .map_err(|e| e.to_string());
+            let _ = tx.send((dir, res));
+        });
+    }
+
+    fn open_detail(&mut self, dir: PathBuf) {
+        let meta: Option<SessionMeta> = std::fs::read_to_string(dir.join("meta.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok());
+        let title = meta
+            .as_ref()
+            .and_then(|m| m.title.clone())
+            .unwrap_or_else(|| {
+                pretty_name(&dir.file_name().unwrap_or_default().to_string_lossy())
+            });
+        let subtitle = match &meta {
+            Some(m) => {
+                let devices = m
+                    .tracks
+                    .iter()
+                    .map(|(_, t)| t.device.clone())
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                format!(
+                    "{} · {}{}",
+                    crate::humantime::relative_title(self.lang, &m.started_at, crate::humantime::now_local()),
+                    crate::humantime::human_duration(m.duration_s()),
+                    if devices.is_empty() { String::new() } else { format!(" · {devices}") }
+                )
+            }
+            None => String::new(),
+        };
+        let summary = std::fs::read_to_string(dir.join("summary.md")).ok();
+        let utterances = std::fs::read_to_string(dir.join("transcript.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .and_then(|v| {
+                serde_json::from_value::<Vec<Utterance>>(v.get("utterances")?.clone()).ok()
+            })
+            .unwrap_or_default();
+        self.copy_dialog = false;
+        self.turns_shown = 60;
+        let tasks = crate::tasks::for_session(&dir);
+        let has_transcript = dir.join("transcript.md").is_file();
+        let citations = crate::citations::load(&dir);
+        self.view = View::Detail(Box::new(DetailData {
+            dir,
+            title,
+            subtitle,
+            summary,
+            utterances,
+            tasks,
+            has_transcript,
+            citations,
+        }));
+    }
+
+    fn start_setup_install(&mut self) {
+        let Some(setup) = &mut self.setup else { return };
+        if setup.running {
+            return;
+        }
+        let missing = setup.missing.clone();
+        let install_python = missing.contains(&crate::setup::Missing::Python);
+        let pip = install_python || missing.contains(&crate::setup::Missing::FasterWhisper);
+        let models = missing.contains(&crate::setup::Missing::Models);
+        if install_python && !setup.winget {
+            return;
+        }
+        let plan = crate::setup::SetupPlan {
+            python_bin: setup.python_bin.clone(),
+            install_python,
+            pip,
+            models,
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || crate::setup::run_setup(plan, tx));
+        setup.events = Some(rx);
+        setup.running = true;
+        setup.failed = None;
+        setup.log.clear();
+        setup.pct = None;
+    }
+
+    fn recheck_setup(&mut self) {
+        self.setup = None;
+        self.setup_rx = Some(spawn_setup_probe());
+    }
+
+    fn render_live_partial(&mut self, ui: &mut egui::Ui, data: &DetailData) {
+        let stale = self
+            .live_partial
+            .0
+            .map(|t| t.elapsed().as_millis() > 900)
+            .unwrap_or(true);
+        if stale {
+            let mut items: Vec<(String, String, f64)> = Vec::new();
+            for (file, speaker) in [("mic.partial.jsonl", "Me"), ("system.partial.jsonl", "Them")] {
+                if let Ok(content) = std::fs::read_to_string(data.dir.join(file)) {
+                    for line in content.lines() {
+                        if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
+                let text = v.get("text").and_then(|t| t.as_str()).unwrap_or("").trim();
+                let start = v.get("start").and_then(|t| t.as_f64()).unwrap_or(0.0);
+                if !text.is_empty() {
+                    items.push((speaker.to_string(), text.to_string(), start));
+                }
+                        }
+                    }
+                }
+            }
+            items.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
+            self.live_partial = (Some(std::time::Instant::now()), items);
+        }
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::TranscribingLive))
+                    .small()
+                    .color(theme::cur().amber),
+            );
+            let phase = (std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() / 500)
+                .unwrap_or(0)
+                % 3) as usize;
+            let dots = "•".repeat(1 + phase);
+            ui.label(RichText::new(dots).small().color(theme::cur().amber));
+        });
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+        let user_name = self.settings.user_name.trim().to_string();
+        let bubble_w = (ui.available_width() * 0.618).max(200.0);
+        let items = self.live_partial.1.clone();
+        let mut grouped: Vec<(String, String, f64)> = Vec::new();
+        for (speaker, text, start) in items {
+            if let Some(last) = grouped.last_mut() {
+                if last.0 == speaker {
+                    last.1 = format!("{} {}", last.1, text);
+                    continue;
+                }
+            }
+            grouped.push((speaker, text, start));
+        }
+        for (speaker, text, start) in grouped {
+            let is_user = speaker == "Me";
+            let display = if is_user && !user_name.is_empty() { user_name.clone() } else { speaker.clone() };
+            ui.horizontal(|ui| {
+                if is_user {
+                    let pad = (ui.available_width() - bubble_w).max(0.0);
+                    ui.add_space(pad);
+                }
+                ui.add_space(theme::SPACE_XXS);
+                ui.vertical(|ui| {
+                    ui.set_max_width(bubble_w);
+                    ui.label(
+                        RichText::new(format!("{} · {}", display, crate::session::fmt_duration(start)))
+                .small()
+                .color(theme::cur().label_secondary),
+                    );
+                    egui::Frame::default()
+                        .fill(if is_user { theme::cur().accent } else { theme::cur().bg_card })
+                        .inner_margin(egui::Margin::same(theme::SPACE_SM as i8))
+                        .show(ui, |ui| {
+                ui.set_max_width((bubble_w - 2.0 * theme::SPACE_SM).max(80.0));
+                ui.label(RichText::new(text).size(theme::T_BODY));
+                        });
+                });
+            });
+            if is_user {
+                ui.add_space(theme::SPACE_XS);
+            }
+            ui.add_space(theme::SPACE_XXS);
+        }
+    }
+
+    fn delete_dialog(&mut self, ui: &mut egui::Ui) {
+        use crate::i18n::T;
+        use crate::session::DeleteChoice;
+        let Some(dir) = self.delete_target.clone() else { return };
+        let lang = self.lang;
+        let (mut confirm, mut cancel) = (false, false);
+        egui::Window::new(crate::i18n::tr(lang, T::DeleteTitle))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ui.ctx(), |ui| {
+                ui.set_width(408.0);
+                ui.label(RichText::new(truncate(&pretty_name(
+                    &dir.file_name().unwrap_or_default().to_string_lossy(),
+                ), 40)).color(theme::cur().label_secondary));
+                ui.add_space(theme::SPACE_XS);
+                ui.radio_value(&mut self.delete_choice, DeleteChoice::Summary, crate::i18n::tr(lang, T::DeleteChoiceSummary));
+                ui.radio_value(&mut self.delete_choice, DeleteChoice::SummaryTranscript, crate::i18n::tr(lang, T::DeleteChoiceSummaryTranscript));
+                ui.radio_value(&mut self.delete_choice, DeleteChoice::All, crate::i18n::tr(lang, T::DeleteChoiceAll));
+                ui.add_space(theme::SPACE_SM);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(crate::i18n::tr(lang, T::Delete)).color(theme::cur().text_danger),
+                            )
+                            .fill(theme::cur().bg_danger)
+                            .min_size(egui::Vec2::new(0.0, theme::BTN_H)),
+                        )
+                        .clicked()
+                    {
+                        confirm = true;
+                    }
+                    if ui
+                        .add(egui::Button::new(crate::i18n::tr(lang, T::Cancel)).min_size(egui::Vec2::new(0.0, theme::BTN_H)))
+                        .clicked()
+                    {
+                        cancel = true;
+                    }
+                });
+            });
+        if confirm {
+            match crate::session::execute_delete(&dir, self.delete_choice) {
+                Ok(()) => {
+                    self.banner = Some((
+                        format!(
+                            "{}: {}",
+                            crate::i18n::tr(lang, T::DeletedBanner),
+                            pretty_name(&dir.file_name().unwrap_or_default().to_string_lossy())
+                        ),
+                        true,
+                    ));
+                    if matches!(&self.view, View::Detail(d) if d.dir == dir) {
+                        self.view = View::List;
+                    }
+                    self.sessions = crate::session::scan_sessions(&self.root);
+                    self.invalidate_index();
+                }
+                Err(e) => {
+                    self.banner = Some((format!("{}: {e}", crate::i18n::tr(lang, T::DeleteTitle)), false));
+                }
+            }
+            self.delete_target = None;
+        }
+        if cancel {
+            self.delete_target = None;
+        }
+    }
+
+    fn setup_dialog(&mut self, ui: &mut egui::Ui) {
+        if self.setup.is_none() {
+            return;
+        }
+        use crate::i18n::T;
+        use crate::setup::Missing;
+        let lang = self.lang;
+        let (mut install, mut recheck, mut close, mut open_python) = (false, false, false, false);
+        egui::Window::new(crate::i18n::tr(lang, T::SetupTitle))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ui.ctx(), |ui| {
+                let Some(setup) = self.setup.as_mut() else { return };
+                ui.set_width(432.0);
+                ui.label(crate::i18n::tr(lang, T::SetupIntro));
+                ui.add_space(theme::SPACE_XS);
+                for m in &setup.missing {
+                    let key = match m {
+                        Missing::Python => T::SetupMissingPython,
+                        Missing::FasterWhisper => T::SetupMissingPip,
+                        Missing::Models => T::SetupMissingModels,
+                    };
+                    ui.label(format!("• {}", crate::i18n::tr(lang, key)));
+                }
+                let python_blocked = setup.missing.contains(&Missing::Python) && !setup.winget;
+                if python_blocked {
+                    ui.add_space(theme::SPACE_XS);
+                    ui.label(
+                        RichText::new(crate::i18n::tr(lang, T::SetupPythonManual)).color(theme::cur().amber),
+                    );
+                    if ui.button("python.org").clicked() {
+                        open_python = true;
+                    }
+                }
+                if setup.running {
+                    match setup.pct {
+                        Some(p) => {
+                            ui.add(
+                                egui::ProgressBar::new(p as f32 / 100.0).show_percentage(),
+                            );
+                        }
+                        None => {
+                            ui.add(egui::ProgressBar::new(1.0).animate(true));
+                        }
+                    }
+                }
+                for line in &setup.log {
+                    ui.label(RichText::new(line).small().color(theme::cur().label_secondary));
+                }
+                if let Some(e) = &setup.failed {
+                    ui.label(
+                        RichText::new(format!(
+                            "{}: {e}",
+                            crate::i18n::tr(lang, T::SetupFailedPrefix)
+                        ))
+                        .color(theme::cur().text_danger),
+                    );
+                }
+                ui.add_space(theme::SPACE_XS);
+                ui.horizontal(|ui| {
+                    let label = if setup.failed.is_some() {
+                        crate::i18n::tr(lang, T::SetupRetry)
+                    } else {
+                        crate::i18n::tr(lang, T::SetupInstall)
+                    };
+                    if ui
+                        .add_enabled(!setup.running && !python_blocked, egui::Button::new(label))
+                        .clicked()
+                    {
+                        install = true;
+                    }
+                    if ui
+                        .add_enabled(!setup.running, egui::Button::new(crate::i18n::tr(lang, T::SetupRecheck)))
+                        .clicked()
+                    {
+                        recheck = true;
+                    }
+                    if ui
+                        .add_enabled(!setup.running, egui::Button::new(crate::i18n::tr(lang, T::SetupClose)))
+                        .clicked()
+                    {
+                        close = true;
+                    }
+                });
+            });
+        if install {
+            self.start_setup_install();
+        }
+        if recheck {
+            self.recheck_setup();
+        }
+        if close {
+            self.setup = None;
+        }
+        if open_python {
+            open_path(std::path::Path::new("https://www.python.org/downloads/"));
+        }
+    }
+
+    fn start_install_toggle(&mut self) {
+        let Some(layout) = crate::install::layout_from_env() else {
+            self.banner = Some((crate::i18n::tr(self.lang, crate::i18n::T::InstallEnvMissing).into(), false));
+            return;
+        };
+        let detected = crate::install::detect(&layout);
+        let steps = match crate::install::status(&layout, &detected) {
+            crate::install::Status::NotInstalled => crate::install::plan_install(&layout, &detected),
+            crate::install::Status::Installed { running_from_install } => {
+                crate::install::plan_uninstall(&layout, running_from_install)
+            }
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::install::run(steps).map_err(|e| e.to_string()));
+        });
+        self.install_rx = Some(rx);
+        self.banner = Some((crate::i18n::tr(self.lang, crate::i18n::T::Working).into(), true));
+    }
+
+    fn handle_events(&mut self) {
+        if let Some(rx) = &self.setup_rx {
+            if let Ok((python_bin, probes)) = rx.try_recv() {
+                self.setup_rx = None;
+                let missing = crate::setup::missing(&probes);
+                if missing.is_empty() {
+                    if self.settings.python_path.trim().is_empty() {
+                        if let Some(bin) = python_bin.filter(|b| b != "python") {
+                            self.settings.python_path = bin;
+                            let _ = self.settings.save();
+                        }
+                    }
+                } else {
+                    self.setup = Some(SetupUi::new(missing, python_bin));
+                }
+            }
+        }
+        if let Some(setup) = &mut self.setup {
+            let mut done = false;
+            if let Some(rx) = &setup.events {
+                loop {
+                    let ev = match rx.try_recv() {
+                        Ok(ev) => ev,
+                        Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            setup.running = false;
+                            if setup.failed.is_none() {
+                                setup.failed = Some("setup worker stopped unexpectedly".into());
+                            }
+                            break;
+                        }
+                    };
+                    {
+                    match ev {
+                        crate::setup::SetupEvent::Step(msg) => {
+                            setup.pct = None;
+                            setup.log.push(setup_msg_text(self.lang, &msg));
+                        }
+                        crate::setup::SetupEvent::DownloadPct { name, pct } => {
+                            setup.pct = pct;
+                            setup.log.push(match pct {
+                                Some(p) => format!("{name}: {p}%"),
+                                None => format!("{name}: …"),
+                            });
+                        }
+                        crate::setup::SetupEvent::Done => done = true,
+                        crate::setup::SetupEvent::Failed(e) => {
+                            setup.running = false;
+                            setup.failed = Some(e);
+                        }
+                    }
+                    }
+                }
+                let overflow = setup.log.len().saturating_sub(5);
+                if overflow > 0 {
+                    setup.log.drain(..overflow);
+                }
+            }
+            if done {
+                self.setup = None;
+                self.setup_rx = Some(spawn_setup_probe());
+                self.banner = Some((crate::i18n::tr(self.lang, crate::i18n::T::SetupDone).to_string(), true));
+            }
+        }
+        if let Some(rx) = &self.install_rx {
+            if let Ok(res) = rx.try_recv() {
+                self.install_rx = None;
+                match res {
+                    Ok(out) => {
+                        self.banner = Some((
+                            match out.kind {
+                                crate::install::OutcomeKind::Installed => {
+                                    crate::i18n::tr(self.lang, crate::i18n::T::InstalledOk)
+                                }
+                                crate::install::OutcomeKind::Uninstalled => {
+                                    crate::i18n::tr(self.lang, crate::i18n::T::UninstalledOk)
+                                }
+                            }
+                            .to_string(),
+                            true,
+                        ));
+                        self.install_status = install_status_now();
+                        self.quit_after_install = out.quit;
+                    }
+                    Err(e) => {
+                        self.banner = Some((
+                            format!("{}: {e}", crate::i18n::tr(self.lang, crate::i18n::T::InstallFailed)),
+                            false,
+                        ))
+                    }
+                }
+            }
+        }
+        while let Ok(index) = self.index_rx.try_recv() {
+            self.index_building = false;
+            self.content_index = Some(index);
+            self.refresh_content_hits();
+        }
+        while let Ok((dir, result)) = self.sum_done_rx.try_recv() {
+            self.sum_status.remove(&dir);
+            crate::session::clear_job_lock(&dir);
+            match result {
+                Ok(_) => {
+                    self.sessions = crate::session::scan_sessions(&self.root);
+                    if matches!(&self.view, View::Detail(d) if d.dir == dir) {
+                        self.open_detail(dir.clone());
+                    }
+                    self.invalidate_index();
+                }
+                Err(e) => {
+                    self.banner = Some((
+                        format!("{}: {e}", crate::i18n::tr(self.lang, crate::i18n::T::SummarizeFailed)),
+                        false,
+                    ))
+                }
+            }
+        }
+        while let Ok((dir, msg)) = self.job_progress_rx.try_recv() {
+            if let Some(job) = self.jobs.get_mut(&dir) {
+                if let JobState::Running { base_s, cur_s, .. } = &mut job.state {
+                    match msg {
+                        TranscribeProgress::TrackStart { .. } => {
+                            *base_s += *cur_s;
+                            *cur_s = 0.0;
+                        }
+                        TranscribeProgress::AsrProgress { secs } => *cur_s = secs,
+                        TranscribeProgress::Stage(_) => {}
+                    }
+                }
+            }
+            let pct = self.jobs.get(&dir).and_then(|j| j.fraction()).unwrap_or(0.0);
+            let step = (pct * 20.0) as u32;
+            let key = ("joblock-step", dir.clone());
+            let last = self.lock_steps.get(&key).copied().unwrap_or(u32::MAX);
+            if last != step {
+                self.lock_steps.insert(key, step);
+                crate::session::write_job_lock(&dir, "transcribe", pct);
+            }
+        }
+        while let Ok((dir, result)) = self.transcribe_done_rx.try_recv() {
+            self.jobs.remove(&dir);
+            match result {
+                Ok(_) => {
+                    crate::session::clear_job_lock(&dir);
+                    self.lock_steps.remove(&("joblock-step", dir.clone()));
+                    if matches!(&self.view, View::Detail(d) if d.dir == dir) {
+                        self.open_detail(dir.clone());
+                    }
+                    if self.settings.auto_notes {
+                        self.start_summarize(dir.clone());
+                    }
+                }
+                Err(e) if e.contains("cancelled") => {
+                    crate::session::clear_job_lock(&dir);
+                    self.lock_steps.remove(&("joblock-step", dir.clone()));
+                }
+                Err(e) => {
+                    crate::session::clear_job_lock(&dir);
+                    self.lock_steps.remove(&("joblock-step", dir.clone()));
+                    self.banner = Some((
+                        format!("{}: {e}", crate::i18n::tr(self.lang, crate::i18n::T::TranscribeFailed)),
+                        false,
+                    ))
+                }
+            }
+            self.pump_queue();
+        }
+        for ev in self.recorder.poll() {
+            match ev {
+                Event::DevicesScanned { mics, systems } => {
+                    self.mics = mics;
+                    self.systems = systems;
+                }
+                Event::TrackStarted(kind, device) => {
+                    self.active_devices.insert(kind, device);
+                    self.track_errors.remove(&kind);
+                }
+                Event::TrackError(kind, msg) => {
+                    self.track_errors.insert(kind, msg);
+                }
+                Event::Level(kind, peak) => {
+                    self.levels.insert(kind, peak);
+                }
+                Event::Progress(kind, secs, bytes) => {
+                    self.progress.insert(kind, (secs, bytes));
+                }
+                Event::TrackFinished(..) => {}
+                Event::Error(msg) => self.banner = Some((msg, false)),
+                Event::Stopped => {
+                    self.levels.clear();
+                    self.progress.clear();
+                    self.active_devices.clear();
+                    self.sessions = scan_sessions(&self.root);
+                    self.invalidate_index();
+                    if self.settings.auto_notes {
+                        let newest = self
+                            .sessions
+                            .first()
+                            .filter(|s| {
+                                s.meta.is_some() && !s.dir.join("transcript.md").is_file()
+                            })
+                            .map(|s| s.dir.clone());
+                        if let Some(dir) = newest {
+                            self.start_transcribe(dir);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Queue a transcription; at most MAX_PARALLEL run at once.
+    fn start_transcribe(&mut self, dir: PathBuf) {
+        if self.jobs.contains_key(&dir) {
+            return;
+        }
+        let job = Job {
+            cancel: Arc::new(AtomicBool::new(false)),
+            pause: Arc::new(AtomicBool::new(false)),
+            state: JobState::Queued,
+        };
+        crate::session::write_job_lock(&dir, "transcribe", 0.0);
+        self.jobs.insert(dir.clone(), job);
+        if self.running_count() < MAX_PARALLEL {
+            self.spawn_job(dir);
+        } else {
+            self.job_queue.push(dir);
+        }
+    }
+
+    fn running_count(&self) -> usize {
+        self.jobs.values().filter(|j| matches!(j.state, JobState::Running { .. })).count()
+    }
+
+    fn spawn_job(&mut self, dir: PathBuf) {
+        let total_s = std::fs::read_to_string(dir.join("meta.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str::<SessionMeta>(&s).ok())
+            .map(|m| m.tracks.iter().map(|(_, t)| t.duration_s).sum::<f64>())
+            .unwrap_or(0.0);
+        let Some(job) = self.jobs.get_mut(&dir) else { return };
+        job.state = JobState::Running { base_s: 0.0, cur_s: 0.0, total_s, paused: false };
+        let cancel = job.cancel.clone();
+        let pause = job.pause.clone();
+        let tx = self.transcribe_done_tx.clone();
+        let ptx = self.job_progress_tx.clone();
+        let vocab_override = {
+            let v = self.settings.vocab_prompt.trim().to_string();
+            if v.is_empty() { None } else { Some(v) }
+        };
+        let user_name = {
+            let n = self.settings.user_name.trim().to_string();
+            if n.is_empty() {
+                None
+            } else {
+                Some((n, self.settings.user_name_pronunciation.trim().to_string()))
+            }
+        };
+        let python = {
+            let p = self.settings.python_path.trim().to_string();
+            if p.is_empty() { None } else { Some(p) }
+        };
+        std::thread::spawn(move || {
+            let opts = crate::transcribe::TranscribeOptions {
+                cancel: Some(cancel),
+                pause: Some(pause),
+                progress: Some(ptx),
+                vocab_text: vocab_override,
+                user_name,
+                python,
+                ..Default::default()
+            };
+            let mut log = |_line: String| {};
+            let res = crate::transcribe::transcribe_session_auto(&dir, &opts, true, &mut log)
+                .map(|(md, _)| md)
+                .map_err(|e| e.to_string());
+            let _ = tx.send((dir, res));
+        });
+    }
+
+    fn pump_queue(&mut self) {
+        while self.running_count() < MAX_PARALLEL {
+            let Some(next) = self.job_queue.first().cloned() else { break };
+            self.job_queue.retain(|d| d != &next);
+            if self.jobs.contains_key(&next) {
+                self.spawn_job(next);
+            }
+        }
+    }
+
+    fn start_recording(&mut self) {
+        self.silence.reset(std::time::Instant::now());
+        self.auto_stop.warned_at = None;
+        self.track_errors.clear();
+        self.levels.clear();
+        self.progress.clear();
+        if let Err(e) = self
+            .recorder
+            .start(&self.root, self.sel_mic.clone(), self.sel_sys.clone())
+        {
+            self.banner = Some((format!("could not start recording: {e}"), false));
+        }
+    }
+
+    fn record_card(&mut self, ui: &mut egui::Ui) {
+        let state = self.recorder.state();
+        egui::Frame::group(ui.style())
+            .fill(theme::cur().bg_card)
+            .corner_radius(theme::R_CARD)
+            .inner_margin(theme::PAD_WINDOW)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                match state {
+                    State::Idle => self.idle_controls(ui),
+                    State::Recording { paused } => self.recording_controls(ui, paused),
+                    State::Stopping => {
+                        ui.horizontal(|ui| {
+                            ui.add(egui::Spinner::new());
+                            ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::FinalizingFiles)).color(theme::cur().label_secondary));
+                        });
+                    }
+                }
+            });
+    }
+
+    fn idle_controls(&mut self, ui: &mut egui::Ui) {
+        let no_devices = self.mics.is_empty() && self.systems.is_empty();
+
+        let open = collapse_header(
+            ui,
+            "record-panel",
+            crate::i18n::tr(self.lang, crate::i18n::T::RecordingSection),
+            crate::i18n::tr(self.lang, crate::i18n::T::TipCollapse),
+        );
+        if open {
+            ui.horizontal(|ui| {
+                ui.add_space(theme::SPACE_XS);
+                if ui
+                    .add(egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::RefreshDevicesBtn)))
+                    .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::MenuRefreshDevices))
+                    .clicked()
+                {
+                    self.recorder.scan_devices_async();
+                }
+            });
+        }
+        if open {
+            egui::Grid::new("devices").num_columns(2).spacing([8.0, 8.0]).show(ui, |ui| {
+                device_picker(ui, crate::i18n::tr(self.lang, crate::i18n::T::Microphone), &self.mics, &mut self.sel_mic, self.lang);
+                device_picker(ui, crate::i18n::tr(self.lang, crate::i18n::T::SystemAudio), &self.systems, &mut self.sel_sys, self.lang);
+            });
+            ui.add_space(theme::SPACE_XS);
+            let btn = egui::Button::new(
+                RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::StartRecording))
+                    .size(theme::T_HEADLINE)
+                    .color(theme::cur().red),
+            )
+            .corner_radius(8.0)
+            .min_size(Vec2::new(ui.available_width(), theme::BTN_H_LG));
+            if ui
+                .add_enabled(!no_devices, btn)
+                .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipStart))
+                .clicked()
+            {
+                self.start_recording();
+            }
+            if no_devices {
+                ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::LookingForDevices)).small().color(theme::cur().label_secondary));
+            }
+        }
+    }
+
+    fn recording_controls(&mut self, ui: &mut egui::Ui, paused: bool) {
+
+        if ui.input(|i| i.key_pressed(egui::Key::Space)) {
+            self.recorder.set_paused(!paused);
+        }
+
+        let now = std::time::Instant::now();
+        let peak = self.levels.values().copied().fold(0.0f32, f32::max);
+        self.silence.update(peak, now);
+        let mut expired = false;
+        let mut warning_remaining: Option<u64> = None;
+        if self.settings.auto_stop_silence && !paused {
+            match self.auto_stop.update(
+                &self.silence,
+                now,
+                std::time::Duration::from_secs(u64::from(self.settings.silence_minutes) * 60),
+                60,
+            ) {
+                crate::silence::AutoStopState::Active => {}
+                crate::silence::AutoStopState::Warning { remaining } => {
+                    warning_remaining = Some(remaining.as_secs().max(1));
+                    ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+                }
+                crate::silence::AutoStopState::Expired => expired = true,
+            }
+        } else {
+            self.auto_stop.warned_at = None;
+        }
+
+        let elapsed = self
+            .progress
+            .values()
+            .map(|(s, _)| *s)
+            .fold(0.0_f64, f64::max);
+
+        ui.horizontal(|ui| {
+            let (chip_text, chip_color) = if paused {
+                (crate::i18n::tr(self.lang, crate::i18n::T::PausedChip), theme::cur().amber)
+            } else {
+                ("REC", theme::cur().red)
+            };
+
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
+
+            let alpha = if !paused && crate::motion::animations_enabled() {
+                let time = ui.input(|i| i.time) as f32;
+                0.55 + 0.45 * (0.5 + 0.5 * (time * std::f32::consts::TAU / 1.6).sin())
+            } else {
+                1.0
+            };
+            ui.painter().circle_filled(rect.center(), 4.5, chip_color.gamma_multiply(alpha));
+            ui.label(RichText::new(chip_text).color(chip_color).strong());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(
+                    RichText::new(fmt_duration(elapsed))
+                        .size(theme::T_DISPLAY)
+                        .monospace()
+                        .strong(),
+                );
+            });
+        });
+
+        ui.add_space(6.0);
+
+        for kind in TrackKind::ALL {
+            if let Some(err) = self.track_errors.get(&kind) {
+                track_row(ui, kind, None, 0, Some(err.clone()), self.lang);
+                continue;
+            }
+            if let Some(dev) = self.active_devices.get(&kind) {
+                let instant = self.levels.get(&kind).copied().unwrap_or(0.0);
+                let level = if crate::motion::animations_enabled() {
+                    let s = crate::motion::meter_step(
+                        self.levels_smooth.get(&kind).copied().unwrap_or(0.0),
+                        instant,
+                    );
+                    self.levels_smooth.insert(kind, s);
+                    s
+                } else {
+                    instant
+                };
+                let bytes = self.progress.get(&kind).map(|(_, b)| *b).unwrap_or(0);
+                track_row(ui, kind, Some((dev.clone(), level)), bytes, None, self.lang);
+            }
+        }
+
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            let pause_label = if paused {
+                crate::i18n::tr(self.lang, crate::i18n::T::Resume)
+            } else {
+                crate::i18n::tr(self.lang, crate::i18n::T::Pause)
+            };
+            let pause_btn = egui::Button::new(
+                RichText::new(format!(
+                    "{pause_label} ({})",
+                    crate::i18n::tr(self.lang, crate::i18n::T::SpaceKey)
+                ))
+                .size(theme::T_SUBHEAD),
+            )
+                .corner_radius(theme::R_BUTTON)
+                .min_size(Vec2::new(ui.available_width() / 2.0 - theme::SPACE_XS, theme::BTN_H));
+            if ui.add(pause_btn).on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipPauseRec)).clicked() {
+                self.recorder.set_paused(!paused);
+            }
+            if let Some(secs) = warning_remaining {
+                egui::Frame::group(ui.style())
+                    .fill(theme::cur().bg_card)
+                    .corner_radius(theme::R_CARD)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(
+                            RichText::new(
+                                crate::i18n::tr(self.lang, crate::i18n::T::SilenceWarning)
+                                    .replace("{s}", &secs.to_string()),
+                            )
+                            .color(theme::cur().amber),
+                        );
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::KeepRecording))
+                                        .min_size(egui::Vec2::new(0.0, theme::BTN_H)),
+                                )
+                                .clicked()
+                            {
+                                self.auto_stop.keep_recording(&mut self.silence, now);
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::StopNow))
+                                        .min_size(egui::Vec2::new(0.0, theme::BTN_H)),
+                                )
+                                .clicked()
+                            {
+                                expired = true;
+                            }
+                        });
+                    });
+                ui.add_space(theme::SPACE_XS);
+            }
+            let stop_btn = egui::Button::new(
+                RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Stop))
+                    .size(theme::T_HEADLINE)
+                    .color(theme::cur().red),
+            )
+                .corner_radius(8.0)
+                .min_size(Vec2::new(ui.available_width(), theme::BTN_H));
+            if ui.add(stop_btn).on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipStop)).clicked() {
+                self.recorder.stop();
+            }
+            if expired {
+                self.auto_stop.keep_recording(&mut self.silence, now);
+                self.recorder.stop();
+                self.banner = Some((
+                    crate::i18n::tr(self.lang, crate::i18n::T::AutoStoppedBanner).to_string(),
+                    true,
+                ));
+            }
+        });
+    }
+
+    /// Session detail: summary + transcript, in-app (returns true on back).
+    fn detail_view(&mut self, ui: &mut egui::Ui, data: &mut DetailData) -> bool {
+        let mut back = false;
+
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            back = true;
+        }
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add(
+                    egui::Button::new(
+                        RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Back)).color(theme::cur().accent_text).size(theme::T_BODY),
+                    )
+                    .min_size(egui::Vec2::new(0.0, theme::BTN_H)),
+                )
+                .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipBack))
+                .clicked()
+            {
+                back = true;
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui
+                    .add(
+                        egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::OpenFolderLower))
+                            .min_size(egui::Vec2::new(0.0, theme::BTN_H)),
+                    )
+                    .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::MenuOpenFolder))
+                    .clicked()
+                {
+                    open_path(&data.dir);
+                }
+                if let Some(job) = self.jobs.get(&data.dir) {
+                    let label = match &job.state {
+                        JobState::Queued => crate::i18n::tr(self.lang, crate::i18n::T::Queued).to_string(),
+                        JobState::Running { paused: true, .. } => {
+                            crate::i18n::tr(self.lang, crate::i18n::T::JobPaused).to_string()
+                        }
+                        JobState::Running { .. } => match job.fraction() {
+                            Some(f) => format!("{}%", (f * 100.0) as u32),
+                            None => crate::i18n::tr(self.lang, crate::i18n::T::Transcribing).to_string(),
+                        },
+                    };
+                    ui.label(RichText::new(label).small().color(theme::cur().amber));
+                } else {
+                    let key = if data.has_transcript {
+                        crate::i18n::T::Retranscribe
+                    } else {
+                        crate::i18n::T::Transcribe
+                    };
+                    let tip = if data.has_transcript {
+                        crate::i18n::tr(self.lang, crate::i18n::T::TipRetranscribe)
+                    } else {
+                        crate::i18n::tr(self.lang, crate::i18n::T::TipTranscribe)
+                    };
+                    if ui
+                        .add(
+                            egui::Button::new(crate::i18n::tr(self.lang, key))
+                                .min_size(egui::Vec2::new(0.0, theme::BTN_H)),
+                        )
+                        .on_hover_text(tip)
+                        .clicked()
+                    {
+                        self.start_transcribe(data.dir.clone());
+                    }
+                }
+                if ui
+                    .add(
+                        egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::Delete))
+                            .min_size(egui::Vec2::new(0.0, theme::BTN_H)),
+                    )
+                    .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipDelete))
+                    .clicked()
+                {
+                    self.delete_target = Some(data.dir.clone());
+                    self.delete_choice = crate::session::DeleteChoice::Summary;
+                }
+                if (data.summary.is_some() || !data.utterances.is_empty())
+                    && ui
+                        .add(
+                            egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::CopyTranscript))
+                                .min_size(egui::Vec2::new(0.0, theme::BTN_H)),
+                        )
+                        .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipCopy))
+                        .clicked()
+                {
+                    self.copy_dialog = true;
+                }
+                if data.summary.is_some() || !data.utterances.is_empty() {
+                    if self.sum_status.contains_key(&data.dir) {
+                        ui.label(
+                            RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::SummarizingStatus))
+                                .small()
+                                .color(theme::cur().amber),
+                        );
+                    } else {
+                        let label = if data.summary.is_some() {
+                crate::i18n::tr(self.lang, crate::i18n::T::ReSummarize)
+            } else {
+                crate::i18n::tr(self.lang, crate::i18n::T::Summarize)
+            };
+                        let tip = if data.summary.is_some() {
+                            crate::i18n::tr(self.lang, crate::i18n::T::TipReSummarize)
+                        } else {
+                            crate::i18n::tr(self.lang, crate::i18n::T::TipSummarize)
+                        };
+                        if ui
+                            .add(egui::Button::new(label).min_size(egui::Vec2::new(0.0, theme::BTN_H)))
+                            .on_hover_text(tip)
+                            .clicked()
+                        {
+                            self.start_summarize(data.dir.clone());
+                        }
+                    }
+                }
+                if self.copied_at.map(|t| t.elapsed().as_secs_f32() < 1.5).unwrap_or(false) {
+                    ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Copied)).small().color(theme::cur().green));
+                    ui.ctx().request_repaint_after(Duration::from_millis(200));
+                }
+            });
+        });
+        ui.add_space(4.0);
+        let title_display =
+            crate::humantime::relative_title(self.lang, &data.title, crate::humantime::now_local());
+        ui.label(RichText::new(truncate(&title_display, 32)).size(theme::T_LARGE_TITLE).strong());
+        if !data.subtitle.is_empty() {
+            ui.label(RichText::new(&data.subtitle).size(theme::T_SUBHEAD).color(theme::cur().label_secondary));
+        }
+        ui.add_space(8.0);
+
+        let turns = crate::transcript::merge_turns(&data.utterances, 2.0);
+
+        let find_terms = crate::search::split_terms(&self.find_query);
+        let lines: Vec<(String, String)> = turns
+            .iter()
+            .map(|u| (u.speaker.clone(), u.text.clone()))
+            .collect();
+        let matches = crate::search::find_utterance_matches(&lines, &find_terms);
+        ui.horizontal(|ui| {
+            if !find_terms.is_empty() {
+                if matches.is_empty() {
+                    ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::NoMatches)).small().color(theme::cur().label_secondary));
+                } else {
+                    self.find_sel = self.find_sel.min(matches.len() - 1);
+                    ui.label(
+                        RichText::new(format!("{}/{}", self.find_sel + 1, matches.len()))
+                            .small()
+                            .color(theme::cur().label_secondary),
+                    );
+                    if ui
+                        .button(crate::i18n::tr(self.lang, crate::i18n::T::Prev))
+                        .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipFindPrev))
+                        .clicked()
+                    {
+                        self.find_sel = self.find_sel.saturating_sub(1);
+                    }
+                    if ui
+                        .button(crate::i18n::tr(self.lang, crate::i18n::T::Next))
+                        .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipFindNext))
+                        .clicked()
+                    {
+                        self.find_sel = (self.find_sel + 1).min(matches.len() - 1);
+                    }
+                }
+                if ui
+                    .button(crate::i18n::tr(self.lang, crate::i18n::T::Clear))
+                    .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::ClearSearchFilters))
+                    .clicked()
+                {
+                    self.find_query.clear();
+                    self.find_sel = 0;
+                }
+            } else {
+                self.find_sel = 0;
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let find_w = (ui.available_width() * 0.45).clamp(140.0, 240.0);
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.find_query)
+                        .desired_width(find_w)
+                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y))
+                        .hint_text(crate::i18n::tr(self.lang, crate::i18n::T::SearchPlaceholder)),
+                )
+                .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::FindHint));
+            });
+        });
+        ui.add_space(4.0);
+
+        let scroll_target = if !find_terms.is_empty() && !matches.is_empty() {
+            self.detail_turn_rects.get(matches[self.find_sel.min(matches.len() - 1)]).copied()
+        } else {
+            None
+        };
+        let mut turn_rects: Vec<egui::Rect> = Vec::new();
+        ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+            .show(ui, |ui| {
+
+            if let Some(rect) = scroll_target {
+                ui.scroll_to_rect(rect, Some(Align::Center));
+            }
+            if self.copy_dialog {
+                use crate::i18n::T;
+                let lang = self.lang;
+                let mut close = false;
+                egui::Window::new(crate::i18n::tr(lang, T::TipCopy))
+                    .collapsible(false)
+                    .resizable(false)
+                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    .show(ui.ctx(), |ui| {
+                        ui.set_width(320.0);
+                        if data.summary.is_some() {
+                            if ui
+                                .add(
+                                    egui::Button::new(crate::i18n::tr(lang, T::CopySummary))
+                                        .min_size(egui::Vec2::new(ui.available_width(), theme::BTN_H)),
+                                )
+                                .clicked()
+                            {
+                                if let Some(sum) = &data.summary {
+                                    ui.ctx().copy_text(sum.clone());
+                                }
+                                self.copied_at = Some(std::time::Instant::now());
+                                close = true;
+                            }
+                        }
+                        if !data.utterances.is_empty() {
+                            if ui
+                                .add(
+                                    egui::Button::new(crate::i18n::tr(lang, T::CopyTranscriptPlain))
+                                        .min_size(egui::Vec2::new(ui.available_width(), theme::BTN_H)),
+                                )
+                                .clicked()
+                            {
+                                let plain = data
+                                    .utterances
+                                    .iter()
+                                    .map(|u| u.text.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join("
+");
+                                ui.ctx().copy_text(plain);
+                                self.copied_at = Some(std::time::Instant::now());
+                                close = true;
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new(crate::i18n::tr(lang, T::CopyTranscriptFull))
+                                        .min_size(egui::Vec2::new(ui.available_width(), theme::BTN_H)),
+                                )
+                                .clicked()
+                            {
+                                ui.ctx().copy_text(format_transcript(data));
+                                self.copied_at = Some(std::time::Instant::now());
+                                close = true;
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new(crate::i18n::tr(lang, T::CopyWithTimeSpeaker))
+                                        .min_size(egui::Vec2::new(ui.available_width(), theme::BTN_H)),
+                                )
+                                .clicked()
+                            {
+                                let stamped = data
+                                    .utterances
+                                    .iter()
+                                    .map(|u| {
+                                        format!(
+                                            "[{}] {}: {}",
+                                            crate::session::fmt_duration(u.start),
+                                            u.speaker,
+                                            u.text
+                                        )
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .join("
+");
+                                ui.ctx().copy_text(stamped);
+                                self.copied_at = Some(std::time::Instant::now());
+                                close = true;
+                            }
+                        }
+                        ui.separator();
+                        if ui
+                            .add(
+                                egui::Button::new(crate::i18n::tr(lang, T::Cancel))
+                                    .min_size(egui::Vec2::new(ui.available_width(), theme::BTN_H)),
+                            )
+                            .clicked()
+                        {
+                            close = true;
+                        }
+                    });
+                if close {
+                    self.copy_dialog = false;
+                }
+            }
+            if let Some(idx) = self.cite_dialog {
+                use crate::i18n::T;
+                let lang = self.lang;
+                let mut close = false;
+                egui::Window::new(crate::i18n::tr(lang, T::CitationsTitle))
+                    .collapsible(false)
+                    .resizable(false)
+                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    .show(ui.ctx(), |ui| {
+                        ui.set_width(420.0);
+                        egui::ScrollArea::vertical()
+                            .max_height((ui.ctx().content_rect().height() * 0.5).max(160.0))
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                if let Some(refs) = data.citations.get(&idx) {
+                                    let turns = crate::transcript::merge_turns(&data.utterances, 2.0);
+                                    let mut sorted: Vec<u32> = refs.clone();
+                                    sorted.sort_unstable();
+                                    sorted.dedup();
+                                    for r in sorted {
+                                        if let Some(t) = turns.get((r as usize).saturating_sub(1)) {
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "[{}] {}: {}",
+                                                    crate::session::fmt_duration(t.start),
+                                                    t.speaker,
+                                                    t.text
+                                                ))
+                                                .size(theme::T_BODY),
+                                            );
+                                            ui.add_space(theme::SPACE_XXS);
+                                        }
+                                    }
+                                }
+                            });
+                        ui.separator();
+                        if ui
+                            .add(
+                                egui::Button::new(crate::i18n::tr(lang, T::Cancel))
+                                    .min_size(egui::Vec2::new(ui.available_width(), theme::BTN_H)),
+                            )
+                            .clicked()
+                        {
+                            close = true;
+                        }
+                    });
+                if close {
+                    self.cite_dialog = None;
+                }
+            }
+            let mut tasks_changed = false;
+            let mut cite_clicked: Option<usize> = None;
+            let mut enhance_clicked = false;
+            if let Some(summary) = &data.summary {
+                let summary_text = summary.clone();
+                let card = egui::Frame::group(ui.style())
+                    .fill(theme::cur().bg_card)
+                    .corner_radius(theme::R_CARD)
+                    .inner_margin(theme::PAD_SUMMARY)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        if self.sum_status.contains_key(&data.dir) {
+                            ui.multiply_opacity(0.6);
+                        }
+                        let mut in_tasks = false;
+                        let mut task_i = 0usize;
+                        for (idx, line) in summary_text.lines().enumerate() {
+                            let t = line.trim();
+                            if t.is_empty() {
+                                ui.add_space(theme::SPACE_XXS);
+                                continue;
+                            }
+                            if t.starts_with('#')
+                                && t.trim_start_matches('#').trim().eq_ignore_ascii_case("action items")
+                            {
+                                in_tasks = true;
+                                ui.label(RichText::new("Action Items").size(theme::T_BODY).color(theme::cur().label).strong());
+                                continue;
+                            }
+                            if t.starts_with('#') {
+                                in_tasks = false;
+                            }
+                            let cite_refs = data.citations.get(&idx).cloned().unwrap_or_default();
+                            let has_cite = !cite_refs.is_empty();
+                            let row = ui.horizontal(|ui| {
+                                let reserve = if has_cite { theme::BTN_H + theme::SPACE_SM } else { 0.0 };
+                                let text_w = (ui.available_width() - reserve).max(80.0);
+                                if in_tasks {
+                                    if let Some(task) = data.tasks.get_mut(task_i) {
+                                        task_i += 1;
+                                        let mut done = task.done;
+                                        let text = RichText::new(&task.text).size(theme::T_BODY);
+                                        let text = if done { text.color(theme::cur().label_secondary) } else { text };
+                                        ui.allocate_ui_with_layout(
+                                            egui::vec2(text_w, 0.0),
+                                            egui::Layout::left_to_right(Align::Min),
+                                            |ui| {
+                                                if ui.checkbox(&mut done, text).changed() {
+                                                    task.done = done;
+                                                    tasks_changed = true;
+                                                }
+                                            },
+                                        );
+                                    }
+                                } else {
+                                    let rt = if let Some(rest) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
+                                        RichText::new(format!("• {rest}")).size(theme::T_BODY)
+                                    } else if t.starts_with('#') {
+                                        RichText::new(t.trim_start_matches('#').trim())
+                                            .size(theme::T_BODY)
+                                            .strong()
+                                    } else {
+                                        RichText::new(t).size(theme::T_BODY)
+                                    };
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(text_w, 0.0),
+                                        egui::Layout::top_down(Align::Min),
+                                        |ui| {
+                                            ui.label(rt);
+                                        },
+                                    );
+                                }
+                                if has_cite {
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if ui
+                                            .add(egui::Button::new(format!("[{}]", cite_refs.len())))
+                                            .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipCite))
+                                            .clicked()
+                                        {
+                                            cite_clicked = Some(idx);
+                                        }
+                                    });
+                                }
+                            });
+                            let _ = row;
+                        }
+                        if data.citations.is_empty() && !self.sum_status.contains_key(&data.dir) {
+                            ui.add_space(theme::SPACE_XS);
+                            if ui
+                                .add(egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::EnhanceCitations)))
+                                .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipEnhance))
+                                .clicked()
+                            {
+                                enhance_clicked = true;
+                            }
+                        }
+                    });
+                let sum_secondary = pointer_in_visible(ui, card.response.rect)
+                    && ui.input(|i| i.pointer.secondary_clicked());
+                container_context_menu(&card.response, sum_secondary, |ui| {
+                    if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::CopySummary)).clicked() {
+                        ui.ctx().copy_text(summary_text.clone());
+                        self.copied_at = Some(std::time::Instant::now());
+                        ui.close();
+                    }
+                });
+                if let Some(idx) = cite_clicked {
+                    self.cite_dialog = Some(idx);
+                }
+                if enhance_clicked {
+                    self.start_summarize(data.dir.clone());
+                }
+                if tasks_changed {
+                    crate::tasks::save(&data.dir, &data.tasks).ok();
+                    let counts = crate::tasks::counts(&data.tasks);
+                    if let Some(sess) = self.sessions.iter_mut().find(|x| x.dir == data.dir) {
+                        sess.tasks = counts;
+                    }
+                }
+                ui.add_space(12.0);
+            }
+            if data.utterances.is_empty() {
+                if self.jobs.contains_key(&data.dir) {
+                    self.render_live_partial(ui, data);
+                } else {
+                    self.live_partial = (None, Vec::new());
+                    let key = if data.has_transcript {
+                        crate::i18n::T::TranscriptEmpty
+                    } else {
+                        crate::i18n::T::NoTranscriptYet
+                    };
+                    ui.label(RichText::new(crate::i18n::tr(self.lang, key)).color(theme::cur().label_secondary).italics());
+                }
+            }
+            let retranscribing = self.jobs.contains_key(&data.dir) && data.has_transcript;
+            if retranscribing {
+                self.render_live_partial(ui, data);
+                ui.add_space(theme::SPACE_XS);
+                ui.label(
+                    RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::PrevTranscript))
+                        .small()
+                        .color(theme::cur().amber),
+                );
+            }
+            if let Some(target) = matches.get(self.find_sel) {
+                if *target >= self.turns_shown {
+                    self.turns_shown = (*target + 60).min(turns.len());
+                }
+            }
+            let total_turns = turns.len();
+            let user_name = self.settings.user_name.trim().to_string();
+            let old_scope = ui.scope(|ui| {
+            if retranscribing {
+                ui.multiply_opacity(0.5);
+            }
+            for (i, u) in turns.iter().enumerate().take(self.turns_shown) {
+                if !find_terms.is_empty() && !matches.contains(&i) {
+                    continue;
+                }
+                let is_user = u.speaker == "Me";
+                let display = if is_user && !user_name.is_empty() {
+                    user_name.clone()
+                } else {
+                    u.speaker.clone()
+                };
+                let bubble_w = (ui.available_width() * 0.618).max(200.0);
+                let caption = format!("{} · {}", display, fmt_duration(u.start));
+                let row = ui
+                    .scope(|ui| {
+                        ui.horizontal(|ui| {
+                            if is_user {
+                                let pad = (ui.available_width() - bubble_w).max(0.0);
+                                ui.add_space(pad);
+                            }
+                            ui.add_space(theme::SPACE_XXS);
+                            ui.vertical(|ui| {
+                                ui.set_max_width(bubble_w);
+                                ui.horizontal(|ui| {
+                                    if is_user {
+                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                            ui.label(RichText::new(&caption).small().color(theme::cur().label_secondary));
+                                        });
+                                    } else {
+                                        ui.label(RichText::new(&caption).small().color(theme::cur().label_secondary));
+                                    }
+                                });
+                                let fill = if is_user { theme::cur().accent } else { theme::cur().bg_card };
+                                egui::Frame::default()
+                                    .fill(fill)
+                                    .inner_margin(egui::Margin::same(theme::SPACE_SM as i8))
+                                    .show(ui, |ui| {
+                                        ui.set_max_width((bubble_w - 2.0 * theme::SPACE_SM).max(80.0));
+                                        highlighted_text(ui, &u.text, &find_terms);
+                                    });
+                            });
+                        });
+                        if is_user {
+                            ui.add_space(theme::SPACE_XS);
+                        }
+                    })
+                    .response;
+                if find_terms.is_empty() || matches.contains(&i) {
+                    turn_rects.push(row.rect);
+                }
+                let (text, stamp, speaker) =
+                    (u.text.clone(), fmt_duration(u.start), u.speaker.clone());
+                let turn_secondary = pointer_in_visible(ui, row.rect) && ui.input(|i| i.pointer.secondary_clicked());
+                container_context_menu(&row, turn_secondary, |ui| {
+                    if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::CopyLine)).clicked() {
+                        ui.ctx().copy_text(text.clone());
+                        ui.close();
+                    }
+                    if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::CopyWithTimeSpeaker)).clicked() {
+                        ui.ctx().copy_text(format!("[{stamp}] {speaker}: {text}"));
+                        ui.close();
+                    }
+                });
+                ui.add_space(theme::SPACE_XS);
+            }
+            });
+            let _ = old_scope;
+            if self.turns_shown < total_turns {
+                let last_bottom = turn_rects.last().map(|r| r.bottom()).unwrap_or(0.0);
+                let clip_bottom = ui.clip_rect().bottom();
+                ui.label(RichText::new("…").small().color(theme::cur().label_secondary));
+                if last_bottom < clip_bottom + 400.0 {
+                    self.turns_shown = (self.turns_shown + 60).min(total_turns);
+                    ui.ctx().request_repaint();
+                }
+            }
+            self.detail_turn_rects = turn_rects;
+        });
+        back
+    }
+
+    fn invalidate_index(&mut self) {
+        self.content_index = None;
+        self.content_hits.clear();
+        self.index_building = false;
+    }
+
+    /// Recompute content-search hits from the (already built) index.
+    fn refresh_content_hits(&mut self) {
+        let terms = crate::search::split_terms(&self.query);
+        self.content_hits = self
+            .content_index
+            .as_ref()
+            .map(|idx| crate::search::search_content(idx, &terms))
+            .unwrap_or_default();
+    }
+
+    /// Build the transcript+summary text index on a background thread (once).
+    fn ensure_index(&mut self) {
+        if self.content_index.is_some() || self.index_building {
+            return;
+        }
+        self.index_building = true;
+        let tx = self.index_tx.clone();
+        let root = self.root.clone();
+        std::thread::spawn(move || {
+            let mut index = crate::search::ContentIndex::new();
+            if let Ok(rd) = std::fs::read_dir(&root) {
+                for entry in rd.flatten() {
+                    let dir = entry.path();
+                    if !dir.is_dir() {
+                        continue;
+                    }
+                    let mut text = String::new();
+                    for name in ["transcript.md", "summary.md"] {
+                        if let Ok(t) = std::fs::read_to_string(dir.join(name)) {
+                            text.push_str(&t.to_lowercase());
+                            text.push('\n');
+                        }
+                    }
+                    if !text.is_empty() {
+                        index.insert(dir, text);
+                    }
+                }
+            }
+            let _ = tx.send(std::sync::Arc::new(index));
+        });
+    }
+
+    /// Should this session row be visible under the current query + filters?
+    fn session_visible(&self, session: &Session) -> bool {
+        let terms = crate::search::split_terms(&self.query);
+        if !crate::search::title_matches(session, &terms) {
+            return false;
+        }
+        crate::search::matches_filters(
+            session.meta.as_ref(),
+            session.dir.join("transcript.md").is_file(),
+            session.dir.join("summary.md").is_file(),
+            session.tasks,
+            &self.filters,
+        )
+    }
+
+    /// Long-running tasks: progress, pause/resume, cancel (B2 task center).
+    fn tasks_card(&mut self, ui: &mut egui::Ui) {
+        if self.jobs.is_empty() {
+            return;
+        }
+        let mut dirs: Vec<PathBuf> = self.jobs.keys().cloned().collect();
+        dirs.sort();
+        egui::Frame::group(ui.style())
+            .fill(theme::cur().bg_card)
+            .corner_radius(theme::R_CARD)
+            .inner_margin(theme::PAD_CARD)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Tasks)).size(theme::T_HEADLINE).strong());
+                for dir in dirs {
+                    let name = self
+                        .sessions
+                        .iter()
+                        .find(|x| x.dir == dir)
+                        .map(|x| {
+                            x.meta
+                                .as_ref()
+                                .and_then(|m| m.title.clone())
+                                .unwrap_or_else(|| pretty_name(&x.name))
+                        })
+                        .map(|t| crate::humantime::relative_title(self.lang, &t, crate::humantime::now_local()))
+                        .unwrap_or_else(|| {
+                            dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+                        });
+                    let name: String = name.chars().take(36).collect();
+                    let Some(job) = self.jobs.get(&dir) else { continue };
+                    let (frac, paused, queued) = match &job.state {
+                        JobState::Queued => (None, false, true),
+                        JobState::Running { paused, .. } => (job.fraction(), *paused, false),
+                    };
+                    let cancel = job.cancel.clone();
+                    let pause = job.pause.clone();
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(name).size(theme::T_SUBHEAD));
+                        match frac {
+                            Some(f) => {
+
+                                let f = if crate::motion::animations_enabled() {
+                                    ui.ctx().animate_value_with_time(
+                                        egui::Id::new(("jobprog", dir.clone())),
+                                        f,
+                                        0.25,
+                                    )
+                                } else {
+                                    f
+                                };
+                                ui.add(
+                                    egui::ProgressBar::new(f)
+                                        .desired_width(120.0)
+                                        .desired_height(8.0)
+                                        .fill(theme::cur().green),
+                                );
+                                ui.label(
+                                    RichText::new(format!("{}%", (f * 100.0) as u32))
+                                        .size(theme::T_FOOTNOTE)
+                                        .color(theme::cur().label_secondary),
+                                );
+                            }
+                            None => {
+                                ui.label(
+                                    RichText::new(if queued {
+                                        crate::i18n::tr(self.lang, crate::i18n::T::Queued)
+                                    } else {
+                                        crate::i18n::tr(self.lang, crate::i18n::T::Working)
+                                    })
+                                        .size(theme::T_FOOTNOTE)
+                                        .color(theme::cur().label_secondary),
+                                );
+                            }
+                        }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::Cancel)).clicked() {
+                                cancel.store(true, Ordering::Relaxed);
+                                if queued {
+                                    self.jobs.remove(&dir);
+                                    self.job_queue.retain(|d| d != &dir);
+                                }
+                            }
+                            if !queued {
+                                let label = if paused {
+                                    crate::i18n::tr(self.lang, crate::i18n::T::JobResume)
+                                } else {
+                                    crate::i18n::tr(self.lang, crate::i18n::T::JobPause)
+                                };
+                                let tip = if paused {
+                                    crate::i18n::tr(self.lang, crate::i18n::T::TipJobResume)
+                                } else {
+                                    crate::i18n::tr(self.lang, crate::i18n::T::TipJobPause)
+                                };
+                                if ui.button(label).on_hover_text(tip).clicked() {
+                                    pause.store(!paused, Ordering::Relaxed);
+                                    if let Some(j) = self.jobs.get_mut(&dir) {
+                                        if let JobState::Running { paused, .. } = &mut j.state {
+                                            *paused = pause.load(Ordering::Relaxed);
+                                        }
+                                    }
+                                }
+                            }
+                        });
+                    });
+                }
+            });
+        ui.add_space(12.0);
+    }
+
+    fn search_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            let chip = |ui: &mut egui::Ui, on: bool, label: &str, tip: &str| {
+                ui.spacing_mut().button_padding = egui::vec2(theme::SPACE_XS, theme::SPACE_XXS);
+                let text = RichText::new(label).size(theme::T_BODY);
+                let btn = if on {
+                    egui::Button::new(text.color(egui::Color32::WHITE)).fill(theme::cur().accent)
+                } else {
+                    egui::Button::new(text.color(theme::cur().accent_text))
+                        .fill(theme::cur().bg_card)
+                        .stroke(egui::Stroke::new(1.0, theme::cur().separator))
+                };
+                ui.add(btn.corner_radius(theme::R_PILL)).on_hover_text(tip).clicked()
+            };
+            if chip(ui, self.filters.transcribed, crate::i18n::tr(self.lang, crate::i18n::T::ChipTranscribed), crate::i18n::tr(self.lang, crate::i18n::T::TipChipTranscribed)) {
+                self.filters.transcribed = !self.filters.transcribed;
+            }
+            if chip(ui, self.filters.summarized, crate::i18n::tr(self.lang, crate::i18n::T::ChipSummarized), crate::i18n::tr(self.lang, crate::i18n::T::TipChipSummarized)) {
+                self.filters.summarized = !self.filters.summarized;
+            }
+            if chip(ui, self.filters.todo, crate::i18n::tr(self.lang, crate::i18n::T::TodoFilter), crate::i18n::tr(self.lang, crate::i18n::T::TipChipTodo)) {
+                self.filters.todo = !self.filters.todo;
+            }
+            if !self.filters.is_empty()
+                && chip(ui, false, crate::i18n::tr(self.lang, crate::i18n::T::Clear), crate::i18n::tr(self.lang, crate::i18n::T::ClearSearchFilters))
+            {
+                self.filters = crate::search::Filters::default();
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let search_w = (ui.available_width() * 0.45).clamp(140.0, 240.0);
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.query)
+                        .id(egui::Id::new("search-field"))
+                        .desired_width(search_w)
+                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y))
+                        .hint_text(crate::i18n::tr(self.lang, crate::i18n::T::SearchPlaceholder)),
+                )
+                .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::SearchHint));
+            });
+        });
+
+        let terms = crate::search::split_terms(&self.query);
+        if terms.join(" ").len() >= 2 {
+            if self.content_index.is_none() && !self.index_building {
+                self.ensure_index();
+            }
+            self.refresh_content_hits();
+            if !self.content_hits.is_empty() {
+                ui.add_space(2.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::InTranscripts))
+                            .small()
+                            .color(theme::cur().label_secondary),
+                    );
+                    let total_hits = self.content_hits.len();
+                    for (dir, count) in self.content_hits.clone().into_iter().take(8) {
+                        let name = dir
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default();
+                        let label = format!("{name} ({count})");
+                        if ui
+                            .add(egui::Button::new(RichText::new(label).small().color(theme::cur().accent_text)))
+                            .clicked()
+                        {
+                            self.open_detail(dir);
+                        }
+                    }
+                    if total_hits > 8 {
+                        ui.label(RichText::new(format!("+{} more", total_hits - 8)).small().color(theme::cur().label_secondary));
+                    }
+                    if self.index_building {
+                        ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Indexing)).small().color(theme::cur().amber));
+                    }
+                });
+            }
+        }
+        ui.add_space(6.0);
+    }
+
+    fn session_list(&mut self, ui: &mut egui::Ui) {
+        self.search_bar(ui);
+        ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::PreviousRecordings)).color(theme::cur().label).strong());
+        ui.add_space(4.0);
+
+        if self.sessions.is_empty() {
+            ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::NoRecordingsYet)).color(theme::cur().label_secondary));
+            ui.horizontal(|ui| {
+                if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::StartRecording)).clicked() {
+                    self.start_recording();
+                }
+            });
+            return;
+        }
+
+        let visible: Vec<Session> =
+            self.sessions.clone().into_iter().filter(|s| self.session_visible(s)).collect();
+        if visible.is_empty() {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::NoMatch)).color(theme::cur().label_secondary));
+                if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::ClearSearchFilters)).clicked() {
+                    self.query.clear();
+                    self.filters = crate::search::Filters::default();
+                }
+            });
+        }
+        let stride = row_stride();
+        ScrollArea::vertical()
+            .auto_shrink([false, true])
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+            .show_rows(ui, stride, visible.len(), |ui, range| {
+                let now = crate::humantime::now_local();
+                for i in range {
+                    if let Some(session) = visible.get(i) {
+                        self.session_row(ui, session, now);
+                    }
+                }
+            });
+    }
+
+    fn session_row(&mut self, ui: &mut egui::Ui, session: &Session, now: crate::humantime::Now) {
+        let (title, duration, complete) = match &session.meta {
+            Some(m) => {
+                let t = m.title.clone().unwrap_or_else(|| pretty_name(&session.name));
+                (
+                    crate::humantime::relative_title(self.lang, &t, now),
+                    crate::humantime::human_duration(m.duration_s()),
+                    true,
+                )
+            }
+            None => (
+                crate::humantime::relative_title(self.lang, &pretty_name(&session.name), now),
+                "—".into(),
+                false,
+            ),
+        };
+        let card = egui::Frame::group(ui.style())
+            .fill(theme::cur().bg_card)
+            .corner_radius(theme::R_CARD)
+            .inner_margin(theme::PAD_ROW)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(truncate(&title, 30))
+                                    .size(theme::T_HEADLINE)
+                                    .color(theme::cur().label)
+                                    .strong(),
+                            );
+                            if !complete {
+                                ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Incomplete)).small().color(theme::cur().amber));
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            if let Some(m) = &session.meta {
+                                if m.title.is_some() {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{} ·",
+                                            crate::humantime::relative_title(self.lang, &m.started_at, now)
+                                        ))
+                                        .small()
+                                        .color(theme::cur().label_secondary),
+                                    );
+                                }
+                            }
+                            ui.label(RichText::new(duration).small().color(theme::cur().label_secondary));
+                            let track_details: String = session
+                                .files
+                                .iter()
+                                .map(|(kind, size)| format!("{} {}", kind.label(), fmt_bytes(*size)))
+                                .collect::<Vec<_>>()
+                                .join(" · ");
+                            ui.label(
+                                RichText::new(fmt_bytes(session.total_bytes()))
+                                    .small()
+                                    .color(theme::cur().label_secondary),
+                            )
+                            .on_hover_text(track_details);
+                        });
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add_space(theme::SPACE_XS);
+                        ui.horizontal(|ui| {
+                        if session.tasks.1 > 0 {
+                            let (done, total) = session.tasks;
+                            let (fill, txt) = if done == total {
+                                (theme::cur().green, egui::Color32::from_rgb(0x0B, 0x26, 0x14))
+                            } else {
+                                (theme::cur().accent, egui::Color32::WHITE)
+                            };
+                            egui::Frame::default()
+                                .fill(fill)
+                                .inner_margin(egui::Margin::symmetric(
+                                    theme::SPACE_XS as i8,
+                                    theme::SPACE_XXS as i8,
+                                ))
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        RichText::new(format!("{done}/{total}"))
+                                            .small()
+                                            .color(txt)
+                                            .strong(),
+                                    );
+                                });
+                        }
+                        if let Some(job) = self.jobs.get(&session.dir) {
+                            let label = match &job.state {
+                                JobState::Queued => crate::i18n::tr(self.lang, crate::i18n::T::Queued).to_string(),
+                                JobState::Running { paused: true, .. } => crate::i18n::tr(self.lang, crate::i18n::T::JobPaused).into(),
+                                JobState::Running { .. } => match job.fraction() {
+                                    Some(f) => format!("{}%", (f * 100.0) as u32),
+                                    None => crate::i18n::tr(self.lang, crate::i18n::T::Transcribing).into(),
+                                },
+                            };
+                            ui.label(RichText::new(label).small().color(theme::cur().amber));
+                        }
+                        });
+                    });
+                });
+            });
+                let dir = session.dir.clone();
+                let pointer_in_card = pointer_in_visible(ui, card.response.rect);
+                if pointer_in_card {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                card.response.clone().on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipView));
+                if pointer_in_card && ui.input(|i| i.pointer.primary_clicked()) {
+                    self.open_detail(dir.clone());
+                }
+                let secondary = pointer_in_card && ui.input(|i| i.pointer.secondary_clicked());
+                container_context_menu(&card.response, secondary, |ui| {
+            if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::OpenFolder)).clicked() {
+                open_path(&dir);
+                ui.close();
+            }
+            if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::CopyFolderPath)).clicked() {
+                ui.ctx().copy_text(dir.display().to_string());
+                ui.close();
+            }
+        });
+        ui.add_space(4.0);
+    }
+}
+
+struct SetupUi {
+    missing: Vec<crate::setup::Missing>,
+    python_bin: Option<String>,
+    winget: bool,
+    running: bool,
+    events: Option<std::sync::mpsc::Receiver<crate::setup::SetupEvent>>,
+    log: Vec<String>,
+    pct: Option<u32>,
+    failed: Option<String>,
+}
+
+impl SetupUi {
+    fn new(missing: Vec<crate::setup::Missing>, python_bin: Option<String>) -> Self {
+        Self {
+            missing,
+            python_bin,
+            winget: crate::setup::winget_available(),
+            running: false,
+            events: None,
+            log: Vec::new(),
+            pct: None,
+            failed: None,
+        }
+    }
+}
+
+fn spawn_setup_probe() -> std::sync::mpsc::Receiver<(Option<String>, crate::setup::Probes)> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let py = crate::setup::find_python();
+        let probes = crate::setup::probe_with(py.as_deref());
+        let _ = tx.send((py, probes));
+    });
+    rx
+}
+
+/// Context menu that opens on secondary clicks anywhere in the container,
+/// even over child widgets, without adding any extra (click-stealing) widget.
+/// Uniform session-row stride for ScrollArea::show_rows virtualization:
+/// title line + spacing + meta line + card paddings + inter-card spacing.
+fn row_stride() -> f32 {
+    theme::T_HEADLINE * 1.4
+        + theme::SPACE_XS
+        + theme::T_FOOTNOTE * 1.4
+        + 2.0 * theme::PAD_ROW
+        + theme::SPACE_XS
+}
+
+fn pointer_in_visible(ui: &egui::Ui, rect: egui::Rect) -> bool {
+    ui.input(|i| i.pointer.interact_pos().or_else(|| i.pointer.hover_pos()))
+        .map(|p| rect.intersect(ui.clip_rect()).contains(p))
+        .unwrap_or(false)
+}
+
+/// Context menu for a container, gated by a clip-aware secondary click so
+/// scrolled-out rows never steal clicks from widgets above the scroll area.
+fn container_context_menu(response: &egui::Response, open_trigger: bool, add: impl FnOnce(&mut egui::Ui)) {
+    egui::Popup::context_menu(response)
+        .open_memory(if open_trigger {
+            Some(egui::SetOpenCommand::Bool(true))
+        } else if response.clicked() {
+            Some(egui::SetOpenCommand::Bool(false))
+        } else {
+            None
+        })
+        .show(|ui| {
+            menu_spacing(ui);
+            add(ui);
+        });
+}
+
+fn setup_msg_text(lang: crate::i18n::Lang, msg: &crate::setup::SetupMsg) -> String {
+    use crate::i18n::T;
+    use crate::setup::SetupMsg as M;
+    match msg {
+        M::PipInstall => crate::i18n::tr(lang, T::SetupMsgPip).to_string(),
+        M::EnsurePip => crate::i18n::tr(lang, T::SetupMsgEnsurePip).to_string(),
+        M::WhisperModel => crate::i18n::tr(lang, T::SetupMsgWhisper).to_string(),
+        M::SegModel => crate::i18n::tr(lang, T::SetupMsgSeg).to_string(),
+        M::EmbModel => crate::i18n::tr(lang, T::SetupMsgEmb).to_string(),
+        M::OrtRuntime => crate::i18n::tr(lang, T::SetupMsgOrt).to_string(),
+        M::WingetInstall => crate::i18n::tr(lang, T::SetupMsgWinget).to_string(),
+        M::Retry { name, attempt } => {
+            format!("{} ({name}, {attempt})", crate::i18n::tr(lang, T::SetupMsgRetry))
+        }
+        M::Cached { name } => format!("{name}: {}", crate::i18n::tr(lang, T::SetupMsgCached)),
+        M::Repin => crate::i18n::tr(lang, T::SetupMsgRepin).to_string(),
+    }
+}
+
+/// Full-width collapsible section header: painter-drawn triangle (no font
+/// glyph) + label, whole row clickable, state persisted.
+fn collapse_header(ui: &mut egui::Ui, id: &str, label: &str, tip: &str) -> bool {
+    let eid = egui::Id::new(id);
+    let mut open = ui.ctx().data_mut(|d| d.get_persisted::<bool>(eid)).unwrap_or(true);
+    let inner = ui.horizontal(|ui| {
+        ui.set_min_height(theme::BTN_H);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(theme::SPACE_MD, theme::SPACE_MD), egui::Sense::hover());
+        let c = rect.center();
+        let r = 4.5;
+        let points = if open {
+            vec![
+                egui::pos2(c.x - r, c.y - r / 2.0),
+                egui::pos2(c.x + r, c.y - r / 2.0),
+                egui::pos2(c.x, c.y + r / 2.0),
+            ]
+        } else {
+            vec![
+                egui::pos2(c.x - r / 2.0, c.y - r),
+                egui::pos2(c.x - r / 2.0, c.y + r),
+                egui::pos2(c.x + r / 2.0, c.y),
+            ]
+        };
+        ui.painter().add(egui::Shape::convex_polygon(points, theme::cur().label_secondary, egui::Stroke::NONE));
+        ui.add(egui::Label::new(RichText::new(label).size(theme::T_BODY).color(theme::cur().label).strong()).selectable(false));
+    });
+    let hovered = pointer_in_visible(ui, inner.response.rect);
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    inner.response.clone().on_hover_text(tip);
+    if hovered && ui.input(|i| i.pointer.primary_clicked()) {
+        open = !open;
+        ui.ctx().data_mut(|d| d.insert_persisted(eid, open));
+    }
+    open
+}
+
+fn menu_spacing(ui: &mut egui::Ui) {
+    ui.spacing_mut().button_padding = egui::vec2(theme::SPACE_MD, theme::SPACE_XS);
+    ui.spacing_mut().item_spacing.y = theme::SPACE_XXS;
+}
+
+fn settings_header(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(theme::SPACE_SM);
+    ui.label(RichText::new(text).size(theme::T_HEADLINE).color(theme::cur().label).strong());
+    ui.add_space(theme::SPACE_XXS);
+}
+
+fn field_label(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(theme::SPACE_XXS);
+    ui.label(RichText::new(text).small().color(theme::cur().label_secondary));
+}
+
+fn install_status_now() -> crate::install::Status {
+    match crate::install::layout_from_env() {
+        Some(l) => {
+            let d = crate::install::detect(&l);
+            crate::install::status(&l, &d)
+        }
+        None => crate::install::Status::NotInstalled,
+    }
+}
+
+impl eframe::App for WettekApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.handle_events();
+        let ctx = ui.ctx().clone();
+
+        if self.quit_after_install {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        if !self.window_clamped {
+            self.window_clamped = true;
+            let rect = ui.input(|i| i.viewport().outer_rect);
+            if let (Some(r), Some((l, t, wa_r, wa_b))) = (rect, crate::work_area_logical()) {
+                let off_screen = r.min.x > wa_r - 40.0
+                    || r.max.x < l + 40.0
+                    || r.min.y > wa_b - 40.0
+                    || r.min.y < t - 40.0;
+                if off_screen {
+                    if let Some(p) = crate::centered_position(r.width(), r.height()) {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(
+                            egui::pos2(p[0], p[1]),
+                        ));
+                    }
+                }
+            }
+        }
+
+        let cmd = ui.input(|i| i.modifiers.command);
+        if cmd && ui.input(|i| i.key_pressed(egui::Key::R)) {
+            match self.recorder.state() {
+                State::Idle => self.start_recording(),
+                State::Recording { .. } => self.recorder.stop(),
+                State::Stopping => {}
+            }
+        }
+        if cmd && ui.input(|i| i.key_pressed(egui::Key::F)) {
+            ui.ctx().memory_mut(|m| m.request_focus(egui::Id::new("search-field")));
+        }
+
+        let view = std::mem::replace(&mut self.view, View::List);
+        if let View::Detail(mut data) = view {
+
+            let t = if crate::motion::animations_enabled() {
+                let a = ctx.animate_bool_with_time(egui::Id::new("detail-open"), true, 0.22);
+                crate::motion::ease_out_cubic(a)
+            } else {
+                1.0
+            };
+            let back = egui::CentralPanel::default()
+                .show(ui, |ui| {
+
+                    let offset = (1.0 - t) * 28.0;
+                    let rect = ui.available_rect_before_wrap().translate(egui::vec2(offset, 0.0));
+                    ui.scope_builder(
+                        egui::UiBuilder::new().max_rect(rect).layout(*ui.layout()),
+                        |ui| {
+                            ui.multiply_opacity(t);
+                            self.detail_view(ui, &mut data)
+                        },
+                    )
+                    .inner
+                })
+                .inner;
+            if !back {
+                self.view = View::Detail(data);
+            }
+
+            if !self.sum_status.is_empty() {
+                ctx.request_repaint_after(Duration::from_millis(300));
+            }
+            return;
+        }
+
+        ctx.animate_bool_with_time(egui::Id::new("detail-open"), false, 0.0);
+
+        egui::CentralPanel::default().show(ui, |ui| {
+
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Notes").size(theme::T_TITLE).color(theme::cur().label).strong());
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+
+                    let menu_btn = ui.menu_button(RichText::new("•••").size(theme::T_BODY), |ui| {
+                        menu_spacing(ui);
+                        if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::MenuOpenFolder)).clicked() {
+                            open_path(&self.root);
+                            ui.close();
+                        }
+                        ui.separator();
+                        if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::MenuSettings)).clicked() {
+                            self.show_settings = true;
+                            ui.close();
+                        }
+                        ui.menu_button(crate::i18n::tr(self.lang, crate::i18n::T::MenuLanguage), |ui| {
+                            menu_spacing(ui);
+                            let cur = self.settings.language.clone();
+                            for (code, label) in [
+                                ("auto", crate::i18n::tr(self.lang, crate::i18n::T::LangAuto)),
+                                ("en", "English"),
+                                ("fr", "Français"),
+                            ] {
+                                if ui.selectable_label(cur == code, label).clicked() {
+                                    self.settings.language = code.to_string();
+                                    let _ = self.settings.save();
+                                    self.lang = crate::i18n::resolve(&self.settings.language);
+                                    ui.close();
+                                }
+                            }
+                        });
+                        ui.separator();
+                        if ui
+                            .add_enabled(
+                                self.install_rx.is_none(),
+                                egui::Button::new(crate::i18n::tr(
+                                    self.lang,
+                                    crate::install::entry_key(self.install_status),
+                                )),
+                            )
+                            .clicked()
+                        {
+                            self.start_install_toggle();
+                            ui.close();
+                        }
+                    });
+                    menu_btn.response.on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::MenuHover));
+                });
+            });
+            ui.add_space(8.0);
+
+            if let Some((msg, ok)) = self.banner.clone() {
+                let shown: String = msg.chars().take(120).collect();
+                let clipped = shown.len() < msg.len();
+                let (bg, fg) = if ok {
+                    (theme::cur().bg_success, theme::cur().text_success)
+                } else {
+                    (theme::cur().bg_danger, theme::cur().text_danger)
+                };
+                egui::Frame::group(ui.style())
+                    .fill(bg)
+                    .corner_radius(theme::R_CARD)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            let text_w = (ui.available_width() - theme::BTN_H).max(80.0);
+                            let resp = ui.add_sized(
+                                [text_w, 0.0],
+                                egui::Label::new(RichText::new(shown).color(fg)).wrap().halign(Align::Min),
+                            );
+                            if clipped {
+                                resp.on_hover_text(msg);
+                            }
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui.button("×").clicked() {
+                                    self.banner = None;
+                                }
+                            });
+                        });
+                    });
+                ui.add_space(8.0);
+            }
+
+            if self.show_settings {
+                let mut open = self.show_settings;
+                egui::Window::new(crate::i18n::tr(self.lang, crate::i18n::T::SettingsTitle))
+                    .open(&mut open)
+                    .collapsible(false)
+                    .resizable(false)
+                    .show(ui.ctx(), |ui| {
+                        ui.set_width(456.0);
+                        let lang = self.lang;
+                        egui::ScrollArea::vertical()
+                            .max_height((ui.ctx().content_rect().height() - 220.0).max(280.0))
+                            .auto_shrink([false, true])
+                            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+                            .show(ui, |ui| {
+                                settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionYou));
+                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::UserNameLabel));
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.settings.user_name)
+                                        .desired_width(f32::INFINITY)
+                                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y))
+                                        .hint_text(crate::i18n::tr(lang, crate::i18n::T::NamePlaceholder)),
+                                );
+                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::UserPronLabel));
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.settings.user_name_pronunciation)
+                                        .desired_width(f32::INFINITY)
+                                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y))
+                                        .hint_text(crate::i18n::tr(lang, crate::i18n::T::PronPlaceholder)),
+                                );
+
+                                settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionTranscription));
+                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::VocabLabel));
+                                ui.add(
+                                    egui::TextEdit::multiline(&mut self.settings.vocab_prompt)
+                                        .desired_rows(3)
+                                        .desired_width(f32::INFINITY)
+                                        .hint_text(crate::i18n::tr(lang, crate::i18n::T::VocabPlaceholder)),
+                                );
+
+                                settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::RecordingSection));
+                                ui.checkbox(
+                                    &mut self.settings.auto_stop_silence,
+                                    crate::i18n::tr(lang, crate::i18n::T::AutoStopLabel),
+                                );
+                                ui.add(
+                                    egui::DragValue::new(&mut self.settings.silence_minutes)
+                                        .range(1..=30)
+                                        .speed(0.2),
+                                );
+
+                                settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
+                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::ApiFormatLabel));
+                                let cur_fmt = self.settings.llm_api_format.clone();
+                                egui::ComboBox::from_id_salt("settings-api-format")
+                                    .selected_text(if cur_fmt == "anthropic" {
+                                        "Anthropic (Messages API)"
+                                    } else {
+                                        "OpenAI-compatible"
+                                    })
+                                    .show_ui(ui, |ui| {
+                                        for (code, label) in [
+                                            ("openai", "OpenAI-compatible"),
+                                            ("anthropic", "Anthropic (Messages API)"),
+                                        ] {
+                                            if ui.selectable_label(cur_fmt == code, label).clicked() {
+                                                self.settings.llm_api_format = code.to_string();
+                                            }
+                                        }
+                                    });
+                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::BaseUrl));
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.settings.llm_base_url)
+                                        .desired_width(f32::INFINITY)
+                                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y))
+                                        .hint_text("https://api.kimi.com/coding/v1"),
+                                );
+                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::Model));
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.settings.llm_model)
+                                        .desired_width(f32::INFINITY)
+                                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y))
+                                        .hint_text("kimi-for-coding"),
+                                );
+                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::ApiKey));
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.settings.llm_api_key)
+                                        .password(true)
+                                        .desired_width(f32::INFINITY)
+                                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y))
+                                        .hint_text("sk-…"),
+                                );
+                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::MaxChars));
+                                ui.add(egui::DragValue::new(&mut self.settings.max_transcript_chars).range(10_000..=1_000_000));
+                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::SummaryLangLabel));
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.settings.summary_language)
+                                        .desired_width(f32::INFINITY)
+                                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y))
+                                        .hint_text(crate::i18n::tr(lang, crate::i18n::T::SummaryLangPlaceholder)),
+                                );
+                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::SummaryExtraLabel));
+                                ui.add(
+                                    egui::TextEdit::multiline(&mut self.settings.summary_extra)
+                                        .desired_rows(3)
+                                        .desired_width(f32::INFINITY)
+                                        .hint_text(crate::i18n::tr(lang, crate::i18n::T::SummaryExtraPlaceholder)),
+                                );
+                                ui.add_space(theme::SPACE_XS);
+                                ui.checkbox(
+                                    &mut self.settings.auto_notes,
+                                    crate::i18n::tr(lang, crate::i18n::T::SettingsAutoSummarize),
+                                );
+
+                                settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionApp));
+                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::ThemeLabel));
+                                let cur_theme_name = self.settings.theme.clone();
+                                let theme_label = match cur_theme_name.as_str() {
+                                    "dark" => crate::i18n::tr(lang, crate::i18n::T::ThemeDark),
+                                    "white" => crate::i18n::tr(lang, crate::i18n::T::ThemeWhite),
+                                    _ => crate::i18n::tr(lang, crate::i18n::T::ThemeYellow),
+                                };
+                                egui::ComboBox::from_id_salt("settings-theme")
+                                    .selected_text(theme_label)
+                                    .show_ui(ui, |ui| {
+                                        for (code, key) in [
+                                            ("yellow", crate::i18n::T::ThemeYellow),
+                                            ("white", crate::i18n::T::ThemeWhite),
+                                            ("dark", crate::i18n::T::ThemeDark),
+                                        ] {
+                                            if ui
+                                                .selectable_label(cur_theme_name == code, crate::i18n::tr(lang, key))
+                                                .clicked()
+                                            {
+                                                self.settings.theme = code.to_string();
+                                                let _ = self.settings.save();
+                                                crate::ui_theme::apply_theme(
+                                                    ui.ctx(),
+                                                    crate::ui_theme::UiTheme::from_name(code),
+                                                );
+                                            }
+                                        }
+                                    });
+                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::MenuLanguage));
+                                let cur = self.settings.language.clone();
+                                let current_label = match cur.as_str() {
+                                    "en" => "English",
+                                    "fr" => "Français",
+                                    _ => crate::i18n::tr(lang, crate::i18n::T::LangAuto),
+                                };
+                                egui::ComboBox::from_id_salt("settings-language")
+                                    .selected_text(current_label)
+                                    .show_ui(ui, |ui| {
+                                        for (code, label) in [
+                                            ("auto", crate::i18n::tr(lang, crate::i18n::T::LangAuto)),
+                                            ("en", "English"),
+                                            ("fr", "Français"),
+                                        ] {
+                                            if ui.selectable_label(cur == code, label).clicked() {
+                                                self.settings.language = code.to_string();
+                                                let _ = self.settings.save();
+                                                self.lang = crate::i18n::resolve(&self.settings.language);
+                                            }
+                                        }
+                                    });
+                            });
+                        ui.separator();
+                        if ui
+                            .add(egui::Button::new(crate::i18n::tr(lang, crate::i18n::T::Save))
+                                .min_size(Vec2::new(ui.available_width(), theme::BTN_H)))
+                            .clicked()
+                        {
+                            match self.settings.save() {
+                                Ok(()) => {
+                                    self.banner = Some((
+                                        crate::i18n::tr(self.lang, crate::i18n::T::SettingsSaved).into(),
+                                        true,
+                                    ))
+                                }
+                                Err(e) => {
+                                    self.banner = Some((
+                                        format!("{}: {e}", crate::i18n::tr(self.lang, crate::i18n::T::SettingsSaveFailed)),
+                                        false,
+                                    ))
+                                }
+                            }
+                        }
+                    });
+                self.show_settings = open;
+            }
+
+            self.setup_dialog(ui);
+            self.delete_dialog(ui);
+            self.record_card(ui);
+            ui.add_space(12.0);
+            self.tasks_card(ui);
+            self.session_list(ui);
+        });
+
+        match self.recorder.state() {
+            State::Recording { .. } | State::Stopping => {
+                ctx.request_repaint_after(Duration::from_millis(50));
+            }
+            State::Idle => {
+                if self.mics.is_empty() && self.systems.is_empty() {
+                    ctx.request_repaint_after(Duration::from_millis(300));
+                }
+                if !self.jobs.is_empty() || !self.sum_status.is_empty() {
+                    ctx.request_repaint_after(Duration::from_millis(200));
+                }
+            }
+        }
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+
+        self.recorder.shutdown();
+    }
+}
+
+fn truncate(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        s.to_string()
+    } else {
+        format!("{}…", s.chars().take(max_chars.saturating_sub(1)).collect::<String>())
+    }
+}
+
+fn device_picker(
+    ui: &mut egui::Ui,
+    label: &str,
+    devices: &[DeviceInfo],
+    selected: &mut Option<String>,
+    lang: crate::i18n::Lang,
+) {
+    let current = selected
+        .as_ref()
+        .and_then(|id| devices.iter().find(|d| &d.id == id))
+        .map(|d| d.name.clone())
+        .unwrap_or_else(|| {
+            devices
+                .iter()
+                .find(|d| d.is_default)
+                .map(|d| format!("{} {}", d.name, crate::i18n::tr(lang, crate::i18n::T::DefaultSuffix)))
+                .unwrap_or_else(|| crate::i18n::tr(lang, crate::i18n::T::SystemDefault).into())
+        });
+    ui.label(RichText::new(label).color(theme::cur().label_secondary).size(theme::T_BODY));
+    let w = (ui.available_width() - 4.0).max(120.0);
+    ComboBox::from_id_salt(label)
+        .selected_text(truncate(&current, 38))
+        .width(w)
+        .show_ui(ui, |ui| {
+            ui.selectable_value(selected, None, "System default");
+            for d in devices {
+                ui.selectable_value(selected, Some(d.id.clone()), truncate(&d.name, 48));
+            }
+        });
+    ui.end_row();
+}
+
+fn track_row(
+    ui: &mut egui::Ui,
+    kind: TrackKind,
+    live: Option<(String, f32)>,
+    bytes: u64,
+    error: Option<String>,
+    lang: crate::i18n::Lang,
+) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(kind.label()).monospace().color(theme::cur().label_secondary));
+        match (live, error) {
+            (_, Some(err)) => {
+                ui.label(RichText::new(format!("× {err}")).small().color(theme::cur().red));
+            }
+            (Some((dev, level)), None) => {
+                let bar = egui::ProgressBar::new(level.min(1.0))
+                    .desired_width(140.0)
+                    .desired_height(8.0)
+                    .fill(if level > 0.9 { theme::cur().red } else { theme::cur().green });
+                ui.add(bar);
+
+                let dev: String = if dev.chars().count() > 26 {
+                    format!("{}…", dev.chars().take(25).collect::<String>())
+                } else {
+                    dev
+                };
+                ui.label(RichText::new(dev).small().color(theme::cur().label_secondary));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if bytes > 0 {
+                        ui.label(RichText::new(fmt_bytes(bytes)).small().color(theme::cur().label_secondary));
+                    }
+                });
+            }
+            (None, None) => {
+                ui.label(RichText::new(crate::i18n::tr(lang, crate::i18n::T::Starting)).small().color(theme::cur().label_secondary));
+            }
+        }
+    });
+}
+
+/// Intentionally minimal markdown: headings + bullets, `**` stripped
+/// (egui has no bold face in LayoutJob; full markdown is out of scope).
+fn render_light_markdown(ui: &mut egui::Ui, md: &str) {
+    for line in md.lines() {
+        let t = line.trim_end();
+        if t.is_empty() {
+            ui.add_space(4.0);
+            continue;
+        }
+        let plain = |s: &str| s.replace("**", "").replace('`', "");
+        if let Some(h) = t.strip_prefix("### ").or_else(|| t.strip_prefix("## ")).or_else(|| t.strip_prefix("# ")) {
+            ui.add_space(4.0);
+            ui.label(RichText::new(plain(h)).size(theme::T_HEADLINE).strong());
+        } else if let Some(b) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("•").color(theme::cur().label_secondary).size(theme::T_BODY));
+                ui.label(RichText::new(plain(b)).size(theme::T_BODY));
+            });
+        } else {
+            ui.label(RichText::new(plain(t)).size(theme::T_BODY));
+        }
+    }
+}
+
+/// Render text with search terms highlighted in the accent color.
+fn highlighted_text(ui: &mut egui::Ui, text: &str, terms: &[String]) {
+    use eframe::egui::text::LayoutJob;
+    if terms.is_empty() {
+        ui.label(RichText::new(text).size(theme::T_BODY));
+        return;
+    }
+    let lower = text.to_lowercase();
+    let mut job = LayoutJob::default();
+    let mut i = 0usize;
+    let bytes = lower.as_bytes();
+    while i < text.len() {
+
+        let hit = terms
+            .iter()
+            .filter_map(|t| {
+                let tb = t.as_bytes();
+                (bytes.len() - i >= tb.len() && &bytes[i..i + tb.len()] == tb).then_some(tb.len())
+            })
+            .max();
+        let (chunk, color) = match hit {
+            Some(n) => (&text[i..i + n], theme::cur().accent_text),
+            None => {
+
+                let mut j = i + 1;
+                while j < text.len() {
+                    let starts = terms.iter().any(|t| {
+                        let tb = t.as_bytes();
+                        bytes.len() - j >= tb.len() && &bytes[j..j + tb.len()] == tb
+                    });
+                    if starts {
+                        break;
+                    }
+                    j += 1;
+                }
+                (&text[i..j], theme::cur().label)
+            }
+        };
+        job.append(
+            chunk,
+            0.0,
+            eframe::egui::TextFormat {
+                font_id: eframe::egui::FontId::proportional(theme::T_BODY),
+                color,
+                ..Default::default()
+            },
+        );
+        i += chunk.len();
+    }
+    ui.label(job);
+}
+
+/// Plain-text export of a detail view (for "copy transcript").
+fn format_transcript(data: &DetailData) -> String {
+    let mut out = String::new();
+    if let Some(s) = &data.summary {
+        out.push_str(s);
+        out.push_str("\n\n---\n\n");
+    }
+    for u in &data.utterances {
+        out.push_str(&format!("[{}] {}: {}\n", fmt_duration(u.start), u.speaker, u.text));
+    }
+    out
+}
+
+fn pretty_name(name: &str) -> String {
+
+    let s = name.replacen('_', " ", 1);
+    match s.split_once(' ') {
+        Some((date, time)) => format!("{date} {}", time.replace('-', ":")),
+        None => s,
+    }
+}
+
+fn open_path(path: &std::path::Path) {
+
+    #[cfg(target_os = "windows")]
+    let _ = Command::new("explorer").arg(path).spawn();
+    #[cfg(target_os = "macos")]
+    let _ = Command::new("open").arg(path).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let _ = Command::new("xdg-open").arg(path).spawn();
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn pretty_name_formats_timestamp() {
+        assert_eq!(super::pretty_name("2026-12-04_14-32-10"), "2026-12-04 14:32:10");
+    }
+}

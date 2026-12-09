@@ -1,0 +1,328 @@
+
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::Result;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TrackKind {
+    Mic,
+    System,
+}
+
+impl TrackKind {
+    pub const ALL: [TrackKind; 2] = [TrackKind::Mic, TrackKind::System];
+
+    pub fn file_name(self) -> &'static str {
+        match self {
+            TrackKind::Mic => "mic.opus",
+            TrackKind::System => "system.opus",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TrackKind::Mic => "mic",
+            TrackKind::System => "system",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrackMeta {
+    pub file: String,
+    pub device: String,
+    pub duration_s: f64,
+    pub bytes: u64,
+    pub sample_rate: u32,
+    pub bitrate_bps: i32,
+    /// Samples dropped because the encoder/disk fell behind (should stay 0).
+    #[serde(default)]
+    pub dropped_chunks: u64,
+    /// When this track's first audio chunk arrived, ms after session start.
+    /// Used to align tracks in the merged transcript. 0 for old sessions.
+    #[serde(default)]
+    pub start_offset_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionMeta {
+    pub app: String,
+    pub started_at: String,
+    pub stopped_at: String,
+    pub paused_s: f64,
+    pub tracks: Vec<(TrackKind, TrackMeta)>,
+    /// Human-friendly name (e.g. imported Vibe session names). None = show date.
+    #[serde(default)]
+    pub title: Option<String>,
+}
+
+impl SessionMeta {
+    pub fn track(&self, kind: TrackKind) -> Option<&TrackMeta> {
+        self.tracks.iter().find(|(k, _)| *k == kind).map(|(_, t)| t)
+    }
+
+    pub fn duration_s(&self) -> f64 {
+        self.tracks.iter().map(|(_, t)| t.duration_s).fold(0.0, f64::max)
+    }
+
+    pub fn total_bytes(&self) -> u64 {
+        self.tracks.iter().map(|(_, t)| t.bytes).sum()
+    }
+}
+
+/// A session as shown in the UI list.
+#[derive(Debug, Clone)]
+pub struct Session {
+    /// (done, total) action items from the session summary; (0, 0) = none.
+    pub tasks: (usize, usize),
+    pub dir: PathBuf,
+    pub name: String,
+    pub meta: Option<SessionMeta>,
+    /// (kind, size on disk) for every audio file present, even without meta.
+    pub files: Vec<(TrackKind, u64)>,
+}
+
+impl Session {
+    pub fn total_bytes(&self) -> u64 {
+        if let Some(m) = &self.meta {
+            m.total_bytes()
+        } else {
+            self.files.iter().map(|(_, b)| b).sum()
+        }
+    }
+}
+
+/// Create a fresh, unique session directory under `root`.
+pub fn create_session_dir(root: &Path) -> Result<PathBuf> {
+    fs::create_dir_all(root)?;
+    let stamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
+    for n in 0..100 {
+        let name = if n == 0 { stamp.clone() } else { format!("{stamp}-{n}") };
+        let dir = root.join(name);
+        if !dir.exists() {
+            fs::create_dir(&dir)?;
+            return Ok(dir);
+        }
+    }
+    Err(crate::error::Error::Device(
+        "could not create a unique session directory".into(),
+    ))
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct JobLock {
+    pub kind: String,
+    pub progress: f32,
+    pub pid: u32,
+}
+
+pub fn write_job_lock(dir: &Path, kind: &str, progress: f32) {
+    let lock = JobLock { kind: kind.to_string(), progress, pid: std::process::id() };
+    if let Ok(json) = serde_json::to_string(&lock) {
+        std::fs::write(dir.join("job.lock"), json).ok();
+    }
+}
+
+pub fn clear_job_lock(dir: &Path) {
+    std::fs::remove_file(dir.join("job.lock")).ok();
+}
+
+/// Sessions with a job.lock at startup: their worker died with a previous
+/// instance (single-instance guarantees no live owner).
+pub fn find_stale_locks(root: &Path) -> Vec<(PathBuf, String, f32)> {
+    let mut out = Vec::new();
+    for session in scan_sessions(root) {
+        if let Ok(raw) = std::fs::read_to_string(session.dir.join("job.lock")) {
+            if let Ok(lock) = serde_json::from_str::<JobLock>(&raw) {
+                out.push((session.dir.clone(), lock.kind, lock.progress));
+            }
+        }
+    }
+    out
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeleteChoice {
+    Summary,
+    SummaryTranscript,
+    All,
+}
+
+/// Files removed for a delete choice; `All` removes the whole session dir.
+pub fn delete_targets(dir: &Path, choice: DeleteChoice) -> Vec<PathBuf> {
+    let mut v = vec![dir.join("summary.md"), dir.join("tasks.json"), dir.join("citations.json")];
+    if matches!(choice, DeleteChoice::SummaryTranscript | DeleteChoice::All) {
+        v.push(dir.join("transcript.md"));
+        v.push(dir.join("transcript.json"));
+        v.push(dir.join("spans.json"));
+    }
+    v
+}
+
+pub fn execute_delete(dir: &Path, choice: DeleteChoice) -> std::io::Result<()> {
+    if choice == DeleteChoice::All {
+        return std::fs::remove_dir_all(dir);
+    }
+    for f in delete_targets(dir, choice) {
+        if f.is_file() {
+            std::fs::remove_file(f)?;
+        }
+    }
+    Ok(())
+}
+
+/// Write `meta.json` atomically: tmp file + rename.
+pub fn write_meta(dir: &Path, meta: &SessionMeta) -> Result<()> {
+    let json = serde_json::to_string_pretty(meta)
+        .map_err(|e| crate::error::Error::Device(format!("meta serialize: {e}")))?;
+    let tmp = dir.join("meta.json.tmp");
+    let dst = dir.join("meta.json");
+    {
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(json.as_bytes())?;
+        f.sync_all().ok();
+    }
+    fs::rename(&tmp, &dst)?;
+    Ok(())
+}
+
+/// Scan the recordings root, newest first. Never fails: unreadable entries are
+/// skipped so one bad folder can't hide the rest.
+pub fn scan_sessions(root: &Path) -> Vec<Session> {
+    let mut out = Vec::new();
+    let Ok(rd) = fs::read_dir(root) else { return out };
+    for entry in rd.flatten() {
+        let dir = entry.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        let meta = fs::read_to_string(dir.join("meta.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str::<SessionMeta>(&s).ok());
+        let mut files = Vec::new();
+        for kind in TrackKind::ALL {
+            if let Ok(m) = fs::metadata(dir.join(kind.file_name())) {
+                files.push((kind, m.len()));
+            }
+        }
+        if meta.is_none() && files.is_empty() {
+            continue;
+        }
+        let tasks = crate::tasks::counts(&crate::tasks::for_session(&dir));
+        out.push(Session { dir, name, meta, files, tasks });
+    }
+    out.sort_by(|a, b| b.name.cmp(&a.name));
+    out
+}
+
+pub fn fmt_bytes(bytes: u64) -> String {
+    const MB: u64 = 1 << 20;
+    const KB: u64 = 1 << 10;
+    if bytes >= MB {
+        format!("{:.1} MB", bytes as f64 / MB as f64)
+    } else {
+        format!("{:.0} KB", bytes as f64 / KB as f64)
+    }
+}
+
+pub fn fmt_duration(secs: f64) -> String {
+    let s = secs.round() as u64;
+    let (h, m, s) = (s / 3600, (s % 3600) / 60, s % 60);
+    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m:02}:{s:02}") }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn job_lock_roundtrip_and_stale_scan() {
+        let root = std::env::temp_dir().join(format!("notes-lock-{}", std::process::id()));
+        let dir = root.join("2026-01-01_10-00-00");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("meta.json"), "{}").unwrap();
+        std::fs::write(dir.join("mic.opus"), b"x").unwrap();
+        write_job_lock(&dir, "transcribe", 0.45);
+        let stale = find_stale_locks(&root);
+        assert_eq!(stale.len(), 1);
+        assert_eq!(stale[0].1, "transcribe");
+        assert!((stale[0].2 - 0.45).abs() < 1e-6);
+        write_job_lock(&dir, "transcribe", 0.9);
+        let stale = find_stale_locks(&root);
+        assert!((stale[0].2 - 0.9).abs() < 1e-6);
+        clear_job_lock(&dir);
+        assert!(find_stale_locks(&root).is_empty());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn delete_targets_by_choice() {
+        let dir = Path::new("rec/session1");
+        let summary = delete_targets(dir, DeleteChoice::Summary);
+        assert_eq!(summary, vec![dir.join("summary.md"), dir.join("tasks.json"), dir.join("citations.json")]);
+        let st = delete_targets(dir, DeleteChoice::SummaryTranscript);
+        assert!(st.contains(&dir.join("summary.md")));
+        assert!(st.contains(&dir.join("transcript.md")));
+        assert!(st.contains(&dir.join("transcript.json")));
+        assert!(st.contains(&dir.join("spans.json")));
+        assert_eq!(delete_targets(dir, DeleteChoice::All).len(), 6);
+    }
+
+    #[test]
+    fn execute_delete_removes_only_chosen() {
+        let dir = std::env::temp_dir().join(format!("notes-del-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["summary.md", "transcript.md", "transcript.json", "meta.json"] {
+            std::fs::write(dir.join(f), b"x").unwrap();
+        }
+        execute_delete(&dir, DeleteChoice::SummaryTranscript).unwrap();
+        assert!(!dir.join("summary.md").exists());
+        assert!(!dir.join("transcript.md").exists());
+        assert!(dir.join("meta.json").exists());
+        execute_delete(&dir, DeleteChoice::All).unwrap();
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn meta_roundtrip() {
+        let meta = SessionMeta {
+            app: "wettek 0.1.0".into(),
+            started_at: "2026-12-04T14:00:00+01:00".into(),
+            stopped_at: "2026-12-04T14:10:00+01:00".into(),
+            paused_s: 3.5,
+            title: Some("Weekly sync".into()),
+            tracks: vec![
+                (TrackKind::Mic, TrackMeta {
+                    file: "mic.opus".into(),
+                    device: "Mic".into(),
+                    duration_s: 600.0,
+                    bytes: 2_400_000,
+                    sample_rate: 48_000,
+                    bitrate_bps: 32_000,
+                    dropped_chunks: 0,
+                    start_offset_ms: 0,
+                }),
+            ],
+        };
+        let json = serde_json::to_string(&meta).unwrap();
+        let back: SessionMeta = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.duration_s(), 600.0);
+        assert_eq!(back.track(TrackKind::Mic).unwrap().bytes, 2_400_000);
+        assert!(back.track(TrackKind::System).is_none());
+    }
+
+    #[test]
+    fn fmt_helpers() {
+        assert_eq!(fmt_duration(65.0), "01:05");
+        assert_eq!(fmt_duration(3600.0 * 2.0 + 61.0), "2:01:01");
+        assert_eq!(fmt_bytes(500), "0 KB");
+        assert_eq!(fmt_bytes(2 * 1024 * 1024), "2.0 MB");
+    }
+}

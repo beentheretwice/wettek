@@ -1,0 +1,77 @@
+{
+  "wettek": {
+    "tasks": [
+      {
+        "id": 1,
+        "title": "Unify Vibe import under the task center",
+        "description": "Import from Vibe currently runs outside the jobs system (own status channel). Make it a first-class job in the Tasks card with progress, pause, cancel.",
+        "details": "Reuse the Job/JobState model in src/app.rs; import_session reports per-session progress; cancel stops between sessions (safe point).",
+        "testStrategy": "",
+        "status": "pending",
+        "dependencies": [],
+        "priority": "medium",
+        "subtasks": []
+      },
+      {
+        "id": 2,
+        "title": "Configurable transcription worker count",
+        "description": "MAX_PARALLEL is a hardcoded const (2). Expose in Settings (workers 1-4), persist in settings.json, use in the scheduler.",
+        "details": "",
+        "testStrategy": "",
+        "status": "pending",
+        "dependencies": [],
+        "priority": "medium",
+        "subtasks": []
+      },
+      {
+        "id": 3,
+        "title": "Voice enrollment for speaker naming",
+        "description": "Enroll known voices into a local embedding DB, match diarization clusters to names, rename UI for Speaker N, persist so future transcripts show real names.",
+        "details": "CAMPPlus embeddings already extracted in src/diarize; add a voices store under APPDATA, cosine match against cluster centroids, rename control in the detail view. Local only.",
+        "testStrategy": "Enroll a voice via CLI; verify transcript shows the enrolled name instead of Speaker N on a session with that voice; unit-test cosine matching against synthetic embeddings.",
+        "status": "in-progress",
+        "dependencies": [],
+        "priority": "high",
+        "subtasks": []
+      },
+      {
+        "id": 4,
+        "title": "Motion leftovers: exit transition and row fade-in",
+        "description": "Detail->List exit is instant (entry animates only); rows appear without stagger. Add exit animation and subtle staggered fade-in, gated on motion::animations_enabled.",
+        "details": "",
+        "testStrategy": "",
+        "status": "pending",
+        "dependencies": [],
+        "priority": "low",
+        "subtasks": []
+      },
+      {
+        "id": 5,
+        "title": "Keyboard-navigation audit",
+        "description": "Verify Tab order reaches every interactive control in both views with visible focus; add shortcuts or tooltips where gaps are found.",
+        "details": "",
+        "testStrategy": "",
+        "status": "pending",
+        "dependencies": [],
+        "priority": "low",
+        "subtasks": []
+      },
+      {
+        "id": 6,
+        "title": "Distribution bundle",
+        "description": "Portable zip: release exe + tools/ + vocab.txt; document first-run setup (pip install, get-models) in README quickstart.",
+        "details": "",
+        "testStrategy": "",
+        "status": "pending",
+        "dependencies": [],
+        "priority": "medium",
+        "subtasks": []
+      }
+    ],
+    "metadata": {
+      "created": "2026-12-07T14:58:00.087Z",
+      "updated": "2026-12-07T15:02:36.206Z",
+      "description": "wettek main line"
+    }
+  }
+}
