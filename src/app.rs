@@ -178,7 +178,7 @@ impl WettekApp {
             copied_at: None,
             lang: crate::i18n::resolve(&settings.language),
             settings,
-            show_settings: std::env::var("NOTES_OPEN_SETTINGS").is_ok(),
+            show_settings: false,
             query: String::new(),
             filters: crate::search::Filters::default(),
             content_index: None,
@@ -1227,7 +1227,7 @@ impl WettekApp {
         ui.add_space(4.0);
         let title_display =
             crate::humantime::relative_title(self.lang, &data.title, crate::humantime::now_local());
-        ui.label(RichText::new(truncate(&title_display, 32)).text_style(egui::TextStyle::Heading).strong());
+        ui.label(RichText::new(truncate(&title_display, 32)).text_style(egui::TextStyle::Heading).color(theme::cur().label).strong());
         if !data.subtitle.is_empty() {
             ui.label(RichText::new(&data.subtitle).color(theme::cur().label_secondary));
         }
@@ -1650,7 +1650,9 @@ impl WettekApp {
                 }
                 let (text, stamp, speaker) =
                     (u.text.clone(), fmt_duration(u.start), u.speaker.clone());
-                let turn_secondary = pointer_in_visible(ui, row.rect) && ui.input(|i| i.pointer.secondary_clicked());
+                let turn_secondary = pointer_in_visible(ui, row.rect)
+                    && click_on_top_layer(ui)
+                    && ui.input(|i| i.pointer.secondary_clicked());
                 container_context_menu(&row, turn_secondary, |ui| {
                     if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::CopyLine)).clicked() {
                         ui.ctx().copy_text(text.clone());
@@ -1753,7 +1755,7 @@ impl WettekApp {
             .inner_margin(egui::Margin::symmetric(12, 10))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Tasks)).text_style(egui::TextStyle::Heading).strong());
+                ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Tasks)).text_style(egui::TextStyle::Heading).color(theme::cur().label).strong());
                 for dir in dirs {
                     let name = self
                         .sessions
@@ -2078,10 +2080,15 @@ impl WettekApp {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
                 card.response.clone().on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipView));
-                if pointer_in_card && ui.input(|i| i.pointer.primary_clicked()) {
+                if pointer_in_card
+                    && click_on_top_layer(ui)
+                    && ui.input(|i| i.pointer.primary_clicked())
+                {
                     self.open_detail(dir.clone());
                 }
-                let secondary = pointer_in_card && ui.input(|i| i.pointer.secondary_clicked());
+                let secondary = pointer_in_card
+                    && click_on_top_layer(ui)
+                    && ui.input(|i| i.pointer.secondary_clicked());
                 container_context_menu(&card.response, secondary, |ui| {
             if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::OpenFolder)).clicked() {
                 open_path(&dir);
@@ -2143,6 +2150,16 @@ fn row_stride() -> f32 {
 fn pointer_in_visible(ui: &egui::Ui, rect: egui::Rect) -> bool {
     ui.input(|i| i.pointer.interact_pos().or_else(|| i.pointer.hover_pos()))
         .map(|p| rect.intersect(ui.clip_rect()).contains(p))
+        .unwrap_or(false)
+}
+
+fn click_on_top_layer(ui: &egui::Ui) -> bool {
+    ui.input(|i| i.pointer.interact_pos())
+        .map(|pos| {
+            ui.ctx()
+                .memory(|m| m.areas().layer_id_at(pos, &Default::default()))
+                .is_none_or(|layer| layer.order == egui::Order::Background)
+        })
         .unwrap_or(false)
 }
 
@@ -2213,7 +2230,7 @@ fn collapse_header(ui: &mut egui::Ui, id: &str, label: &str, tip: &str) -> bool 
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     inner.response.clone().on_hover_text(tip);
-    if hovered && ui.input(|i| i.pointer.primary_clicked()) {
+    if hovered && click_on_top_layer(ui) && ui.input(|i| i.pointer.primary_clicked()) {
         open = !open;
         ui.ctx().data_mut(|d| d.insert_persisted(eid, open));
     }
@@ -2242,22 +2259,6 @@ fn install_status_now() -> crate::install::Status {
 
 impl eframe::App for WettekApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        if std::env::var("NOTES_DEBUG").is_ok() {
-            ui.ctx().all_styles_mut(|s| s.debug.debug_on_hover = true);
-        }
-        if std::env::var("NOTES_INPUT_LOG").is_ok() {
-            ui.ctx().input(|i| {
-                if !i.events.is_empty() {
-                    let pos = i.pointer.interact_pos().map(|p| format!("{:.1},{:.1}", p.x, p.y)).unwrap_or_else(|| "none".into());
-                    let hover = i.pointer.hover_pos().map(|p| format!("{:.1},{:.1}", p.x, p.y)).unwrap_or_else(|| "none".into());
-                    let kinds: Vec<String> = i.events.iter().map(|e| format!("{e:?}").chars().take(24).collect()).collect();
-                    let line = format!("n={} hover={} ppp={:.3} [{}]
-", i.events.len(), hover, i.pixels_per_point, kinds.join("; "));
-                    use std::io::Write;
-                    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join("notes_input.log")) { let _ = f.write_all(line.as_bytes()); }
-                }
-            });
-        }
         self.handle_events();
         let ctx = ui.ctx().clone();
 
@@ -2724,7 +2725,7 @@ fn render_light_markdown(ui: &mut egui::Ui, md: &str) {
         let plain = |s: &str| s.replace("**", "").replace('`', "");
         if let Some(h) = t.strip_prefix("### ").or_else(|| t.strip_prefix("## ")).or_else(|| t.strip_prefix("# ")) {
             ui.add_space(4.0);
-            ui.label(RichText::new(plain(h)).text_style(egui::TextStyle::Heading).strong());
+            ui.label(RichText::new(plain(h)).text_style(egui::TextStyle::Heading).color(theme::cur().label).strong());
         } else if let Some(b) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("•").color(theme::cur().label_secondary));
