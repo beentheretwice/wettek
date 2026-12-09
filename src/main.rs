@@ -7,6 +7,7 @@ mod citations;
 mod audio;
 mod diarize;
 mod motion;
+mod native_ui;
 mod humantime;
 mod icon;
 mod i18n;
@@ -122,8 +123,8 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(move |cc| {
             let startup_settings = settings::Settings::load();
-            ui_theme::set_current(ui_theme::UiTheme::from_name(&startup_settings.theme));
-            ui_theme::apply(&cc.egui_ctx);
+            let mode = ui_theme::UiTheme::from_name(&startup_settings.theme);
+            native_ui::apply(&cc.egui_ctx, mode);
             Ok(Box::new(app::WettekApp::new(root)))
         }),
     )

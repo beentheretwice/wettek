@@ -9,6 +9,8 @@ use std::time::Duration;
 
 use eframe::egui::{self, Align, ComboBox, Layout, RichText, ScrollArea, Vec2};
 
+const BUBBLE_PAD: f32 = 10.0;
+
 use crate::audio::DeviceInfo;
 use crate::recorder::{Event, Recorder, State};
 use crate::session::{Session, SessionMeta, TrackKind, fmt_bytes, fmt_duration, scan_sessions};
@@ -371,7 +373,6 @@ impl WettekApp {
                     let pad = (ui.available_width() - bubble_w).max(0.0);
                     ui.add_space(pad);
                 }
-                ui.add_space(theme::SPACE_XXS);
                 ui.vertical(|ui| {
                     ui.set_max_width(bubble_w);
                     ui.label(
@@ -381,17 +382,15 @@ impl WettekApp {
                     );
                     egui::Frame::default()
                         .fill(if is_user { theme::cur().accent } else { theme::cur().bg_card })
-                        .inner_margin(egui::Margin::same(theme::SPACE_SM as i8))
+                        .inner_margin(egui::Margin::symmetric(10, 8))
                         .show(ui, |ui| {
-                ui.set_max_width((bubble_w - 2.0 * theme::SPACE_SM).max(80.0));
-                ui.label(RichText::new(text).size(theme::T_BODY));
+                ui.set_max_width((bubble_w - 2.0 * BUBBLE_PAD).max(80.0));
+                ui.label(RichText::new(text));
                         });
                 });
             });
             if is_user {
-                ui.add_space(theme::SPACE_XS);
             }
-            ui.add_space(theme::SPACE_XXS);
         }
     }
 
@@ -410,11 +409,9 @@ impl WettekApp {
                 ui.label(RichText::new(truncate(&pretty_name(
                     &dir.file_name().unwrap_or_default().to_string_lossy(),
                 ), 40)).color(theme::cur().label_secondary));
-                ui.add_space(theme::SPACE_XS);
                 ui.radio_value(&mut self.delete_choice, DeleteChoice::Summary, crate::i18n::tr(lang, T::DeleteChoiceSummary));
                 ui.radio_value(&mut self.delete_choice, DeleteChoice::SummaryTranscript, crate::i18n::tr(lang, T::DeleteChoiceSummaryTranscript));
                 ui.radio_value(&mut self.delete_choice, DeleteChoice::All, crate::i18n::tr(lang, T::DeleteChoiceAll));
-                ui.add_space(theme::SPACE_SM);
                 ui.horizontal(|ui| {
                     if ui
                         .add(
@@ -422,14 +419,14 @@ impl WettekApp {
                                 RichText::new(crate::i18n::tr(lang, T::Delete)).color(theme::cur().text_danger),
                             )
                             .fill(theme::cur().bg_danger)
-                            .min_size(egui::Vec2::new(0.0, theme::BTN_H)),
+                            .min_size(egui::Vec2::new(0.0, ui.spacing().interact_size.y)),
                         )
                         .clicked()
                     {
                         confirm = true;
                     }
                     if ui
-                        .add(egui::Button::new(crate::i18n::tr(lang, T::Cancel)).min_size(egui::Vec2::new(0.0, theme::BTN_H)))
+                        .add(egui::Button::new(crate::i18n::tr(lang, T::Cancel)).min_size(egui::Vec2::new(0.0, ui.spacing().interact_size.y)))
                         .clicked()
                     {
                         cancel = true;
@@ -480,7 +477,6 @@ impl WettekApp {
                 let Some(setup) = self.setup.as_mut() else { return };
                 ui.set_width(432.0);
                 ui.label(crate::i18n::tr(lang, T::SetupIntro));
-                ui.add_space(theme::SPACE_XS);
                 for m in &setup.missing {
                     let key = match m {
                         Missing::Python => T::SetupMissingPython,
@@ -491,7 +487,6 @@ impl WettekApp {
                 }
                 let python_blocked = setup.missing.contains(&Missing::Python) && !setup.winget;
                 if python_blocked {
-                    ui.add_space(theme::SPACE_XS);
                     ui.label(
                         RichText::new(crate::i18n::tr(lang, T::SetupPythonManual)).color(theme::cur().amber),
                     );
@@ -523,7 +518,6 @@ impl WettekApp {
                         .color(theme::cur().text_danger),
                     );
                 }
-                ui.add_space(theme::SPACE_XS);
                 ui.horizontal(|ui| {
                     let label = if setup.failed.is_some() {
                         crate::i18n::tr(lang, T::SetupRetry)
@@ -892,8 +886,7 @@ impl WettekApp {
         let state = self.recorder.state();
         egui::Frame::group(ui.style())
             .fill(theme::cur().bg_card)
-            .corner_radius(theme::R_CARD)
-            .inner_margin(theme::PAD_WINDOW)
+            .inner_margin(egui::Margin::symmetric(12, 10))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 match state {
@@ -930,14 +923,13 @@ impl WettekApp {
                 device_picker(ui, crate::i18n::tr(self.lang, crate::i18n::T::Microphone), &self.mics, &mut self.sel_mic, self.lang);
                 device_picker(ui, crate::i18n::tr(self.lang, crate::i18n::T::SystemAudio), &self.systems, &mut self.sel_sys, self.lang);
             });
-            ui.add_space(theme::SPACE_XS);
             let btn = egui::Button::new(
                 RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::StartRecording))
-                    .size(theme::T_HEADLINE)
+                    .text_style(egui::TextStyle::Heading)
                     .color(theme::cur().red),
             )
             .corner_radius(8.0)
-            .min_size(Vec2::new(ui.available_width(), theme::BTN_H_LG));
+            .min_size(Vec2::new(ui.available_width(), ui.spacing().interact_size.y));
             if ui
                 .add_enabled(!no_devices, btn)
                 .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipStart))
@@ -1006,7 +998,7 @@ impl WettekApp {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(
                     RichText::new(fmt_duration(elapsed))
-                        .size(theme::T_DISPLAY)
+                        .text_style(egui::TextStyle::Heading)
                         .monospace()
                         .strong(),
                 );
@@ -1049,17 +1041,15 @@ impl WettekApp {
                     "{pause_label} ({})",
                     crate::i18n::tr(self.lang, crate::i18n::T::SpaceKey)
                 ))
-                .size(theme::T_SUBHEAD),
+                ,
             )
-                .corner_radius(theme::R_BUTTON)
-                .min_size(Vec2::new(ui.available_width() / 2.0 - theme::SPACE_XS, theme::BTN_H));
+                .min_size(Vec2::new(ui.available_width() / 2.0 - ui.spacing().item_spacing.x, ui.spacing().interact_size.y));
             if ui.add(pause_btn).on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipPauseRec)).clicked() {
                 self.recorder.set_paused(!paused);
             }
             if let Some(secs) = warning_remaining {
                 egui::Frame::group(ui.style())
                     .fill(theme::cur().bg_card)
-                    .corner_radius(theme::R_CARD)
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.label(
@@ -1073,7 +1063,7 @@ impl WettekApp {
                             if ui
                                 .add(
                                     egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::KeepRecording))
-                                        .min_size(egui::Vec2::new(0.0, theme::BTN_H)),
+                                        .min_size(egui::Vec2::new(0.0, ui.spacing().interact_size.y)),
                                 )
                                 .clicked()
                             {
@@ -1082,7 +1072,7 @@ impl WettekApp {
                             if ui
                                 .add(
                                     egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::StopNow))
-                                        .min_size(egui::Vec2::new(0.0, theme::BTN_H)),
+                                        .min_size(egui::Vec2::new(0.0, ui.spacing().interact_size.y)),
                                 )
                                 .clicked()
                             {
@@ -1090,15 +1080,14 @@ impl WettekApp {
                             }
                         });
                     });
-                ui.add_space(theme::SPACE_XS);
             }
             let stop_btn = egui::Button::new(
                 RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Stop))
-                    .size(theme::T_HEADLINE)
+                    .text_style(egui::TextStyle::Heading)
                     .color(theme::cur().red),
             )
                 .corner_radius(8.0)
-                .min_size(Vec2::new(ui.available_width(), theme::BTN_H));
+                .min_size(Vec2::new(ui.available_width(), ui.spacing().interact_size.y));
             if ui.add(stop_btn).on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipStop)).clicked() {
                 self.recorder.stop();
             }
@@ -1124,9 +1113,9 @@ impl WettekApp {
             if ui
                 .add(
                     egui::Button::new(
-                        RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Back)).color(theme::cur().accent_text).size(theme::T_BODY),
+                        RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Back)).color(theme::cur().accent_text),
                     )
-                    .min_size(egui::Vec2::new(0.0, theme::BTN_H)),
+                    .min_size(egui::Vec2::new(0.0, ui.spacing().interact_size.y)),
                 )
                 .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipBack))
                 .clicked()
@@ -1137,7 +1126,7 @@ impl WettekApp {
                 if ui
                     .add(
                         egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::OpenFolderLower))
-                            .min_size(egui::Vec2::new(0.0, theme::BTN_H)),
+                            .min_size(egui::Vec2::new(0.0, ui.spacing().interact_size.y)),
                     )
                     .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::MenuOpenFolder))
                     .clicked()
@@ -1170,7 +1159,7 @@ impl WettekApp {
                     if ui
                         .add(
                             egui::Button::new(crate::i18n::tr(self.lang, key))
-                                .min_size(egui::Vec2::new(0.0, theme::BTN_H)),
+                                .min_size(egui::Vec2::new(0.0, ui.spacing().interact_size.y)),
                         )
                         .on_hover_text(tip)
                         .clicked()
@@ -1181,7 +1170,7 @@ impl WettekApp {
                 if ui
                     .add(
                         egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::Delete))
-                            .min_size(egui::Vec2::new(0.0, theme::BTN_H)),
+                            .min_size(egui::Vec2::new(0.0, ui.spacing().interact_size.y)),
                     )
                     .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipDelete))
                     .clicked()
@@ -1193,7 +1182,7 @@ impl WettekApp {
                     && ui
                         .add(
                             egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::CopyTranscript))
-                                .min_size(egui::Vec2::new(0.0, theme::BTN_H)),
+                                .min_size(egui::Vec2::new(0.0, ui.spacing().interact_size.y)),
                         )
                         .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipCopy))
                         .clicked()
@@ -1219,7 +1208,7 @@ impl WettekApp {
                             crate::i18n::tr(self.lang, crate::i18n::T::TipSummarize)
                         };
                         if ui
-                            .add(egui::Button::new(label).min_size(egui::Vec2::new(0.0, theme::BTN_H)))
+                            .add(egui::Button::new(label).min_size(egui::Vec2::new(0.0, ui.spacing().interact_size.y)))
                             .on_hover_text(tip)
                             .clicked()
                         {
@@ -1236,9 +1225,9 @@ impl WettekApp {
         ui.add_space(4.0);
         let title_display =
             crate::humantime::relative_title(self.lang, &data.title, crate::humantime::now_local());
-        ui.label(RichText::new(truncate(&title_display, 32)).size(theme::T_LARGE_TITLE).strong());
+        ui.label(RichText::new(truncate(&title_display, 32)).text_style(egui::TextStyle::Heading).strong());
         if !data.subtitle.is_empty() {
-            ui.label(RichText::new(&data.subtitle).size(theme::T_SUBHEAD).color(theme::cur().label_secondary));
+            ui.label(RichText::new(&data.subtitle).color(theme::cur().label_secondary));
         }
         ui.add_space(8.0);
 
@@ -1292,7 +1281,7 @@ impl WettekApp {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.find_query)
                         .desired_width(find_w)
-                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y))
+                        .margin(egui::Margin::symmetric(10, 12))
                         .hint_text(crate::i18n::tr(self.lang, crate::i18n::T::SearchPlaceholder)),
                 )
                 .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::FindHint));
@@ -1328,7 +1317,7 @@ impl WettekApp {
                             if ui
                                 .add(
                                     egui::Button::new(crate::i18n::tr(lang, T::CopySummary))
-                                        .min_size(egui::Vec2::new(ui.available_width(), theme::BTN_H)),
+                                        .min_size(egui::Vec2::new(ui.available_width(), ui.spacing().interact_size.y)),
                                 )
                                 .clicked()
                             {
@@ -1343,7 +1332,7 @@ impl WettekApp {
                             if ui
                                 .add(
                                     egui::Button::new(crate::i18n::tr(lang, T::CopyTranscriptPlain))
-                                        .min_size(egui::Vec2::new(ui.available_width(), theme::BTN_H)),
+                                        .min_size(egui::Vec2::new(ui.available_width(), ui.spacing().interact_size.y)),
                                 )
                                 .clicked()
                             {
@@ -1361,7 +1350,7 @@ impl WettekApp {
                             if ui
                                 .add(
                                     egui::Button::new(crate::i18n::tr(lang, T::CopyTranscriptFull))
-                                        .min_size(egui::Vec2::new(ui.available_width(), theme::BTN_H)),
+                                        .min_size(egui::Vec2::new(ui.available_width(), ui.spacing().interact_size.y)),
                                 )
                                 .clicked()
                             {
@@ -1372,7 +1361,7 @@ impl WettekApp {
                             if ui
                                 .add(
                                     egui::Button::new(crate::i18n::tr(lang, T::CopyWithTimeSpeaker))
-                                        .min_size(egui::Vec2::new(ui.available_width(), theme::BTN_H)),
+                                        .min_size(egui::Vec2::new(ui.available_width(), ui.spacing().interact_size.y)),
                                 )
                                 .clicked()
                             {
@@ -1399,7 +1388,7 @@ impl WettekApp {
                         if ui
                             .add(
                                 egui::Button::new(crate::i18n::tr(lang, T::Cancel))
-                                    .min_size(egui::Vec2::new(ui.available_width(), theme::BTN_H)),
+                                    .min_size(egui::Vec2::new(ui.available_width(), ui.spacing().interact_size.y)),
                             )
                             .clicked()
                         {
@@ -1438,9 +1427,8 @@ impl WettekApp {
                                                     t.speaker,
                                                     t.text
                                                 ))
-                                                .size(theme::T_BODY),
+                                                ,
                                             );
-                                            ui.add_space(theme::SPACE_XXS);
                                         }
                                     }
                                 }
@@ -1449,7 +1437,7 @@ impl WettekApp {
                         if ui
                             .add(
                                 egui::Button::new(crate::i18n::tr(lang, T::Cancel))
-                                    .min_size(egui::Vec2::new(ui.available_width(), theme::BTN_H)),
+                                    .min_size(egui::Vec2::new(ui.available_width(), ui.spacing().interact_size.y)),
                             )
                             .clicked()
                         {
@@ -1467,8 +1455,7 @@ impl WettekApp {
                 let summary_text = summary.clone();
                 let card = egui::Frame::group(ui.style())
                     .fill(theme::cur().bg_card)
-                    .corner_radius(theme::R_CARD)
-                    .inner_margin(theme::PAD_SUMMARY)
+                    .inner_margin(egui::Margin::symmetric(12, 10))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         if self.sum_status.contains_key(&data.dir) {
@@ -1479,14 +1466,13 @@ impl WettekApp {
                         for (idx, line) in summary_text.lines().enumerate() {
                             let t = line.trim();
                             if t.is_empty() {
-                                ui.add_space(theme::SPACE_XXS);
                                 continue;
                             }
                             if t.starts_with('#')
                                 && t.trim_start_matches('#').trim().eq_ignore_ascii_case("action items")
                             {
                                 in_tasks = true;
-                                ui.label(RichText::new("Action Items").size(theme::T_BODY).color(theme::cur().label).strong());
+                                ui.label(RichText::new("Action Items").color(theme::cur().label).strong());
                                 continue;
                             }
                             if t.starts_with('#') {
@@ -1495,13 +1481,13 @@ impl WettekApp {
                             let cite_refs = data.citations.get(&idx).cloned().unwrap_or_default();
                             let has_cite = !cite_refs.is_empty();
                             let row = ui.horizontal(|ui| {
-                                let reserve = if has_cite { theme::BTN_H + theme::SPACE_SM } else { 0.0 };
+                                let reserve = if has_cite { ui.spacing().interact_size.y + ui.spacing().item_spacing.x } else { 0.0 };
                                 let text_w = (ui.available_width() - reserve).max(80.0);
                                 if in_tasks {
                                     if let Some(task) = data.tasks.get_mut(task_i) {
                                         task_i += 1;
                                         let mut done = task.done;
-                                        let text = RichText::new(&task.text).size(theme::T_BODY);
+                                        let text = RichText::new(&task.text);
                                         let text = if done { text.color(theme::cur().label_secondary) } else { text };
                                         ui.allocate_ui_with_layout(
                                             egui::vec2(text_w, 0.0),
@@ -1516,13 +1502,13 @@ impl WettekApp {
                                     }
                                 } else {
                                     let rt = if let Some(rest) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
-                                        RichText::new(format!("• {rest}")).size(theme::T_BODY)
+                                        RichText::new(format!("• {rest}"))
                                     } else if t.starts_with('#') {
                                         RichText::new(t.trim_start_matches('#').trim())
-                                            .size(theme::T_BODY)
+                                            
                                             .strong()
                                     } else {
-                                        RichText::new(t).size(theme::T_BODY)
+                                        RichText::new(t)
                                     };
                                     ui.allocate_ui_with_layout(
                                         egui::vec2(text_w, 0.0),
@@ -1547,7 +1533,6 @@ impl WettekApp {
                             let _ = row;
                         }
                         if data.citations.is_empty() && !self.sum_status.contains_key(&data.dir) {
-                            ui.add_space(theme::SPACE_XS);
                             if ui
                                 .add(egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::EnhanceCitations)))
                                 .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipEnhance))
@@ -1597,7 +1582,6 @@ impl WettekApp {
             let retranscribing = self.jobs.contains_key(&data.dir) && data.has_transcript;
             if retranscribing {
                 self.render_live_partial(ui, data);
-                ui.add_space(theme::SPACE_XS);
                 ui.label(
                     RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::PrevTranscript))
                         .small()
@@ -1634,7 +1618,6 @@ impl WettekApp {
                                 let pad = (ui.available_width() - bubble_w).max(0.0);
                                 ui.add_space(pad);
                             }
-                            ui.add_space(theme::SPACE_XXS);
                             ui.vertical(|ui| {
                                 ui.set_max_width(bubble_w);
                                 ui.horizontal(|ui| {
@@ -1649,15 +1632,14 @@ impl WettekApp {
                                 let fill = if is_user { theme::cur().accent } else { theme::cur().bg_card };
                                 egui::Frame::default()
                                     .fill(fill)
-                                    .inner_margin(egui::Margin::same(theme::SPACE_SM as i8))
+                                    .inner_margin(egui::Margin::symmetric(10, 8))
                                     .show(ui, |ui| {
-                                        ui.set_max_width((bubble_w - 2.0 * theme::SPACE_SM).max(80.0));
+                                        ui.set_max_width((bubble_w - 2.0 * BUBBLE_PAD).max(80.0));
                                         highlighted_text(ui, &u.text, &find_terms);
                                     });
                             });
                         });
                         if is_user {
-                            ui.add_space(theme::SPACE_XS);
                         }
                     })
                     .response;
@@ -1677,7 +1659,6 @@ impl WettekApp {
                         ui.close();
                     }
                 });
-                ui.add_space(theme::SPACE_XS);
             }
             });
             let _ = old_scope;
@@ -1767,11 +1748,10 @@ impl WettekApp {
         dirs.sort();
         egui::Frame::group(ui.style())
             .fill(theme::cur().bg_card)
-            .corner_radius(theme::R_CARD)
-            .inner_margin(theme::PAD_CARD)
+            .inner_margin(egui::Margin::symmetric(12, 10))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Tasks)).size(theme::T_HEADLINE).strong());
+                ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Tasks)).text_style(egui::TextStyle::Heading).strong());
                 for dir in dirs {
                     let name = self
                         .sessions
@@ -1796,7 +1776,7 @@ impl WettekApp {
                     let cancel = job.cancel.clone();
                     let pause = job.pause.clone();
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(name).size(theme::T_SUBHEAD));
+                        ui.label(RichText::new(name));
                         match frac {
                             Some(f) => {
 
@@ -1817,7 +1797,7 @@ impl WettekApp {
                                 );
                                 ui.label(
                                     RichText::new(format!("{}%", (f * 100.0) as u32))
-                                        .size(theme::T_FOOTNOTE)
+                                        .small()
                                         .color(theme::cur().label_secondary),
                                 );
                             }
@@ -1828,7 +1808,7 @@ impl WettekApp {
                                     } else {
                                         crate::i18n::tr(self.lang, crate::i18n::T::Working)
                                     })
-                                        .size(theme::T_FOOTNOTE)
+                                        .small()
                                         .color(theme::cur().label_secondary),
                                 );
                             }
@@ -1871,8 +1851,7 @@ impl WettekApp {
     fn search_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             let chip = |ui: &mut egui::Ui, on: bool, label: &str, tip: &str| {
-                ui.spacing_mut().button_padding = egui::vec2(theme::SPACE_XS, theme::SPACE_XXS);
-                let text = RichText::new(label).size(theme::T_BODY);
+                            let text = RichText::new(label);
                 let btn = if on {
                     egui::Button::new(text.color(egui::Color32::WHITE)).fill(theme::cur().accent)
                 } else {
@@ -1880,7 +1859,7 @@ impl WettekApp {
                         .fill(theme::cur().bg_card)
                         .stroke(egui::Stroke::new(1.0, theme::cur().separator))
                 };
-                ui.add(btn.corner_radius(theme::R_PILL)).on_hover_text(tip).clicked()
+                ui.add(btn).on_hover_text(tip).clicked()
             };
             if chip(ui, self.filters.transcribed, crate::i18n::tr(self.lang, crate::i18n::T::ChipTranscribed), crate::i18n::tr(self.lang, crate::i18n::T::TipChipTranscribed)) {
                 self.filters.transcribed = !self.filters.transcribed;
@@ -1902,7 +1881,7 @@ impl WettekApp {
                     egui::TextEdit::singleline(&mut self.query)
                         .id(egui::Id::new("search-field"))
                         .desired_width(search_w)
-                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y))
+                        .margin(egui::Margin::symmetric(10, 12))
                         .hint_text(crate::i18n::tr(self.lang, crate::i18n::T::SearchPlaceholder)),
                 )
                 .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::SearchHint));
@@ -2007,15 +1986,14 @@ impl WettekApp {
         };
         let card = egui::Frame::group(ui.style())
             .fill(theme::cur().bg_card)
-            .corner_radius(theme::R_CARD)
-            .inner_margin(theme::PAD_ROW)
+            .inner_margin(egui::Margin::symmetric(12, 10))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
                             ui.label(
                                 RichText::new(truncate(&title, 30))
-                                    .size(theme::T_HEADLINE)
+                                    .text_style(egui::TextStyle::Heading)
                                     .color(theme::cur().label)
                                     .strong(),
                             );
@@ -2052,7 +2030,6 @@ impl WettekApp {
                         });
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.add_space(theme::SPACE_XS);
                         ui.horizontal(|ui| {
                         if session.tasks.1 > 0 {
                             let (done, total) = session.tasks;
@@ -2063,10 +2040,7 @@ impl WettekApp {
                             };
                             egui::Frame::default()
                                 .fill(fill)
-                                .inner_margin(egui::Margin::symmetric(
-                                    theme::SPACE_XS as i8,
-                                    theme::SPACE_XXS as i8,
-                                ))
+                                .inner_margin(egui::Margin::symmetric(6, 4))
                                 .show(ui, |ui| {
                                     ui.label(
                                         RichText::new(format!("{done}/{total}"))
@@ -2091,7 +2065,7 @@ impl WettekApp {
                     });
                 });
             });
-                let measured = card.response.rect.height() + theme::SPACE_XS;
+                let measured = card.response.rect.height() + ui.spacing().item_spacing.y;
                 if (measured - self.row_stride).abs() > 1.0 && measured > 40.0 {
                     self.row_stride = measured;
                     ui.ctx().request_repaint();
@@ -2161,11 +2135,7 @@ fn spawn_setup_probe() -> std::sync::mpsc::Receiver<(Option<String>, crate::setu
 /// Uniform session-row stride for ScrollArea::show_rows virtualization:
 /// title line + spacing + meta line + card paddings + inter-card spacing.
 fn row_stride() -> f32 {
-    theme::T_HEADLINE * 1.4
-        + theme::SPACE_XS
-        + theme::T_FOOTNOTE * 1.4
-        + 2.0 * theme::PAD_ROW
-        + theme::SPACE_XS
+    64.0
 }
 
 fn pointer_in_visible(ui: &egui::Ui, rect: egui::Rect) -> bool {
@@ -2216,8 +2186,8 @@ fn collapse_header(ui: &mut egui::Ui, id: &str, label: &str, tip: &str) -> bool 
     let eid = egui::Id::new(id);
     let mut open = ui.ctx().data_mut(|d| d.get_persisted::<bool>(eid)).unwrap_or(true);
     let inner = ui.horizontal(|ui| {
-        ui.set_min_height(theme::BTN_H);
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(theme::SPACE_MD, theme::SPACE_MD), egui::Sense::hover());
+        ui.set_min_height(ui.spacing().interact_size.y);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.spacing().interact_size.y, ui.spacing().interact_size.y), egui::Sense::hover());
         let c = rect.center();
         let r = 4.5;
         let points = if open {
@@ -2234,7 +2204,7 @@ fn collapse_header(ui: &mut egui::Ui, id: &str, label: &str, tip: &str) -> bool 
             ]
         };
         ui.painter().add(egui::Shape::convex_polygon(points, theme::cur().label_secondary, egui::Stroke::NONE));
-        ui.add(egui::Label::new(RichText::new(label).size(theme::T_BODY).color(theme::cur().label).strong()).selectable(false));
+        ui.add(egui::Label::new(RichText::new(label).color(theme::cur().label).strong()).selectable(false));
     });
     let hovered = pointer_in_visible(ui, inner.response.rect);
     if hovered {
@@ -2248,19 +2218,13 @@ fn collapse_header(ui: &mut egui::Ui, id: &str, label: &str, tip: &str) -> bool 
     open
 }
 
-fn menu_spacing(ui: &mut egui::Ui) {
-    ui.spacing_mut().button_padding = egui::vec2(theme::SPACE_MD, theme::SPACE_XS);
-    ui.spacing_mut().item_spacing.y = theme::SPACE_XXS;
-}
+fn menu_spacing(_ui: &mut egui::Ui) {}
 
 fn settings_header(ui: &mut egui::Ui, text: &str) {
-    ui.add_space(theme::SPACE_SM);
-    ui.label(RichText::new(text).size(theme::T_HEADLINE).color(theme::cur().label).strong());
-    ui.add_space(theme::SPACE_XXS);
+    ui.label(RichText::new(text).text_style(egui::TextStyle::Heading).color(theme::cur().label).strong());
 }
 
 fn field_label(ui: &mut egui::Ui, text: &str) {
-    ui.add_space(theme::SPACE_XXS);
     ui.label(RichText::new(text).small().color(theme::cur().label_secondary));
 }
 
@@ -2351,10 +2315,10 @@ impl eframe::App for WettekApp {
         egui::CentralPanel::default().show(ui, |ui| {
 
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Notes").size(theme::T_TITLE).color(theme::cur().label).strong());
+                ui.label(RichText::new("Notes").text_style(egui::TextStyle::Heading).color(theme::cur().label).strong());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
 
-                    let menu_btn = ui.menu_button(RichText::new("•••").size(theme::T_BODY), |ui| {
+                    let menu_btn = ui.menu_button(RichText::new("•••"), |ui| {
                         menu_spacing(ui);
                         if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::MenuOpenFolder)).clicked() {
                             open_path(&self.root);
@@ -2411,11 +2375,10 @@ impl eframe::App for WettekApp {
                 };
                 egui::Frame::group(ui.style())
                     .fill(bg)
-                    .corner_radius(theme::R_CARD)
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
-                            let text_w = (ui.available_width() - theme::BTN_H).max(80.0);
+                            let text_w = (ui.available_width() - ui.spacing().interact_size.y).max(80.0);
                             let resp = ui.add_sized(
                                 [text_w, 0.0],
                                 egui::Label::new(RichText::new(shown).color(fg)).wrap().halign(Align::Min),
@@ -2452,14 +2415,14 @@ impl eframe::App for WettekApp {
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.settings.user_name)
                                         .desired_width(f32::INFINITY)
-                                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y))
+                                        .margin(egui::Margin::symmetric(10, 12))
                                         .hint_text(crate::i18n::tr(lang, crate::i18n::T::NamePlaceholder)),
                                 );
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::UserPronLabel));
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.settings.user_name_pronunciation)
                                         .desired_width(f32::INFINITY)
-                                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y))
+                                        .margin(egui::Margin::symmetric(10, 12))
                                         .hint_text(crate::i18n::tr(lang, crate::i18n::T::PronPlaceholder)),
                                 );
 
@@ -2506,14 +2469,14 @@ impl eframe::App for WettekApp {
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.settings.llm_base_url)
                                         .desired_width(f32::INFINITY)
-                                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y))
+                                        .margin(egui::Margin::symmetric(10, 12))
                                         .hint_text("https://api.kimi.com/coding/v1"),
                                 );
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::Model));
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.settings.llm_model)
                                         .desired_width(f32::INFINITY)
-                                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y))
+                                        .margin(egui::Margin::symmetric(10, 12))
                                         .hint_text("kimi-for-coding"),
                                 );
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::ApiKey));
@@ -2521,7 +2484,7 @@ impl eframe::App for WettekApp {
                                     egui::TextEdit::singleline(&mut self.settings.llm_api_key)
                                         .password(true)
                                         .desired_width(f32::INFINITY)
-                                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y))
+                                        .margin(egui::Margin::symmetric(10, 12))
                                         .hint_text("sk-…"),
                                 );
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::MaxChars));
@@ -2530,7 +2493,7 @@ impl eframe::App for WettekApp {
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.settings.summary_language)
                                         .desired_width(f32::INFINITY)
-                                        .margin(egui::Margin::symmetric(theme::SPACE_SM as i8, theme::FIELD_PAD_Y))
+                                        .margin(egui::Margin::symmetric(10, 12))
                                         .hint_text(crate::i18n::tr(lang, crate::i18n::T::SummaryLangPlaceholder)),
                                 );
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::SummaryExtraLabel));
@@ -2540,7 +2503,6 @@ impl eframe::App for WettekApp {
                                         .desired_width(f32::INFINITY)
                                         .hint_text(crate::i18n::tr(lang, crate::i18n::T::SummaryExtraPlaceholder)),
                                 );
-                                ui.add_space(theme::SPACE_XS);
                                 ui.checkbox(
                                     &mut self.settings.auto_notes,
                                     crate::i18n::tr(lang, crate::i18n::T::SettingsAutoSummarize),
@@ -2551,7 +2513,7 @@ impl eframe::App for WettekApp {
                                 let cur_theme_name = self.settings.theme.clone();
                                 let theme_label = match cur_theme_name.as_str() {
                                     "dark" => crate::i18n::tr(lang, crate::i18n::T::ThemeDark),
-                                    "white" => crate::i18n::tr(lang, crate::i18n::T::ThemeWhite),
+                                    "system" => crate::i18n::tr(lang, crate::i18n::T::ThemeSystem),
                                     _ => crate::i18n::tr(lang, crate::i18n::T::ThemeDefault),
                                 };
                                 egui::ComboBox::from_id_salt("settings-theme")
@@ -2559,7 +2521,7 @@ impl eframe::App for WettekApp {
                                     .show_ui(ui, |ui| {
                                         for (code, key) in [
                                             ("default", crate::i18n::T::ThemeDefault),
-                                            ("white", crate::i18n::T::ThemeWhite),
+                                            ("system", crate::i18n::T::ThemeSystem),
                                             ("dark", crate::i18n::T::ThemeDark),
                                         ] {
                                             if ui
@@ -2568,7 +2530,7 @@ impl eframe::App for WettekApp {
                                             {
                                                 self.settings.theme = code.to_string();
                                                 let _ = self.settings.save();
-                                                crate::ui_theme::apply_theme(
+                                                crate::native_ui::apply(
                                                     ui.ctx(),
                                                     crate::ui_theme::UiTheme::from_name(code),
                                                 );
@@ -2601,7 +2563,7 @@ impl eframe::App for WettekApp {
                         ui.separator();
                         if ui
                             .add(egui::Button::new(crate::i18n::tr(lang, crate::i18n::T::Save))
-                                .min_size(Vec2::new(ui.available_width(), theme::BTN_H)))
+                                .min_size(Vec2::new(ui.available_width(), ui.spacing().interact_size.y)))
                             .clicked()
                         {
                             match self.settings.save() {
@@ -2678,7 +2640,7 @@ fn device_picker(
                 .map(|d| format!("{} {}", d.name, crate::i18n::tr(lang, crate::i18n::T::DefaultSuffix)))
                 .unwrap_or_else(|| crate::i18n::tr(lang, crate::i18n::T::SystemDefault).into())
         });
-    ui.label(RichText::new(label).color(theme::cur().label_secondary).size(theme::T_BODY));
+    ui.label(RichText::new(label).color(theme::cur().label_secondary));
     let w = (ui.available_width() - 4.0).max(120.0);
     ComboBox::from_id_salt(label)
         .selected_text(truncate(&current, 38))
@@ -2744,14 +2706,14 @@ fn render_light_markdown(ui: &mut egui::Ui, md: &str) {
         let plain = |s: &str| s.replace("**", "").replace('`', "");
         if let Some(h) = t.strip_prefix("### ").or_else(|| t.strip_prefix("## ")).or_else(|| t.strip_prefix("# ")) {
             ui.add_space(4.0);
-            ui.label(RichText::new(plain(h)).size(theme::T_HEADLINE).strong());
+            ui.label(RichText::new(plain(h)).text_style(egui::TextStyle::Heading).strong());
         } else if let Some(b) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("•").color(theme::cur().label_secondary).size(theme::T_BODY));
-                ui.label(RichText::new(plain(b)).size(theme::T_BODY));
+                ui.label(RichText::new("•").color(theme::cur().label_secondary));
+                ui.label(RichText::new(plain(b)));
             });
         } else {
-            ui.label(RichText::new(plain(t)).size(theme::T_BODY));
+            ui.label(RichText::new(plain(t)));
         }
     }
 }
@@ -2760,7 +2722,7 @@ fn render_light_markdown(ui: &mut egui::Ui, md: &str) {
 fn highlighted_text(ui: &mut egui::Ui, text: &str, terms: &[String]) {
     use eframe::egui::text::LayoutJob;
     if terms.is_empty() {
-        ui.label(RichText::new(text).size(theme::T_BODY));
+        ui.label(RichText::new(text));
         return;
     }
     let lower = text.to_lowercase();
@@ -2798,7 +2760,7 @@ fn highlighted_text(ui: &mut egui::Ui, text: &str, terms: &[String]) {
             chunk,
             0.0,
             eframe::egui::TextFormat {
-                font_id: eframe::egui::FontId::proportional(theme::T_BODY),
+                
                 color,
                 ..Default::default()
             },
