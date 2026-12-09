@@ -93,6 +93,7 @@ pub struct WettekApp {
     cite_dialog: Option<usize>,
     live_partial: (Option<std::time::Instant>, Vec<(String, String, f64)>),
     turns_shown: usize,
+    row_stride: f32,
     lock_steps: std::collections::HashMap<(&'static str, PathBuf), u32>,
     delete_target: Option<PathBuf>,
     delete_choice: crate::session::DeleteChoice,
@@ -163,6 +164,7 @@ impl WettekApp {
             cite_dialog: None,
             live_partial: (None, Vec::new()),
             turns_shown: 60,
+            row_stride: row_stride(),
             lock_steps: std::collections::HashMap::new(),
             delete_target: None,
             delete_choice: crate::session::DeleteChoice::Summary,
@@ -916,17 +918,12 @@ impl WettekApp {
             crate::i18n::tr(self.lang, crate::i18n::T::RecordingSection),
             crate::i18n::tr(self.lang, crate::i18n::T::TipCollapse),
         );
-        if open {
-            ui.horizontal(|ui| {
-                ui.add_space(theme::SPACE_XS);
-                if ui
-                    .add(egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::RefreshDevicesBtn)))
-                    .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::MenuRefreshDevices))
-                    .clicked()
-                {
-                    self.recorder.scan_devices_async();
-                }
-            });
+        if ui
+            .add(egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::RefreshDevicesBtn)))
+            .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::MenuRefreshDevices))
+            .clicked()
+        {
+            self.recorder.scan_devices_async();
         }
         if open {
             egui::Grid::new("devices").num_columns(2).spacing([8.0, 8.0]).show(ui, |ui| {
@@ -1688,7 +1685,7 @@ impl WettekApp {
                 let last_bottom = turn_rects.last().map(|r| r.bottom()).unwrap_or(0.0);
                 let clip_bottom = ui.clip_rect().bottom();
                 ui.label(RichText::new("…").small().color(theme::cur().label_secondary));
-                if last_bottom < clip_bottom + 400.0 {
+                if last_bottom < clip_bottom + 120.0 {
                     self.turns_shown = (self.turns_shown + 60).min(total_turns);
                     ui.ctx().request_repaint();
                 }
@@ -1978,7 +1975,7 @@ impl WettekApp {
                 }
             });
         }
-        let stride = row_stride();
+        let stride = self.row_stride;
         ScrollArea::vertical()
             .auto_shrink([false, true])
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
@@ -2094,6 +2091,11 @@ impl WettekApp {
                     });
                 });
             });
+                let measured = card.response.rect.height() + theme::SPACE_XS;
+                if (measured - self.row_stride).abs() > 1.0 && measured > 40.0 {
+                    self.row_stride = measured;
+                    ui.ctx().request_repaint();
+                }
                 let dir = session.dir.clone();
                 let pointer_in_card = pointer_in_visible(ui, card.response.rect);
                 if pointer_in_card {
@@ -2550,13 +2552,13 @@ impl eframe::App for WettekApp {
                                 let theme_label = match cur_theme_name.as_str() {
                                     "dark" => crate::i18n::tr(lang, crate::i18n::T::ThemeDark),
                                     "white" => crate::i18n::tr(lang, crate::i18n::T::ThemeWhite),
-                                    _ => crate::i18n::tr(lang, crate::i18n::T::ThemeYellow),
+                                    _ => crate::i18n::tr(lang, crate::i18n::T::ThemeDefault),
                                 };
                                 egui::ComboBox::from_id_salt("settings-theme")
                                     .selected_text(theme_label)
                                     .show_ui(ui, |ui| {
                                         for (code, key) in [
-                                            ("yellow", crate::i18n::T::ThemeYellow),
+                                            ("default", crate::i18n::T::ThemeDefault),
                                             ("white", crate::i18n::T::ThemeWhite),
                                             ("dark", crate::i18n::T::ThemeDark),
                                         ] {

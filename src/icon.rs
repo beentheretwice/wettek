@@ -5,7 +5,7 @@ pub fn draw(size: usize) -> Vec<u8> {
     let s = size as f32;
     let mut rgba = vec![0u8; size * size * 4];
     for px in rgba.chunks_exact_mut(4) {
-        px.copy_from_slice(&[0xFF, 0xD6, 0x0A, 0xFF]);
+        px.copy_from_slice(&[0xFF, 0xFF, 0xC5, 0xFF]);
     }
     let (ax, ay) = (0.72 * s, 0.16 * s);
     let (bx, by) = (0.28 * s, 0.59 * s);
@@ -25,7 +25,7 @@ pub fn draw(size: usize) -> Vec<u8> {
                 let col: [u8; 4] = if tc > 0.85 {
                     [0x5A, 0x3A, 0x1E, 0xFF]
                 } else {
-                    [0x1A, 0x1A, 0x1A, 0xFF]
+                    [0x2B, 0x2B, 0x2B, 0xFF]
                 };
                 rgba[i..i + 4].copy_from_slice(&col);
             }

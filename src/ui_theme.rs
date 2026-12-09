@@ -6,7 +6,7 @@ use eframe::egui::{self, Color32, CornerRadius, Stroke};
 pub enum UiTheme {
     Dark,
     White,
-    Yellow,
+    Default,
 }
 
 impl UiTheme {
@@ -14,14 +14,14 @@ impl UiTheme {
         match name {
             "dark" => UiTheme::Dark,
             "white" => UiTheme::White,
-            _ => UiTheme::Yellow,
+            _ => UiTheme::Default,
         }
     }
     pub fn name(self) -> &'static str {
         match self {
             UiTheme::Dark => "dark",
             UiTheme::White => "white",
-            UiTheme::Yellow => "yellow",
+            UiTheme::Default => "default",
         }
     }
 }
@@ -78,12 +78,12 @@ pub fn palette(t: UiTheme) -> Palette {
             bg_success: Color32::from_rgb(0xE7, 0xF4, 0xE4),
             text_success: Color32::from_rgb(0x10, 0x7C, 0x10),
         },
-        UiTheme::Yellow => Palette {
-            bg_window: Color32::from_rgb(0xFF, 0xD6, 0x0A),
-            bg_card: Color32::from_rgb(0xF5, 0xC4, 0x00),
-            separator: Color32::from_rgb(0xD9, 0xA4, 0x00),
-            label: Color32::from_rgb(0x2B, 0x1A, 0x0A),
-            label_secondary: Color32::from_rgb(0x6B, 0x4A, 0x2A),
+        UiTheme::Default => Palette {
+            bg_window: Color32::from_rgb(0xFF, 0xFF, 0xC5),
+            bg_card: Color32::from_rgb(0xF7, 0xEF, 0xA8),
+            separator: Color32::from_rgb(0xE0, 0xD5, 0x8A),
+            label: Color32::from_rgb(0x2B, 0x2B, 0x2B),
+            label_secondary: Color32::from_rgb(0x54, 0x4E, 0x3C),
             accent: Color32::from_rgb(0x0A, 0x84, 0xFF),
             accent_text: Color32::from_rgb(0x0A, 0x6E, 0xD1),
             red: Color32::from_rgb(0xB3, 0x26, 0x1E),
@@ -97,7 +97,7 @@ pub fn palette(t: UiTheme) -> Palette {
     }
 }
 
-static CURRENT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(UiTheme::Yellow as u8);
+static CURRENT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(UiTheme::Default as u8);
 
 pub fn set_current(t: UiTheme) {
     CURRENT.store(t as u8, std::sync::atomic::Ordering::Relaxed);
@@ -111,7 +111,7 @@ pub fn cur_theme() -> UiTheme {
     match CURRENT.load(std::sync::atomic::Ordering::Relaxed) {
         0 => UiTheme::Dark,
         1 => UiTheme::White,
-        _ => UiTheme::Yellow,
+        _ => UiTheme::Default,
     }
 }
 
@@ -183,13 +183,14 @@ pub fn blend_over(fg: Color32, bg: Color32) -> Color32 {
 fn load_system_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     let load = |path: &str| std::fs::read(path).ok();
-    if let Some(regular) = load(r"C:\Windows\Fonts\segoeui.ttf") {
+    let fonts_dir = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()) + "\\Fonts";
+    if let Some(regular) = load(&format!("{fonts_dir}\\segoeui.ttf")) {
         fonts
             .font_data
             .insert("segoe".into(), egui::FontData::from_owned(regular).into());
         fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "segoe".into());
     }
-    if let Some(bold) = load(r"C:\Windows\Fonts\segoeuib.ttf") {
+    if let Some(bold) = load(&format!("{fonts_dir}\\segoeuib.ttf")) {
         fonts
             .font_data
             .insert("segoe-bold".into(), egui::FontData::from_owned(bold).into());
@@ -290,7 +291,7 @@ mod tests {
     /// and the danger/success pairs pass on their fills.
     #[test]
     fn text_tokens_meet_aa_contrast() {
-        for theme in [UiTheme::Dark, UiTheme::White, UiTheme::Yellow] {
+        for theme in [UiTheme::Dark, UiTheme::White, UiTheme::Default] {
             let p = palette(theme);
             for bg in [p.bg_window, p.bg_card] {
                 assert!(

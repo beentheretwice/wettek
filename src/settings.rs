@@ -49,7 +49,7 @@ pub struct Settings {
     /// Python interpreter used for transcription; empty = auto-detect.
     #[serde(default)]
     pub python_path: String,
-    /// "dark" | "white" | "yellow" (default).
+    /// "dark" | "white" | "default".
     #[serde(default = "default_theme")]
     pub theme: String,
     /// Stop the recording automatically after prolonged silence (with a
