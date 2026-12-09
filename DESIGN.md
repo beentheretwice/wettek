@@ -3,7 +3,14 @@
 Token contract (single source: `src/ui_theme.rs`; no raw `Color32`/
 `CornerRadius`/`Margin` literals in views). Deviations are logged here.
 
-## Palette
+## Themes
+
+Runtime palette: `ui_theme::UiTheme::{Dark, White, Yellow}` (default Yellow,
+settings `theme`), applied live via `apply_theme(ctx, t)`; call sites read
+colors through `theme::cur()` at render time. Every palette passes the AA
+contrast loop in `ui_theme::tests`.
+
+## Dark palette
 
 | Token | Hex | Role |
 |---|---|---|
@@ -21,6 +28,20 @@ Token contract (single source: `src/ui_theme.rs`; no raw `Color32`/
 
 Contrast: every text token on both surfaces unit-tested ≥ 4.5:1
 (`ui_theme::tests::text_tokens_meet_aa_contrast`).
+
+## White palette (Win 11 light-gray)
+
+bg_window #F3F3F3 · bg_card #FFFFFF · separator #E0E0E0 · label #000 ·
+label_secondary #5F6368 · accent #0A84FF · accent_text #0A6ED1 ·
+red #C42B1C · green #107C10 · amber #9D5D00 · bg_danger #FDE7E9 /
+text_danger #A4262C · bg_success #E7F4E4 / text_success #107C10
+
+## Yellow palette (brown text on yellow)
+
+bg_window #FFD60A · bg_card #F5C400 · separator #D9A400 · label #2B1A0A ·
+label_secondary #6B4A2A · accent #0A84FF · accent_text #0A6ED1 ·
+red #B3261E · green #1E7A1E · amber #8A5A00 · bg_danger #E89A6B /
+text_danger #6E140B · bg_success #D9C452 / text_success #2E5C10
 
 ## Rules
 

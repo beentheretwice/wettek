@@ -121,6 +121,8 @@ fn main() -> eframe::Result<()> {
         "WettekNotes",
         options,
         Box::new(move |cc| {
+            let startup_settings = settings::Settings::load();
+            ui_theme::set_current(ui_theme::UiTheme::from_name(&startup_settings.theme));
             ui_theme::apply(&cc.egui_ctx);
             Ok(Box::new(app::WettekApp::new(root)))
         }),

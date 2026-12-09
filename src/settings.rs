@@ -49,6 +49,9 @@ pub struct Settings {
     /// Python interpreter used for transcription; empty = auto-detect.
     #[serde(default)]
     pub python_path: String,
+    /// "dark" | "white" | "yellow" (default).
+    #[serde(default = "default_theme")]
+    pub theme: String,
     /// Stop the recording automatically after prolonged silence (with a
     /// countdown warning); transcription + summary chain via Automatic notes.
     #[serde(default = "default_true")]
@@ -63,6 +66,10 @@ fn default_base_url() -> String {
 fn default_model() -> String {
     "kimi-for-coding".into()
 }
+fn default_theme() -> String {
+    "yellow".into()
+}
+
 fn default_true() -> bool {
     true
 }
@@ -92,6 +99,7 @@ impl Default for Settings {
             llm_api_key_file: String::new(),
             max_transcript_chars: default_max_transcript_chars(),
             language: default_language(),
+            theme: default_theme(),
             auto_notes: false,
             vocab_prompt: String::new(),
             summary_extra: String::new(),
