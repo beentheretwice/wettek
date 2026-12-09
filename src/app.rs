@@ -178,7 +178,7 @@ impl WettekApp {
             copied_at: None,
             lang: crate::i18n::resolve(&settings.language),
             settings,
-            show_settings: false,
+            show_settings: std::env::var("NOTES_OPEN_SETTINGS").is_ok(),
             query: String::new(),
             filters: crate::search::Filters::default(),
             content_index: None,
@@ -911,14 +911,16 @@ impl WettekApp {
             crate::i18n::tr(self.lang, crate::i18n::T::RecordingSection),
             crate::i18n::tr(self.lang, crate::i18n::T::TipCollapse),
         );
-        if ui
-            .add(egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::RefreshDevicesBtn)))
-            .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::MenuRefreshDevices))
-            .clicked()
-        {
-            self.recorder.scan_devices_async();
-        }
         if open {
+            ui.horizontal(|ui| {
+                if ui
+                    .add(egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::RefreshDevicesBtn)))
+                    .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::MenuRefreshDevices))
+                    .clicked()
+                {
+                    self.recorder.scan_devices_async();
+                }
+            });
             egui::Grid::new("devices").num_columns(2).spacing([8.0, 8.0]).show(ui, |ui| {
                 device_picker(ui, crate::i18n::tr(self.lang, crate::i18n::T::Microphone), &self.mics, &mut self.sel_mic, self.lang);
                 device_picker(ui, crate::i18n::tr(self.lang, crate::i18n::T::SystemAudio), &self.systems, &mut self.sel_sys, self.lang);
@@ -2240,6 +2242,22 @@ fn install_status_now() -> crate::install::Status {
 
 impl eframe::App for WettekApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if std::env::var("NOTES_DEBUG").is_ok() {
+            ui.ctx().all_styles_mut(|s| s.debug.debug_on_hover = true);
+        }
+        if std::env::var("NOTES_INPUT_LOG").is_ok() {
+            ui.ctx().input(|i| {
+                if !i.events.is_empty() {
+                    let pos = i.pointer.interact_pos().map(|p| format!("{:.1},{:.1}", p.x, p.y)).unwrap_or_else(|| "none".into());
+                    let hover = i.pointer.hover_pos().map(|p| format!("{:.1},{:.1}", p.x, p.y)).unwrap_or_else(|| "none".into());
+                    let kinds: Vec<String> = i.events.iter().map(|e| format!("{e:?}").chars().take(24).collect()).collect();
+                    let line = format!("n={} hover={} ppp={:.3} [{}]
+", i.events.len(), hover, i.pixels_per_point, kinds.join("; "));
+                    use std::io::Write;
+                    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join("notes_input.log")) { let _ = f.write_all(line.as_bytes()); }
+                }
+            });
+        }
         self.handle_events();
         let ctx = ui.ctx().clone();
 
