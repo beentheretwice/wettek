@@ -16,11 +16,17 @@ four sections with a sticky Save button:
   conversation; set = force, incl. the generated title), `Extra summary
   instructions` (multiline), checkbox `Automatic notes: transcribe +
   summarize new recordings`
-- **App**: `Language` combo (Auto (system) / English / Français; saves
-  immediately, same setting as the "•••" → Language submenu)
+- **App**: `Theme` combo (System / Default pastel / Dark; native-theme
+  engine, applied live from the first frame), `Language` combo (Auto
+  (system) / English / Français; saves immediately, same setting as the
+  "•••" → Language submenu)
 
 Modal body scrolls with `max_height = screen height − 220` (logical), sticky
-Save below; section headers `You`/`Transcription`/`Summaries`/`App`.
+Save below; Save persists settings.json and closes the dialog (Save =
+commit-and-close per dialog best practice). Section headers
+`You`/`Transcription`/`Recording`/`Summaries`/`App`. Inputs, combos,
+checkboxes and radios render through the native theme's role styles
+(`native_scope`).
 
 ## Keyboard Shortcuts
 Esc → close window (egui default)

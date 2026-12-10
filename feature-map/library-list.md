@@ -1,5 +1,11 @@
 # Feature: library-list
 
+Row click opens the detail view via a manual layer-aware hit test: the
+click fires only when the pointer sits inside the row rect AND egui's
+layer stack puts the background panel on top at that point
+(`click_on_top_layer`) — clicks over covering windows/popups never leak
+to the list behind.
+
 ## User Path
 Launch `WettekNotes` → List view → "Note list"/"Liste des notes" header, filter chips left + search field right-aligned on one row (placeholder "Search…"/"Rechercher…", previous hint as tooltip);
 row actions: `view`, context menu (right-click) → "Open folder" / "Copy folder path".

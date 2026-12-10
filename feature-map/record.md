@@ -13,9 +13,15 @@ The record card is collapsible ("Note taking"/"Prise de note" header row with
 a painter-drawn triangle, whole row clickable, state persisted; expanded by
 default; while recording the controls always render).
 
+Expanded panel rows: `Refresh devices` button (rescans mic/system device
+lists), `Microphone` combo, `Audio system` combo, `Start`. The refresh
+button lives inside the collapsible panel (above the device grid), not on
+its own row.
+
 ## User Path
-Launch `WettekNotes` → List view → "Start" → speak/play audio →
-"Pause (Space)" / "Resume" → "Stop". Or `WettekNotes --selftest 8` headless.
+Launch `WettekNotes` → List view → expand "Note taking" → "Start" →
+speak/play audio → "Pause (Space)" / "Resume" → "Stop". Or
+`WettekNotes --selftest 8` headless.
 
 ## Keyboard Shortcuts
 - Ctrl+R → start recording (Idle) / stop (Recording)

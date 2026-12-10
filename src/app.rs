@@ -8,6 +8,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use eframe::egui::{self, Align, ComboBox, Layout, RichText, ScrollArea, Vec2};
+use native_theme_egui::NativeThemeUiExt;
+
+fn input_scoped<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.native_scope(native_theme_egui::Role::Input, Default::default(), add).inner
+}
+
+fn check_scoped<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.native_scope(native_theme_egui::Role::Checkbox, Default::default(), add).inner
+}
 
 const BUBBLE_PAD: f32 = 10.0;
 
@@ -409,9 +418,11 @@ impl WettekApp {
                 ui.label(RichText::new(truncate(&pretty_name(
                     &dir.file_name().unwrap_or_default().to_string_lossy(),
                 ), 40)).color(theme::cur().label_secondary));
-                ui.radio_value(&mut self.delete_choice, DeleteChoice::Summary, crate::i18n::tr(lang, T::DeleteChoiceSummary));
-                ui.radio_value(&mut self.delete_choice, DeleteChoice::SummaryTranscript, crate::i18n::tr(lang, T::DeleteChoiceSummaryTranscript));
-                ui.radio_value(&mut self.delete_choice, DeleteChoice::All, crate::i18n::tr(lang, T::DeleteChoiceAll));
+                check_scoped(ui, |ui| {
+                    ui.radio_value(&mut self.delete_choice, DeleteChoice::Summary, crate::i18n::tr(lang, T::DeleteChoiceSummary));
+                    ui.radio_value(&mut self.delete_choice, DeleteChoice::SummaryTranscript, crate::i18n::tr(lang, T::DeleteChoiceSummaryTranscript));
+                    ui.radio_value(&mut self.delete_choice, DeleteChoice::All, crate::i18n::tr(lang, T::DeleteChoiceAll));
+                });
                 ui.horizontal(|ui| {
                     if ui
                         .add(
@@ -1495,7 +1506,7 @@ impl WettekApp {
                                             egui::vec2(text_w, 0.0),
                                             egui::Layout::left_to_right(Align::Min),
                                             |ui| {
-                                                if ui.checkbox(&mut done, text).changed() {
+                                                if check_scoped(ui, |ui| ui.checkbox(&mut done, text)).changed() {
                                                     task.done = done;
                                                     tasks_changed = true;
                                                 }
@@ -1793,12 +1804,12 @@ impl WettekApp {
                                 } else {
                                     f
                                 };
-                                ui.add(
+                                input_scoped(ui, |ui| ui.add(
                                     egui::ProgressBar::new(f)
                                         .desired_width(120.0)
                                         .desired_height(8.0)
                                         .fill(theme::cur().green),
-                                );
+                                ));
                                 ui.label(
                                     RichText::new(format!("{}%", (f * 100.0) as u32))
                                         .small()
@@ -2223,7 +2234,7 @@ fn collapse_header(ui: &mut egui::Ui, id: &str, label: &str, tip: &str) -> bool 
             ]
         };
         ui.painter().add(egui::Shape::convex_polygon(points, theme::cur().label_secondary, egui::Stroke::NONE));
-        ui.add(egui::Label::new(RichText::new(label).color(theme::cur().label).strong()).selectable(false));
+        input_scoped(ui, |ui| ui.add(egui::Label::new(RichText::new(label).color(theme::cur().label).strong()).selectable(false)));
     });
     let hovered = pointer_in_visible(ui, inner.response.rect);
     if hovered {
@@ -2438,37 +2449,38 @@ impl eframe::App for WettekApp {
                                         .hint_text(crate::i18n::tr(lang, crate::i18n::T::NamePlaceholder)),
                                 );
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::UserPronLabel));
-                                ui.add(
+                                input_scoped(ui, |ui| ui.add(
                                     egui::TextEdit::singleline(&mut self.settings.user_name_pronunciation)
                                         .desired_width(f32::INFINITY)
                                         .margin(egui::Margin::symmetric(10, 12))
                                         .hint_text(crate::i18n::tr(lang, crate::i18n::T::PronPlaceholder)),
-                                );
+                                ));
 
                                 settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionTranscription));
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::VocabLabel));
-                                ui.add(
+                                input_scoped(ui, |ui| ui.add(
                                     egui::TextEdit::multiline(&mut self.settings.vocab_prompt)
                                         .desired_rows(3)
                                         .desired_width(f32::INFINITY)
                                         .hint_text(crate::i18n::tr(lang, crate::i18n::T::VocabPlaceholder)),
-                                );
+                                ));
 
                                 settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::RecordingSection));
-                                ui.checkbox(
+                                check_scoped(ui, |ui| ui.checkbox(
                                     &mut self.settings.auto_stop_silence,
                                     crate::i18n::tr(lang, crate::i18n::T::AutoStopLabel),
-                                );
-                                ui.add(
+                                ));
+                                input_scoped(ui, |ui| ui.add(
                                     egui::DragValue::new(&mut self.settings.silence_minutes)
                                         .range(1..=30)
                                         .speed(0.2),
-                                );
+                                ));
 
                                 settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::ApiFormatLabel));
                                 let cur_fmt = self.settings.llm_api_format.clone();
-                                egui::ComboBox::from_id_salt("settings-api-format")
+                                input_scoped(ui, |ui| {
+                                    egui::ComboBox::from_id_salt("settings-api-format")
                                     .selected_text(if cur_fmt == "anthropic" {
                                         "Anthropic (Messages API)"
                                     } else {
@@ -2484,48 +2496,49 @@ impl eframe::App for WettekApp {
                                             }
                                         }
                                     });
+                                });
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::BaseUrl));
-                                ui.add(
+                                input_scoped(ui, |ui| ui.add(
                                     egui::TextEdit::singleline(&mut self.settings.llm_base_url)
                                         .desired_width(f32::INFINITY)
                                         .margin(egui::Margin::symmetric(10, 12))
                                         .hint_text("https://api.kimi.com/coding/v1"),
-                                );
+                                ));
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::Model));
-                                ui.add(
+                                input_scoped(ui, |ui| ui.add(
                                     egui::TextEdit::singleline(&mut self.settings.llm_model)
                                         .desired_width(f32::INFINITY)
                                         .margin(egui::Margin::symmetric(10, 12))
                                         .hint_text("kimi-for-coding"),
-                                );
+                                ));
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::ApiKey));
-                                ui.add(
+                                input_scoped(ui, |ui| ui.add(
                                     egui::TextEdit::singleline(&mut self.settings.llm_api_key)
                                         .password(true)
                                         .desired_width(f32::INFINITY)
                                         .margin(egui::Margin::symmetric(10, 12))
                                         .hint_text("sk-…"),
-                                );
+                                ));
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::MaxChars));
-                                ui.add(egui::DragValue::new(&mut self.settings.max_transcript_chars).range(10_000..=1_000_000));
+                                input_scoped(ui, |ui| ui.add(egui::DragValue::new(&mut self.settings.max_transcript_chars).range(10_000..=1_000_000)));
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::SummaryLangLabel));
-                                ui.add(
+                                input_scoped(ui, |ui| ui.add(
                                     egui::TextEdit::singleline(&mut self.settings.summary_language)
                                         .desired_width(f32::INFINITY)
                                         .margin(egui::Margin::symmetric(10, 12))
                                         .hint_text(crate::i18n::tr(lang, crate::i18n::T::SummaryLangPlaceholder)),
-                                );
+                                ));
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::SummaryExtraLabel));
-                                ui.add(
+                                input_scoped(ui, |ui| ui.add(
                                     egui::TextEdit::multiline(&mut self.settings.summary_extra)
                                         .desired_rows(3)
                                         .desired_width(f32::INFINITY)
                                         .hint_text(crate::i18n::tr(lang, crate::i18n::T::SummaryExtraPlaceholder)),
-                                );
-                                ui.checkbox(
+                                ));
+                                check_scoped(ui, |ui| ui.checkbox(
                                     &mut self.settings.auto_notes,
                                     crate::i18n::tr(lang, crate::i18n::T::SettingsAutoSummarize),
-                                );
+                                ));
 
                                 settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionApp));
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::ThemeLabel));
@@ -2535,7 +2548,8 @@ impl eframe::App for WettekApp {
                                     "system" => crate::i18n::tr(lang, crate::i18n::T::ThemeSystem),
                                     _ => crate::i18n::tr(lang, crate::i18n::T::ThemeDefault),
                                 };
-                                egui::ComboBox::from_id_salt("settings-theme")
+                                input_scoped(ui, |ui| {
+                                    egui::ComboBox::from_id_salt("settings-theme")
                                     .selected_text(theme_label)
                                     .show_ui(ui, |ui| {
                                         for (code, key) in [
@@ -2556,6 +2570,7 @@ impl eframe::App for WettekApp {
                                             }
                                         }
                                     });
+                                });
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::MenuLanguage));
                                 let cur = self.settings.language.clone();
                                 let current_label = match cur.as_str() {
@@ -2563,7 +2578,8 @@ impl eframe::App for WettekApp {
                                     "fr" => "Français",
                                     _ => crate::i18n::tr(lang, crate::i18n::T::LangAuto),
                                 };
-                                egui::ComboBox::from_id_salt("settings-language")
+                                input_scoped(ui, |ui| {
+                                    egui::ComboBox::from_id_salt("settings-language")
                                     .selected_text(current_label)
                                     .show_ui(ui, |ui| {
                                         for (code, label) in [
@@ -2578,6 +2594,7 @@ impl eframe::App for WettekApp {
                                             }
                                         }
                                     });
+                                });
                             });
                         ui.separator();
                         if ui
@@ -2590,7 +2607,8 @@ impl eframe::App for WettekApp {
                                     self.banner = Some((
                                         crate::i18n::tr(self.lang, crate::i18n::T::SettingsSaved).into(),
                                         true,
-                                    ))
+                                    ));
+                                    self.show_settings = false;
                                 }
                                 Err(e) => {
                                     self.banner = Some((
@@ -2661,15 +2679,17 @@ fn device_picker(
         });
     ui.label(RichText::new(label).color(theme::cur().label_secondary));
     let w = (ui.available_width() - 4.0).max(120.0);
-    ComboBox::from_id_salt(label)
-        .selected_text(truncate(&current, 38))
-        .width(w)
-        .show_ui(ui, |ui| {
-            ui.selectable_value(selected, None, "System default");
-            for d in devices {
-                ui.selectable_value(selected, Some(d.id.clone()), truncate(&d.name, 48));
-            }
-        });
+    input_scoped(ui, |ui| {
+        ComboBox::from_id_salt(label)
+            .selected_text(truncate(&current, 38))
+            .width(w)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(selected, None, "System default");
+                for d in devices {
+                    ui.selectable_value(selected, Some(d.id.clone()), truncate(&d.name, 48));
+                }
+            });
+    });
     ui.end_row();
 }
 
