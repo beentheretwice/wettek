@@ -80,12 +80,16 @@ pub struct Diarizer {
 
 impl Diarizer {
     pub fn load(models_dir: &Path) -> Result<Self> {
+        Self::load_with_embedding(models_dir, "3dspeaker_campplus_en.onnx")
+    }
+
+    pub fn load_with_embedding(models_dir: &Path, emb_file: &str) -> Result<Self> {
         let env = onnx_env()?;
         let seg = Session::builder(env)
             .and_then(|mut b| b.commit_from_file(models_dir.join("pyannote-segmentation-3-0.onnx")))
             .map_err(|e| Error::Device(format!("load segmentation model: {e}")))?;
         let emb = Session::builder(env)
-            .and_then(|mut b| b.commit_from_file(models_dir.join("3dspeaker_campplus_en.onnx")))
+            .and_then(|mut b| b.commit_from_file(models_dir.join(emb_file)))
             .map_err(|e| Error::Device(format!("load embedding model: {e}")))?;
         Ok(Self { seg, emb })
     }
@@ -162,7 +166,8 @@ impl Diarizer {
                         }
                         let mixed = active == 0 || clean * 5 < active * 3;
                         chunks.push((cs, ce));
-                        chunk_keys.push(cluster::ChunkKey { window: w, local_bit: bit, mixed });
+                        let short = ce - cs < 1.5;
+                        chunk_keys.push(cluster::ChunkKey { window: w, local_bit: bit, mixed, short });
                         cs = ce;
                     }
                 }
@@ -227,11 +232,23 @@ impl Diarizer {
         let (rows, cols, flat) = embed::fbank_features(samples)?;
         let input = Tensor::from_array((vec![1, rows as i64, cols as i64], flat))
             .map_err(|e| Error::Device(format!("emb input: {e}")))?;
+        let input_name = self
+            .emb
+            .inputs()
+            .first()
+            .map(|i| i.name().to_string())
+            .unwrap_or_else(|| "x".to_string());
+        let output_name = self
+            .emb
+            .outputs()
+            .first()
+            .map(|o| o.name().to_string())
+            .unwrap_or_else(|| "embedding".to_string());
         let outputs = self
             .emb
-            .run(ort::inputs!["x" => input])
+            .run(ort::inputs![input_name.as_str() => input])
             .map_err(|e| Error::Device(format!("embedding run: {e}")))?;
-        let (_shape, data) = outputs["embedding"]
+        let (_shape, data) = outputs[output_name.as_str()]
             .try_extract_tensor::<f32>()
             .map_err(|e| Error::Device(format!("emb output: {e}")))?;
         let mut v = data.to_vec();

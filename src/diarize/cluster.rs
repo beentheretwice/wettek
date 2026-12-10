@@ -100,6 +100,7 @@ pub struct ChunkKey {
     pub window: usize,
     pub local_bit: u8,
     pub mixed: bool,
+    pub short: bool,
 }
 
 pub fn cluster_constrained(
@@ -116,7 +117,15 @@ pub fn cluster_constrained(
     let mut linked = vec![vec![false; n]; n];
     for i in 0..n {
         for j in (i + 1)..n {
-            if keys[i].window == keys[j].window && keys[i].local_bit != keys[j].local_bit {
+            let d_raw = cosine_distance(&embeddings[i], &embeddings[j]);
+            if keys[i].window == keys[j].window
+                && keys[i].local_bit != keys[j].local_bit
+                && !keys[i].mixed
+                && !keys[j].mixed
+                && !keys[i].short
+                && !keys[j].short
+                && d_raw > 0.15
+            {
                 dist[i][j] = f64::INFINITY;
                 dist[j][i] = f64::INFINITY;
                 linked[i][j] = true;
@@ -130,7 +139,7 @@ pub fn cluster_constrained(
     }
     let mut members: Vec<Vec<usize>> = (0..n).map(|i| vec![i]).collect();
     let mut alive: Vec<bool> = vec![true; n];
-    let mut is_mixed: Vec<bool> = (0..n).map(|i| keys[i].mixed).collect();
+    let mut is_mixed: Vec<bool> = (0..n).map(|i| keys[i].mixed || keys[i].short).collect();
 
     loop {
         if let Some(k) = num_speakers {
@@ -284,15 +293,35 @@ mod tests {
     fn cannot_link_keeps_same_window_local_speakers_apart() {
         let embs = vec![unit(&[1.0, 0.0, 0.0]), unit(&[0.99, 0.02, 0.02]), unit(&[0.98, 0.05, 0.0])];
         let keys = [
-            ChunkKey { window: 0, local_bit: 0, mixed: false },
-            ChunkKey { window: 0, local_bit: 1, mixed: false },
-            ChunkKey { window: 1, local_bit: 0, mixed: false },
+            ChunkKey { window: 0, local_bit: 0, mixed: false, short: false },
+            ChunkKey { window: 0, local_bit: 1, mixed: false, short: false },
+            ChunkKey { window: 1, local_bit: 0, mixed: false, short: false },
         ];
         let labels = cluster_constrained(&keys, &embs, 0.5, None);
         assert_ne!(labels[0], labels[1]);
         assert_eq!(labels[1], labels[2]);
         let unconstrained = cluster(&embs, 0.5, None);
         assert_eq!(unconstrained[0], unconstrained[1]);
+    }
+
+    #[test]
+    fn short_chunks_attach_without_seeding_clusters() {
+        let embs = vec![
+            unit(&[1.0, 0.0, 0.0]),
+            unit(&[0.99, 0.02, 0.0]),
+            unit(&[0.0, 1.0, 0.0]),
+            unit(&[0.0, 0.99, 0.02]),
+        ];
+        let keys = [
+            ChunkKey { window: 0, local_bit: 0, mixed: false, short: true },
+            ChunkKey { window: 1, local_bit: 0, mixed: false, short: false },
+            ChunkKey { window: 0, local_bit: 1, mixed: false, short: false },
+            ChunkKey { window: 1, local_bit: 1, mixed: false, short: true },
+        ];
+        let labels = cluster_constrained(&keys, &embs, 0.5, None);
+        assert_eq!(labels[0], labels[1]);
+        assert_eq!(labels[3], labels[2]);
+        assert_ne!(labels[0], labels[2]);
     }
 
     #[test]
@@ -304,10 +333,10 @@ mod tests {
             unit(&[0.95, 0.31, 0.0]),
         ];
         let keys = [
-            ChunkKey { window: 0, local_bit: 0, mixed: false },
-            ChunkKey { window: 1, local_bit: 0, mixed: false },
-            ChunkKey { window: 0, local_bit: 1, mixed: false },
-            ChunkKey { window: 0, local_bit: 0, mixed: true },
+            ChunkKey { window: 0, local_bit: 0, mixed: false, short: false },
+            ChunkKey { window: 1, local_bit: 0, mixed: false, short: false },
+            ChunkKey { window: 0, local_bit: 1, mixed: false, short: false },
+            ChunkKey { window: 0, local_bit: 0, mixed: true, short: false },
         ];
         let labels = cluster_constrained(&keys, &embs, 0.5, None);
         assert_eq!(labels[0], labels[1]);

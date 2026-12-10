@@ -1,5 +1,5 @@
 #[path = "bench_local_models.rs"]
-mod harness;
+pub(crate) mod harness;
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
@@ -13,25 +13,25 @@ use harness::{
 };
 use serde::Deserialize;
 
-const DER_COLLAR_S: f64 = 0.25;
+pub(crate) const DER_COLLAR_S: f64 = 0.25;
 const MAX_WER: f64 = 0.50;
 const MAX_RTF: f64 = 5.0;
 const MAX_DER: f64 = 1.0;
 
 #[derive(Debug, Clone, PartialEq)]
-struct CorpusTurn {
-    start: f64,
-    end: f64,
-    speaker: usize,
-    text: String,
+pub(crate) struct CorpusTurn {
+    pub(crate) start: f64,
+    pub(crate) end: f64,
+    pub(crate) speaker: usize,
+    pub(crate) text: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-struct Corpus {
-    lang: String,
-    speakers: Vec<String>,
-    turns: Vec<CorpusTurn>,
-    text: String,
+pub(crate) struct Corpus {
+    pub(crate) lang: String,
+    pub(crate) speakers: Vec<String>,
+    pub(crate) turns: Vec<CorpusTurn>,
+    pub(crate) text: String,
 }
 
 #[derive(Deserialize)]
@@ -53,7 +53,7 @@ struct RawTurn {
 }
 
 impl Corpus {
-    fn from_json(raw: &str) -> Result<Self, String> {
+    pub(crate) fn from_json(raw: &str) -> Result<Self, String> {
         let parsed: RawCorpus = serde_json::from_str(raw).map_err(|e| e.to_string())?;
         if parsed.lang.trim().is_empty() {
             return Err("corpus lang is empty".to_string());
