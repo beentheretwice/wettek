@@ -6,6 +6,7 @@ mod app;
 pub mod asr;
 pub mod bench;
 pub mod meeting;
+pub mod observers;
 mod citations;
 mod audio;
 pub mod diarize;
@@ -131,7 +132,7 @@ fn main() -> eframe::Result<()> {
             let startup_settings = settings::Settings::load();
             let mode = ui_theme::UiTheme::from_name(&startup_settings.theme);
             native_ui::apply(&cc.egui_ctx, mode);
-            Ok(Box::new(app::WettekApp::new(root)))
+            Ok(Box::new(app::WettekApp::new(root, cc.egui_ctx.clone())))
         }),
     )
 }

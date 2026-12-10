@@ -100,7 +100,13 @@ pub struct WettekApp {
     install_status: crate::install::Status,
     lang: crate::i18n::Lang,
     silence: crate::silence::SilenceMonitor,
+    ctx: egui::Context,
     auto_stop: crate::silence::AutoStop,
+    meeting_rx: std::sync::mpsc::Receiver<crate::meeting::MeetingEvent>,
+    active_meeting: Option<crate::meeting::MeetingApp>,
+    meeting_roster: Vec<String>,
+    meeting_ended: bool,
+    meeting_prompt_dismissed: bool,
     copy_dialog: bool,
     cite_dialog: Option<usize>,
     live_partial: (Option<std::time::Instant>, Vec<(String, String, f64)>),
@@ -139,7 +145,7 @@ pub struct WettekApp {
 }
 
 impl WettekApp {
-    pub fn new(root: PathBuf) -> Self {
+    pub fn new(root: PathBuf, ctx: egui::Context) -> Self {
         let settings = crate::settings::Settings::load();
         let prewarmed_asr = Arc::new(std::sync::Mutex::new(None));
         if settings.asr_engine == "nemotron" && crate::asr::models_present() {
@@ -184,7 +190,19 @@ impl WettekApp {
             window_clamped: false,
             install_status: install_status_now(),
             silence: crate::silence::SilenceMonitor::new(crate::silence::DEFAULT_THRESHOLD),
+            ctx,
             auto_stop: crate::silence::AutoStop::default(),
+            meeting_rx: {
+                let (mtx, mrx) = std::sync::mpsc::channel();
+                if settings.detect_meetings {
+                    crate::observers::spawn_observer(mtx);
+                }
+                mrx
+            },
+            active_meeting: None,
+            meeting_roster: Vec::new(),
+            meeting_ended: false,
+            meeting_prompt_dismissed: false,
             copy_dialog: false,
             cite_dialog: None,
             live_partial: (None, Vec::new()),
@@ -652,6 +670,32 @@ impl WettekApp {
     }
 
     fn handle_events(&mut self) {
+        while let Ok(ev) = self.meeting_rx.try_recv() {
+            use crate::meeting::MeetingEvent;
+            match ev {
+                MeetingEvent::Started { .. } => {
+                    let app = match ev {
+                        MeetingEvent::Started { app, .. } => app,
+                        _ => continue,
+                    };
+                    self.active_meeting = Some(app);
+                    self.meeting_ended = false;
+                    self.meeting_prompt_dismissed = false;
+                    self.meeting_roster.clear();
+                    self.ctx.request_repaint();
+                }
+                MeetingEvent::Roster { names, .. } => {
+                    self.meeting_roster = names;
+                }
+                MeetingEvent::ActiveSpeaker { .. } => {}
+                MeetingEvent::Ended { .. } => {
+                    self.meeting_ended = true;
+                    if self.recorder.state() == State::Idle {
+                        self.active_meeting = None;
+                    }
+                }
+            }
+        }
         if let Some(rx) = &self.setup_rx {
             if let Ok((python_bin, probes)) = rx.try_recv() {
                 self.setup_rx = None;
@@ -964,6 +1008,31 @@ impl WettekApp {
             .inner_margin(egui::Margin::symmetric(12, 10))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
+                if state == State::Idle
+                    && !self.meeting_prompt_dismissed
+                    && let Some(app) = self.active_meeting.clone()
+                {
+                    let app_name = match app {
+                        crate::meeting::MeetingApp::Teams => "Microsoft Teams".to_string(),
+                        crate::meeting::MeetingApp::Meet => "Google Meet".to_string(),
+                        crate::meeting::MeetingApp::Zoom => "Zoom".to_string(),
+                        crate::meeting::MeetingApp::Slack => "Slack".to_string(),
+                        crate::meeting::MeetingApp::Other(n) => n,
+                    };
+                    let prompt = crate::i18n::tr(self.lang, crate::i18n::T::MeetingStartPrompt)
+                        .replace("{app}", &app_name);
+                    ui.label(prompt);
+                    ui.horizontal(|ui| {
+                        if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::MeetingStartBtn)).clicked() {
+                            self.meeting_prompt_dismissed = true;
+                            self.start_recording();
+                        }
+                        if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::MeetingDismissBtn)).clicked() {
+                            self.meeting_prompt_dismissed = true;
+                        }
+                    });
+                    ui.add_space(4.0);
+                }
                 match state {
                     State::Idle => self.idle_controls(ui),
                     State::Recording { paused } => self.recording_controls(ui, paused),
@@ -1031,8 +1100,11 @@ impl WettekApp {
             match self.auto_stop.update(
                 &self.silence,
                 now,
-                std::time::Duration::from_secs(u64::from(self.settings.silence_minutes) * 60),
-                60,
+                crate::meeting::tightened_timeout(
+                    std::time::Duration::from_secs(u64::from(self.settings.silence_minutes) * 60),
+                    self.meeting_ended,
+                ),
+                if self.meeting_ended { 15 } else { 60 },
             ) {
                 crate::silence::AutoStopState::Active => {}
                 crate::silence::AutoStopState::Warning { remaining } => {
@@ -2544,6 +2616,10 @@ impl eframe::App for WettekApp {
                                 check_scoped(ui, |ui| ui.checkbox(
                                     &mut self.settings.auto_stop_silence,
                                     crate::i18n::tr(lang, crate::i18n::T::AutoStopLabel),
+                                ));
+                                check_scoped(ui, |ui| ui.checkbox(
+                                    &mut self.settings.detect_meetings,
+                                    crate::i18n::tr(lang, crate::i18n::T::DetectMeetingsLabel),
                                 ));
                                 if self.settings.auto_stop_silence {
                                     ui.indent("silence-indent", |ui| {

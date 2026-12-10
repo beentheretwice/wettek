@@ -1,0 +1,18 @@
+# Meeting detection and prompt-to-record
+
+## User path
+1. With Settings → Recording → "Detect conference meetings (Teams, Meet)" / "Détecter les réunions (Teams, Meet)" enabled (default), a background thread polls top-level windows every 2 seconds (read-only Win32 UIA; no audio or screen capture until the user clicks Record).
+2. When native Teams (`hangup-button` AutomationId), Teams in Edge/Chrome (`hangup-button` in the browser UIA tree), Zoom (`Zoom Meeting` / `Zoom Workplace` window title), or Google Meet in Edge/Chrome (`Meet - ...` window title) is detected while Notes is Idle, a prompt card appears above the record panel: "Meeting detected in {app}. Record it?" / "Réunion détectée dans {app}. Enregistrer ?".
+3. Clicking "Record" / "Enregistrer" starts two-track recording immediately (no consent dialog). Clicking "Dismiss" / "Ignorer" hides the prompt until the next detected call.
+4. When Teams exposes its participant roster (`calling-roster-item-*` AutomationIds), names are captured for offline roster-aware speaker fusion (`src/meeting.rs`). Roster size never forces the speaker count.
+5. When the call ends while recording, the silence watchdog tightens to a 10-second timeout with a 15-second warning countdown (never an instant stop); any voice activity cancels it.
+
+## Deterministic selectors
+- Record button: UIA name `"Record"` (EN) / `"Enregistrer"` (FR) inside the record panel group.
+- Dismiss button: UIA name `"Dismiss"` (EN) / `"Ignorer"` (FR).
+- Settings toggle: UIA checkbox name `"Detect conference meetings (Teams, Meet)"` (EN) / `"Détecter les réunions (Teams, Meet)"` (FR).
+
+## What Proves It Works
+- `cargo test --bin WettekNotes` covers window/title classification (`observers.rs`) and roster fusion + tightened-timeout state transitions (`meeting.rs`).
+- Native Teams French/English call UI exposes `hangup-button` regardless of UI locale; leaving the call removes `hangup-button` and triggers `MeetingEvent::Ended`.
+- No recording starts without an explicit click on Record (or the normal Start button).

@@ -42,6 +42,8 @@ Esc → close window (egui default)
   transcription, which chains into summarize)
 - No language entries in the "•••" menu (removed 2026-12-09); the settings combo is the only switch
 
+- Recording section: "Detect conference meetings (Teams, Meet)" / "Détecter les réunions (Teams, Meet)" checkbox (`settings.detect_meetings`, default true).
+
 ## What Proves It Works
 Editing `Model` → Save → `%APPDATA%/WettekNotes/settings.json` contains the new
 value on next launch (`vocab_prompt` / `summary_extra` persist the same way);
