@@ -99,7 +99,13 @@ impl Recorder {
 
     /// Start recording both tracks. Cheap and non-blocking: heavy init happens
     /// inside the spawned threads and reports back via events.
-    pub fn start(&mut self, root: &PathBuf, mic_id: Option<String>, sys_id: Option<String>) -> Result<()> {
+    pub fn start(
+        &mut self,
+        root: &PathBuf,
+        mic_id: Option<String>,
+        sys_id: Option<String>,
+        live_asr: Option<crate::asr::LiveAsrSetup>,
+    ) -> Result<()> {
         if self.state != State::Idle {
             return Err(Error::Device("already recording".into()));
         }
@@ -114,6 +120,30 @@ impl Recorder {
         self.finished.clear();
 
         let t0 = std::time::Instant::now();
+
+        let live_handle = live_asr.map(|cfg| {
+            let mut handles = Vec::new();
+            for kind in TrackKind::ALL {
+                let (tx, rx) = crossbeam_channel::bounded::<Vec<f32>>(8);
+                let dir = dir.clone();
+                let handle = cfg.handle.clone();
+                let lang = cfg.language.clone();
+                let bias = cfg.bias.clone();
+                let partial = format!("{}.partial.jsonl", kind.label());
+                let events = self.events_tx.clone();
+                let worker = std::thread::Builder::new()
+                    .name(format!("live-asr-{kind:?}"))
+                    .spawn(move || {
+                        crate::asr::run_live_worker(&dir, &partial, &handle, lang.as_deref(), bias.as_deref(), &rx, |line| {
+                            let _ = events.send(Event::Error(line));
+                        });
+                    })
+                    .map_err(|e| Error::Device(format!("spawn live asr: {e}")))?;
+                self.joins.push(worker);
+                handles.push((kind, tx));
+            }
+            Ok::<_, Error>(handles)
+        }).transpose()?.unwrap_or_default();
 
         let spawned = (|| -> Result<usize> {
             let mut n = 0;
@@ -144,9 +174,10 @@ impl Recorder {
                     TrackKind::Mic => "microphone".to_string(),
                     TrackKind::System => "system audio".to_string(),
                 };
+                let live_tx = live_handle.iter().find(|(k, _)| *k == kind).map(|(_, tx)| tx.clone());
                 let wr = std::thread::Builder::new()
                     .name(format!("writer-{kind:?}"))
-                    .spawn(move || run_writer(kind, path, device_label, audio_rx, events, dropped, t0))
+                    .spawn(move || run_writer(kind, path, device_label, audio_rx, events, dropped, t0, live_tx))
                     .map_err(|e| Error::Device(format!("spawn writer thread: {e}")))?;
                 self.joins.push(wr);
                 n += 1;

@@ -71,6 +71,7 @@ struct DetailData {
 pub struct WettekApp {
     recorder: Recorder,
     root: PathBuf,
+    prewarmed_asr: Arc<std::sync::Mutex<Option<parakeet_rs::NemotronHandle>>>,
 
     mics: Vec<DeviceInfo>,
     systems: Vec<DeviceInfo>,
@@ -140,6 +141,18 @@ pub struct WettekApp {
 impl WettekApp {
     pub fn new(root: PathBuf) -> Self {
         let settings = crate::settings::Settings::load();
+        let prewarmed_asr = Arc::new(std::sync::Mutex::new(None));
+        if settings.asr_engine == "nemotron" && crate::asr::models_present() {
+            let slot = prewarmed_asr.clone();
+            std::thread::spawn(move || {
+                if let Ok(handle) = crate::asr::load_handle() {
+                    match slot.lock() {
+                        Ok(mut g) => *g = Some(handle),
+                        Err(e) => *e.into_inner() = Some(handle),
+                    }
+                }
+            });
+        }
         let recorder = Recorder::new();
         recorder.scan_devices_async();
         let sessions = scan_sessions(&root);
@@ -149,6 +162,7 @@ impl WettekApp {
         let (itx2, irx2) = std::sync::mpsc::channel();
         let mut app = Self {
             recorder,
+            prewarmed_asr,
             root,
             mics: Vec::new(),
             systems: Vec::new(),
@@ -315,6 +329,41 @@ impl WettekApp {
         setup.failed = None;
         setup.log.clear();
         setup.pct = None;
+    }
+
+    fn live_asr_setup(&self) -> Option<crate::asr::LiveAsrSetup> {
+        if self.settings.asr_engine != "nemotron" || !crate::asr::models_present() {
+            return None;
+        }
+        let handle = match self.prewarmed_asr.lock() {
+            Ok(g) => g.clone(),
+            Err(e) => e.into_inner().clone(),
+        }?;
+        let bias = crate::transcribe::merge_vocab_text(
+            Some(self.settings.vocab_prompt.as_str()),
+            &self.settings.user_name,
+            &self.settings.user_name_pronunciation,
+        );
+        Some(crate::asr::LiveAsrSetup {
+            handle,
+            language: Some(self.settings.language_target.clone()),
+            bias,
+        })
+    }
+
+    fn prewarm_asr(&self) {
+        if self.settings.asr_engine != "nemotron" || !crate::asr::models_present() {
+            return;
+        }
+        let slot = self.prewarmed_asr.clone();
+        std::thread::spawn(move || {
+            if let Ok(handle) = crate::asr::load_handle() {
+                match slot.lock() {
+                    Ok(mut g) => *g = Some(handle),
+                    Err(e) => *e.into_inner() = Some(handle),
+                }
+            }
+        });
     }
 
     fn recheck_setup(&mut self) {
@@ -889,7 +938,7 @@ impl WettekApp {
         self.progress.clear();
         if let Err(e) = self
             .recorder
-            .start(&self.root, self.sel_mic.clone(), self.sel_sys.clone())
+            .start(&self.root, self.sel_mic.clone(), self.sel_sys.clone(), self.live_asr_setup())
         {
             self.banner = Some((format!("could not start recording: {e}"), false));
         }
@@ -2494,6 +2543,30 @@ impl eframe::App for WettekApp {
                                 }
 
                                 settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionTranscription));
+                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::AsrEngineLabel));
+                                let cur_engine = self.settings.asr_engine.clone();
+                                let engine_label = if cur_engine == "whisper" {
+                                    crate::i18n::tr(lang, crate::i18n::T::AsrEngineWhisper)
+                                } else {
+                                    crate::i18n::tr(lang, crate::i18n::T::AsrEngineNemotron)
+                                };
+                                input_scoped(ui, |ui| {
+                                    egui::ComboBox::from_id_salt("settings-asr-engine")
+                                        .selected_text(engine_label)
+                                        .show_ui(ui, |ui| {
+                                            for (code, key) in [
+                                                ("nemotron", crate::i18n::T::AsrEngineNemotron),
+                                                ("whisper", crate::i18n::T::AsrEngineWhisper),
+                                            ] {
+                                                if ui.selectable_label(cur_engine == code, crate::i18n::tr(lang, key)).clicked() {
+                                                    self.settings.asr_engine = code.to_string();
+                                                    if code == "nemotron" {
+                                                        self.prewarm_asr();
+                                                    }
+                                                }
+                                            }
+                                        });
+                                });
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::VocabLabel));
                                 input_scoped(ui, |ui| ui.add(
                                     egui::TextEdit::multiline(&mut self.settings.vocab_prompt)

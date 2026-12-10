@@ -1,6 +1,8 @@
-use std::path::PathBuf;
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use parakeet_rs::{ExecutionConfig, ExecutionProvider, Nemotron, NemotronHandle, TimestampMode};
 
@@ -8,6 +10,13 @@ use crate::error::{Error, Result};
 use crate::transcript::{Segment, TrackTranscript, Word};
 
 pub const ENGINE_NAME: &str = "nemotron-3.5-int8";
+
+#[derive(Clone)]
+pub struct LiveAsrSetup {
+    pub handle: NemotronHandle,
+    pub language: Option<String>,
+    pub bias: Option<String>,
+}
 
 pub fn models_dir() -> Option<PathBuf> {
     let mut candidates = Vec::new();
@@ -145,9 +154,171 @@ pub fn transcribe_track(
     })
 }
 
+pub struct Resampler3To1 {
+    history: VecDeque<f32>,
+}
+
+impl Default for Resampler3To1 {
+    fn default() -> Self {
+        Self { history: VecDeque::new() }
+    }
+}
+
+impl Resampler3To1 {
+    pub fn push(&mut self, samples: &[f32]) -> Vec<f32> {
+        self.history.extend(samples.iter().copied());
+        let mut out = Vec::with_capacity(samples.len() / 3 + 1);
+        while self.history.len() >= 6 {
+            let v = self.history[0] * 0.1
+                + self.history[1] * 0.2
+                + self.history[2] * 0.4
+                + self.history[3] * 0.2
+                + self.history[4] * 0.1;
+            out.push(v);
+            self.history.drain(0..3);
+        }
+        out
+    }
+
+    pub fn finish(mut self) -> Vec<f32> {
+        let mut out = Vec::new();
+        while !self.history.is_empty() {
+            out.push(self.history[0]);
+            if self.history.len() <= 3 {
+                break;
+            }
+            self.history.drain(0..3);
+        }
+        out
+    }
+}
+
+pub struct LiveAsr {
+    nemotron: Nemotron,
+    resampler: Resampler3To1,
+    buf_16k: Vec<f32>,
+}
+
+impl LiveAsr {
+    pub fn new(handle: &NemotronHandle, language: Option<&str>, bias: Option<&str>) -> Result<Self> {
+        let mut nemotron = Nemotron::from_shared(handle);
+        nemotron
+            .set_target_lang(target_lang(language))
+            .map_err(|e| Error::Device(format!("nemotron lang: {e}")))?;
+        if let Some(b) = bias {
+            let phrases = parse_hotwords(b);
+            let refs: Vec<&str> = phrases.iter().map(String::as_str).collect();
+            if !refs.is_empty() {
+                nemotron.set_hotwords(&refs, 1.5);
+            }
+        }
+        Ok(Self {
+            nemotron,
+            resampler: Resampler3To1::default(),
+            buf_16k: Vec::new(),
+        })
+    }
+
+    pub fn push_48k(&mut self, samples: &[f32]) -> Result<Option<String>> {
+        let mut next = self.resampler.push(samples);
+        if next.is_empty() {
+            return Ok(None);
+        }
+        self.buf_16k.append(&mut next);
+        let frame_len = self.nemotron.chunk_samples().max(8960);
+        let mut changed = false;
+        while self.buf_16k.len() >= frame_len {
+            let rest = self.buf_16k.split_off(frame_len);
+            let frame = std::mem::replace(&mut self.buf_16k, rest);
+            self.nemotron
+                .transcribe_chunk(&frame)
+                .map_err(|e| Error::Device(format!("nemotron live chunk: {e}")))?;
+            changed = true;
+        }
+        Ok(changed.then(|| self.nemotron.get_transcript()))
+    }
+
+    pub fn finish(mut self) -> Result<String> {
+        let mut tail = self.resampler.finish();
+        self.buf_16k.append(&mut tail);
+        if !self.buf_16k.is_empty() {
+            let frame_len = self.nemotron.chunk_samples().max(8960);
+            self.buf_16k.resize(frame_len, 0.0);
+            self.nemotron
+                .transcribe_chunk(&self.buf_16k)
+                .map_err(|e| Error::Device(format!("nemotron live tail: {e}")))?;
+        }
+        Ok(self.nemotron.get_transcript())
+    }
+}
+
+pub fn write_partial(dir: &Path, file: &str, text: &str) -> Result<()> {
+    let line = serde_json::json!({ "start": 0.0, "text": text.trim() });
+    let content = format!("{line}\n");
+    std::fs::write(dir.join(file), content)?;
+    Ok(())
+}
+
+pub fn run_live_worker(
+    dir: &Path,
+    partial_file: &str,
+    handle: &NemotronHandle,
+    language: Option<&str>,
+    bias: Option<&str>,
+    rx: &crossbeam_channel::Receiver<Vec<f32>>,
+    mut log: impl FnMut(String),
+) {
+    let mut asr = match LiveAsr::new(handle, language, bias) {
+        Ok(a) => a,
+        Err(e) => {
+            log(format!("live asr init failed: {e}"));
+            return;
+        }
+    };
+    loop {
+        match rx.recv_timeout(Duration::from_millis(500)) {
+            Ok(chunk) => match asr.push_48k(&chunk) {
+                Ok(Some(text)) => {
+                    if let Err(e) = write_partial(dir, partial_file, &text) {
+                        log(format!("live partial write: {e}"));
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    log(format!("live asr stopped: {e}"));
+                    return;
+                }
+            },
+            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
+            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    match asr.finish() {
+        Ok(text) => {
+            let _ = write_partial(dir, partial_file, &text);
+        }
+        Err(e) => log(format!("live asr finish: {e}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{parse_hotwords, target_lang, words_to_segments};
+    use super::{Resampler3To1, parse_hotwords, target_lang, words_to_segments};
+
+    #[test]
+    fn resampler_3to1_preserves_dc_and_length() {
+        let mut r = Resampler3To1::default();
+        let mut out = Vec::new();
+        for block in 0..10 {
+            out.extend(r.push(&vec![0.5f32; 4800 + block * 3]));
+        }
+        out.extend(r.finish());
+        let expected = 48135 / 3;
+        assert!((out.len() as i32 - expected as i32).abs() <= 3, "{}", out.len());
+        for v in &out[2..out.len() - 2] {
+            assert!((*v - 0.5).abs() < 1e-4);
+        }
+    }
 
     #[test]
     fn hotwords_split_trim_and_dedup() {

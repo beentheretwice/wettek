@@ -39,8 +39,9 @@ pub fn run_writer(
     events: std::sync::mpsc::Sender<Event>,
     dropped: Arc<AtomicU64>,
     session_start: std::time::Instant,
+    live_tx: Option<crossbeam_channel::Sender<Vec<f32>>>,
 ) {
-    let meta = match write_loop(kind, &path, &rx, &events, session_start) {
+    let meta = match write_loop(kind, &path, &rx, &events, session_start, live_tx.as_ref()) {
         Ok((duration_s, bitrate, start_offset_ms)) => {
             let bytes = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
             TrackMeta {
@@ -79,6 +80,7 @@ fn write_loop(
     rx: &crossbeam_channel::Receiver<Vec<f32>>,
     events: &std::sync::mpsc::Sender<Event>,
     session_start: std::time::Instant,
+    live_tx: Option<&crossbeam_channel::Sender<Vec<f32>>>,
 ) -> Result<(f64, i32, u64)> {
     let (application, bitrate, signal) = encoder_settings(kind);
     let mut encoder = OpusEncoder::new(OUT_RATE as i32, 1, application)?;
@@ -102,6 +104,9 @@ fn write_loop(
     let mut first_chunk_ms: Option<u64> = None;
 
     while let Ok(chunk) = rx.recv() {
+        if let Some(tx) = live_tx {
+            let _ = tx.try_send(chunk.clone());
+        }
         if first_chunk_ms.is_none() {
             first_chunk_ms = Some(session_start.elapsed().as_millis() as u64);
         }
@@ -237,7 +242,7 @@ mod tests {
         let t0 = std::time::Instant::now();
         std::thread::sleep(std::time::Duration::from_millis(120));
         let handle = std::thread::spawn(move || {
-            run_writer(TrackKind::Mic, path2, "test-mic".into(), rx, etx, dropped, t0);
+            run_writer(TrackKind::Mic, path2, "test-mic".into(), rx, etx, dropped, t0, None);
         });
 
         let samples: Vec<f32> = (0..48_000)

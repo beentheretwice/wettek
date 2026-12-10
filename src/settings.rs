@@ -52,7 +52,10 @@ pub struct Settings {
     /// Offline ASR engine: "nemotron" (native Rust) | "whisper" (faster-whisper).
     #[serde(default = "default_asr_engine")]
     pub asr_engine: String,
-    /// "dark" | "white" | "default".
+    /// Spoken language hint for Nemotron ("auto" | "en" | "fr").
+    #[serde(default = "default_language")]
+    pub language_target: String,
+    /// "system" | "default" | "dark".
     #[serde(default = "default_theme")]
     pub theme: String,
     /// Stop the recording automatically after prolonged silence (with a
@@ -116,6 +119,7 @@ impl Default for Settings {
             llm_api_format: default_api_format(),
             python_path: String::new(),
             asr_engine: default_asr_engine(),
+            language_target: default_language(),
             auto_stop_silence: true,
             silence_minutes: 5,
         }
