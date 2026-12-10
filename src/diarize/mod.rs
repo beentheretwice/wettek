@@ -105,6 +105,7 @@ impl Diarizer {
         let total_s = samples.len() as f64 / segment::SAMPLE_RATE as f64;
 
         let mut masks: Vec<u8> = Vec::new();
+        let mut window_frame_ranges: Vec<(usize, usize)> = Vec::new();
         let n_windows = samples.len().div_ceil(WINDOW_SAMPLES);
         for w in 0..n_windows {
             let start = w * WINDOW_SAMPLES;
@@ -114,36 +115,61 @@ impl Diarizer {
             let logits = self.run_segmentation(&window)?;
             let mut frame_masks = segment::decode_powerset(&logits)?;
             debug_assert_eq!(frame_masks.len(), FRAMES_PER_WINDOW);
+            let f0 = masks.len();
             masks.append(&mut frame_masks);
+            window_frame_ranges.push((f0, masks.len()));
         }
 
         let frame_dur = segment::frame_duration_s();
         let valid_frames = (total_s / frame_dur).ceil() as usize;
         masks.truncate(valid_frames.min(masks.len()));
-
-        let mut regions: Vec<(f64, f64)> = Vec::new();
-        for bit in 0..segment::LOCAL_SPEAKERS as u8 {
-            regions.extend(segment::mask_to_regions(
-                &masks,
-                bit,
-                segment::MIN_DURATION_ON_S,
-                segment::MIN_DURATION_OFF_S,
-                total_s,
-            ));
-        }
-        regions.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-        if regions.is_empty() {
-            return Ok(DiarizeOutcome { spans: Vec::new(), names: HashMap::new() });
+        for r in &mut window_frame_ranges {
+            r.0 = r.0.min(masks.len());
+            r.1 = r.1.min(masks.len());
         }
 
+        let frame_dur = segment::frame_duration_s();
         let mut chunks: Vec<(f64, f64)> = Vec::new();
-        for (s, e) in regions {
-            let mut cs = s;
-            while e - cs > MAX_CHUNK_S {
-                chunks.push((cs, cs + MAX_CHUNK_S));
-                cs += MAX_CHUNK_S;
+        let mut chunk_keys: Vec<cluster::ChunkKey> = Vec::new();
+        for w in 0..n_windows {
+            let (wf0, wf1) = window_frame_ranges[w];
+            let w_start = wf0 as f64 * frame_dur;
+            let w_end = (wf1 as f64 * frame_dur).min(total_s);
+            for bit in 0..segment::LOCAL_SPEAKERS as u8 {
+                let regions = segment::mask_to_regions(
+                    &masks[wf0..wf1],
+                    bit,
+                    segment::MIN_DURATION_ON_S,
+                    segment::MIN_DURATION_OFF_S,
+                    w_end - w_start,
+                );
+                for (s, e) in regions {
+                    let (s, e) = (s + w_start, e + w_start);
+                    let mut cs = s;
+                    while cs < e - 1e-6 {
+                        let ce = (cs + MAX_CHUNK_S).min(e);
+                        let f0 = ((cs / frame_dur).round() as usize).max(wf0).min(wf1);
+                        let f1 = ((ce / frame_dur).round() as usize).max(wf0).min(wf1);
+                        let mut active = 0usize;
+                        let mut clean = 0usize;
+                        for &m in &masks[f0..f1] {
+                            if m & (1 << bit) != 0 {
+                                active += 1;
+                                if m == (1 << bit) {
+                                    clean += 1;
+                                }
+                            }
+                        }
+                        let mixed = active == 0 || clean * 5 < active * 3;
+                        chunks.push((cs, ce));
+                        chunk_keys.push(cluster::ChunkKey { window: w, local_bit: bit, mixed });
+                        cs = ce;
+                    }
+                }
             }
-            chunks.push((cs, e));
+        }
+        if chunks.is_empty() {
+            return Ok(DiarizeOutcome { spans: Vec::new(), names: HashMap::new() });
         }
         log(format!("embedding {} speech chunks…", chunks.len()));
         let mut embeddings: Vec<Vec<f32>> = Vec::with_capacity(chunks.len());
@@ -154,7 +180,7 @@ impl Diarizer {
             embeddings.push(self.embed(&samples[a..b])?);
         }
 
-        let labels = cluster::cluster(&embeddings, CLUSTER_THRESHOLD, num_speakers);
+        let labels = cluster::cluster_constrained(&chunk_keys, &embeddings, CLUSTER_THRESHOLD, num_speakers);
         let mut spans: Vec<SpeakerSpan> = chunks
             .iter()
             .zip(labels.iter())

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 pub(crate) const SAMPLE_RATE: u32 = 48_000;
 const GAP_S: f64 = 0.8;
 const POLL_INTERVAL: Duration = Duration::from_millis(150);
-const ASR_TIMEOUT: Duration = Duration::from_secs(120);
+const ASR_TIMEOUT: Duration = Duration::from_secs(300);
 const DIAR_TIMEOUT: Duration = Duration::from_secs(240);
 const SAPI_TIMEOUT: Duration = Duration::from_secs(60);
 pub(crate) const FFMPEG_TIMEOUT: Duration = Duration::from_secs(60);

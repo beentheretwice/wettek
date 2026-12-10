@@ -10,8 +10,8 @@ five sections ordered by day-to-day relevance, sticky Save button
 - **Recording**: checkbox `Auto-stop after silence` + its dependent
   `Minutes of silence before stopping` (indented, only while the
   checkbox is on, range 1-30)
-- **Transcription**: `Transcription engine` combo (`Nemotron 3.5 (native
-  Rust, live)` default — prewarmed at startup for instant Start + live
+- **Transcription**: `Transcription engine` combo (`Nemotron 3.5 (live
+  streaming, EN/FR)` default — prewarmed at startup for instant Start + live
   560 ms cache-aware streaming while recording; falls back to
   `faster-whisper (Python)` if models are missing), `Transcription
   vocabulary` (multiline bias / hotwords)
