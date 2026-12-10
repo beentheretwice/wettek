@@ -2498,6 +2498,7 @@ impl eframe::App for WettekApp {
                     .open(&mut open)
                     .collapsible(false)
                     .resizable(false)
+                    .frame(egui::Frame::window(ui.style()).inner_margin(egui::Margin::symmetric(16, 12)))
                     .show(ui.ctx(), |ui| {
                         ui.set_width(456.0);
                         let lang = self.lang;
@@ -2552,6 +2553,7 @@ impl eframe::App for WettekApp {
                                 };
                                 input_scoped(ui, |ui| {
                                     egui::ComboBox::from_id_salt("settings-asr-engine")
+                                        .width(ui.available_width())
                                         .selected_text(engine_label)
                                         .show_ui(ui, |ui| {
                                             for (code, key) in [
