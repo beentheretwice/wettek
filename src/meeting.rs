@@ -1,0 +1,356 @@
+use std::time::Duration;
+
+use crate::diarize::cluster::cosine_distance;
+use crate::voices::VoiceStore;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MeetingApp {
+    Teams,
+    Zoom,
+    Meet,
+    Slack,
+    Other(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum MeetingEvent {
+    Started { app: MeetingApp, at_s: f64 },
+    Ended { app: MeetingApp, at_s: f64 },
+    Roster { app: MeetingApp, names: Vec<String> },
+    ActiveSpeaker { name: String, at_s: f64 },
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RosterHint {
+    pub name: String,
+    pub active_windows: Vec<(f64, f64)>,
+    pub muted_windows: Vec<(f64, f64)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpeakerCluster {
+    pub id: u32,
+    pub centroid: Vec<f32>,
+    pub windows: Vec<(f64, f64)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameSource {
+    Voiceprint,
+    RosterFusion,
+    WindowTiebreak,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClusterAssignment {
+    pub cluster_id: u32,
+    pub name: Option<String>,
+    pub confidence: f32,
+    pub source: Option<NameSource>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AssignConfig {
+    pub min_voice_sim: f32,
+    pub min_voice_margin: f32,
+    pub min_roster_score: f32,
+    pub min_roster_margin: f32,
+}
+
+impl Default for AssignConfig {
+    fn default() -> Self {
+        Self {
+            min_voice_sim: 0.55,
+            min_voice_margin: 0.08,
+            min_roster_score: 0.35,
+            min_roster_margin: 0.15,
+        }
+    }
+}
+
+pub fn union_duration(windows: &[(f64, f64)]) -> f64 {
+    let mut sorted: Vec<(f64, f64)> = windows.iter().map(|&(s, e)| (s.min(e), s.max(e))).collect();
+    sorted.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    let mut total = 0.0;
+    let mut cur: Option<(f64, f64)> = None;
+    for (s, e) in sorted {
+        if e <= s {
+            continue;
+        }
+        match &mut cur {
+            Some((_, ce)) if s <= *ce => *ce = (*ce).max(e),
+            Some(_) => {
+                if let Some((cs, ce)) = cur.take() {
+                    total += ce - cs;
+                }
+                cur = Some((s, e));
+            }
+            None => cur = Some((s, e)),
+        }
+    }
+    if let Some((cs, ce)) = cur {
+        total += ce - cs;
+    }
+    total
+}
+
+pub fn window_overlap(a: &[(f64, f64)], b: &[(f64, f64)]) -> f64 {
+    let mut total = 0.0;
+    for &(s1, e1) in a {
+        for &(s2, e2) in b {
+            let s = s1.max(s2);
+            let e = e1.min(e2);
+            if e > s {
+                total += e - s;
+            }
+        }
+    }
+    total
+}
+
+fn cosine_sim(a: &[f32], b: &[f32]) -> f32 {
+    (1.0 - cosine_distance(a, b)) as f32
+}
+
+pub fn tightened_timeout(base: Duration, meeting_ended: bool) -> Duration {
+    if meeting_ended {
+        base.min(Duration::from_secs(10))
+    } else {
+        base
+    }
+}
+
+pub fn assign_names(
+    clusters: &[SpeakerCluster],
+    roster: &[RosterHint],
+    voices: &VoiceStore,
+    cfg: &AssignConfig,
+) -> Vec<ClusterAssignment> {
+    let mut out: Vec<ClusterAssignment> = clusters
+        .iter()
+        .map(|c| ClusterAssignment {
+            cluster_id: c.id,
+            name: None,
+            confidence: 0.0,
+            source: None,
+        })
+        .collect();
+
+    let mut locked_names: Vec<String> = Vec::new();
+    let mut voice_sims: Vec<Vec<(usize, f32)>> = Vec::with_capacity(clusters.len());
+    for (ci, c) in clusters.iter().enumerate() {
+        let mut sims: Vec<(usize, f32)> = voices
+            .voices
+            .iter()
+            .enumerate()
+            .map(|(vi, v)| (vi, cosine_sim(&c.centroid, &v.embedding)))
+            .filter(|&(_, s)| s.is_finite())
+            .collect();
+        sims.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        voice_sims.push(sims);
+        if let Some(&(vi, best)) = voice_sims[ci].first() {
+            let second = voice_sims[ci].get(1).map(|&(_, s)| s).unwrap_or(0.0);
+            if best >= cfg.min_voice_sim && best - second >= cfg.min_voice_margin {
+                let name = voices.voices[vi].name.clone();
+                out[ci].name = Some(name.clone());
+                out[ci].confidence = best;
+                out[ci].source = Some(NameSource::Voiceprint);
+                locked_names.push(name);
+            }
+        }
+    }
+
+    let mut pairs: Vec<(f32, usize, usize)> = Vec::new();
+    for (ci, c) in clusters.iter().enumerate() {
+        if out[ci].name.is_some() {
+            continue;
+        }
+        let total = union_duration(&c.windows);
+        for (ri, r) in roster.iter().enumerate() {
+            if locked_names.contains(&r.name) {
+                continue;
+            }
+            if window_overlap(&c.windows, &r.muted_windows) > 0.5 * total.max(1e-9) {
+                continue;
+            }
+            let active = union_duration(&r.active_windows);
+            let overlap = window_overlap(&c.windows, &r.active_windows);
+            let union = union_duration(
+                &[c.windows.clone(), r.active_windows.clone()].concat(),
+            );
+            let iou = if union > 0.0 { overlap / union } else { 0.0 };
+            let presence = if total > 0.0 { overlap / total } else { 0.0 };
+            let active_share = if active > 0.0 { overlap / active } else { 0.0 };
+            let mut voice_bonus = 0.0f32;
+            if let Some(&(vi, sim)) = voice_sims[ci]
+                .iter()
+                .find(|&&(vi, _)| voices.voices[vi].name == r.name)
+                && sim >= cfg.min_voice_sim - 0.15
+            {
+                voice_bonus = (sim - (cfg.min_voice_sim - 0.15)) * 2.0;
+            }
+            let score = 0.55 * iou as f32 + 0.25 * presence as f32 + 0.20 * active_share as f32 + voice_bonus;
+            if score > 0.0 {
+                pairs.push((score, ci, ri));
+            }
+        }
+    }
+    pairs.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+
+    let mut used_clusters = vec![false; clusters.len()];
+    let mut used_roster = vec![false; roster.len()];
+    for &(score, ci, ri) in &pairs {
+        if used_clusters[ci] || used_roster[ri] || out[ci].name.is_some() {
+            continue;
+        }
+        let runner_up_cluster = pairs
+            .iter()
+            .filter(|&&(s, c, _)| c == ci && s < score - 1e-6)
+            .map(|&(s, _, _)| s)
+            .fold(0.0f32, f32::max);
+        let runner_up_roster = pairs
+            .iter()
+            .filter(|&&(s, _, r)| r == ri && s < score - 1e-6)
+            .map(|&(s, _, _)| s)
+            .fold(0.0f32, f32::max);
+        let margin = (score - runner_up_cluster).min(score - runner_up_roster);
+        if score >= cfg.min_roster_score && margin >= cfg.min_roster_margin {
+            out[ci].name = Some(roster[ri].name.clone());
+            out[ci].confidence = score;
+            out[ci].source = Some(if voice_sims[ci].is_empty() {
+                NameSource::WindowTiebreak
+            } else {
+                NameSource::RosterFusion
+            });
+            used_clusters[ci] = true;
+            used_roster[ri] = true;
+        }
+    }
+
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn voice(name: &str, emb: &[f32]) -> crate::voices::EnrolledVoice {
+        crate::voices::EnrolledVoice {
+            name: name.into(),
+            embedding: emb.to_vec(),
+            samples: 1,
+            created_at: String::new(),
+        }
+    }
+
+    fn store(voices: Vec<crate::voices::EnrolledVoice>) -> VoiceStore {
+        VoiceStore { voices }
+    }
+
+    fn cluster(id: u32, emb: &[f32], windows: &[(f64, f64)]) -> SpeakerCluster {
+        SpeakerCluster {
+            id,
+            centroid: emb.to_vec(),
+            windows: windows.to_vec(),
+        }
+    }
+
+    fn hint(name: &str, active: &[(f64, f64)], muted: &[(f64, f64)]) -> RosterHint {
+        RosterHint {
+            name: name.into(),
+            active_windows: active.to_vec(),
+            muted_windows: muted.to_vec(),
+        }
+    }
+
+    #[test]
+    fn window_overlap_unions_intervals() {
+        assert!((union_duration(&[(0.0, 5.0), (3.0, 8.0)]) - 8.0).abs() < 1e-9);
+        assert!((window_overlap(&[(0.0, 10.0)], &[(2.0, 4.0), (6.0, 9.0)]) - 5.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn voiceprint_beats_active_window_heuristic() {
+        let voices = store(vec![voice("Ahmed", &[1.0, 0.0, 0.0])]);
+        let clusters = [cluster(0, &[1.0, 0.0, 0.0], &[(0.0, 10.0)])];
+        let roster = [hint("Sara", &[(0.0, 10.0)], &[])];
+        let out = assign_names(&clusters, &roster, &voices, &AssignConfig::default());
+        assert_eq!(out[0].name.as_deref(), Some("Ahmed"));
+        assert_eq!(out[0].source, Some(NameSource::Voiceprint));
+    }
+
+    #[test]
+    fn active_windows_break_close_voice_tie() {
+        let voices = store(vec![
+            voice("Ahmed", &[1.0, 0.0, 0.0]),
+            voice("Sara", &[0.99, 0.02, 0.0]),
+        ]);
+        let clusters = [cluster(0, &[1.0, 0.0, 0.0], &[(10.0, 20.0)])];
+        let roster = [
+            hint("Ahmed", &[(10.0, 20.0)], &[(9.0, 25.0)]),
+            hint("Sara", &[(10.0, 20.0)], &[]),
+        ];
+        let cfg = AssignConfig { min_voice_margin: 0.2, ..Default::default() };
+        let out = assign_names(&clusters, &roster, &voices, &cfg);
+        assert_eq!(out[0].name.as_deref(), Some("Sara"));
+    }
+
+    #[test]
+    fn guest_never_forced_into_last_roster_slot() {
+        let voices = store(vec![voice("Ahmed", &[1.0, 0.0, 0.0])]);
+        let clusters = [
+            cluster(0, &[1.0, 0.0, 0.0], &[(0.0, 10.0)]),
+            cluster(1, &[0.0, 0.0, 1.0], &[(0.0, 10.0)]),
+        ];
+        let roster = [hint("Ahmed", &[(0.0, 10.0)], &[]), hint("Sara", &[(50.0, 60.0)], &[])];
+        let out = assign_names(&clusters, &roster, &voices, &AssignConfig::default());
+        assert_eq!(out[0].name.as_deref(), Some("Ahmed"));
+        assert_eq!(out[1].name, None);
+    }
+
+    #[test]
+    fn muted_participant_window_vetoes_match() {
+        let voices = store(vec![]);
+        let clusters = [cluster(0, &[1.0, 0.0, 0.0], &[(10.0, 20.0)])];
+        let roster = [hint("Sara", &[(10.0, 20.0)], &[(9.0, 25.0)])];
+        let out = assign_names(&clusters, &roster, &voices, &AssignConfig::default());
+        assert_eq!(out[0].name, None);
+    }
+
+    #[test]
+    fn listening_only_roster_does_not_force_k() {
+        let voices = store(vec![
+            voice("A", &[1.0, 0.0, 0.0]),
+            voice("B", &[0.0, 1.0, 0.0]),
+        ]);
+        let clusters = [
+            cluster(0, &[1.0, 0.0, 0.0], &[(0.0, 5.0)]),
+            cluster(1, &[0.0, 1.0, 0.0], &[(5.0, 10.0)]),
+        ];
+        let roster = [
+            hint("A", &[(0.0, 5.0)], &[]),
+            hint("B", &[(5.0, 10.0)], &[]),
+            hint("C", &[], &[]),
+            hint("D", &[], &[]),
+        ];
+        let out = assign_names(&clusters, &roster, &voices, &AssignConfig::default());
+        assert_eq!(out.len(), 2);
+        assert!(out.iter().all(|a| a.name.is_some()));
+    }
+
+    #[test]
+    fn meeting_ended_tightens_but_does_not_instant_stop() {
+        let base = Duration::from_secs(300);
+        assert_eq!(tightened_timeout(base, false), Duration::from_secs(300));
+        assert_eq!(tightened_timeout(base, true), Duration::from_secs(10));
+        let t0 = std::time::Instant::now();
+        let mut m = crate::silence::SilenceMonitor::new(0.01);
+        m.reset(t0);
+        let mut a = crate::silence::AutoStop::default();
+        let timeout = tightened_timeout(base, true);
+        assert!(matches!(
+            a.update(&m, t0 + Duration::from_secs(12), timeout, 15),
+            crate::silence::AutoStopState::Warning { .. }
+        ));
+    }
+}

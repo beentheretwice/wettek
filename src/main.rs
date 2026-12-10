@@ -5,6 +5,7 @@
 mod app;
 pub mod asr;
 pub mod bench;
+pub mod meeting;
 mod citations;
 mod audio;
 pub mod diarize;
