@@ -1,21 +1,21 @@
 #[path = "../src/bench.rs"]
-mod bench;
+pub(crate) mod bench;
 
 use std::fs;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use bench::{best_speaker_agreement, rtf, wer};
+use bench::{best_speaker_agreement, compute_der, rtf, wer};
 use serde::{Deserialize, Serialize};
 
-const SAMPLE_RATE: u32 = 48_000;
+pub(crate) const SAMPLE_RATE: u32 = 48_000;
 const GAP_S: f64 = 0.8;
 const POLL_INTERVAL: Duration = Duration::from_millis(150);
 const ASR_TIMEOUT: Duration = Duration::from_secs(120);
 const DIAR_TIMEOUT: Duration = Duration::from_secs(240);
 const SAPI_TIMEOUT: Duration = Duration::from_secs(60);
-const FFMPEG_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const FFMPEG_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct VoiceInfo {
@@ -68,6 +68,9 @@ struct BenchReport {
     asr_wall_s: f64,
     total_wall_s: f64,
     wer: f64,
+    der: f64,
+    /// Equal-error rate in [0, 1], or -1.0 (`n/a`) when turn-level speaker embeddings are not exported.
+    eer: f64,
     overlap: f64,
     peak_rss_mb: Option<f64>,
 }
@@ -171,7 +174,7 @@ fn concat_turns(turns: &[Vec<i16>], sample_rate: u32, gap_s: f64) -> (Vec<i16>, 
     (samples, spans)
 }
 
-fn transcript_text(json: &str) -> Result<String, String> {
+pub(crate) fn transcript_text(json: &str) -> Result<String, String> {
     let parsed: TranscriptOut = serde_json::from_str(json).map_err(|e| e.to_string())?;
     Ok(parsed
         .utterances
@@ -181,7 +184,7 @@ fn transcript_text(json: &str) -> Result<String, String> {
         .join(" "))
 }
 
-fn diarization_spans(json: &str) -> Result<Vec<(f64, f64, usize)>, String> {
+pub(crate) fn diarization_spans(json: &str) -> Result<Vec<(f64, f64, usize)>, String> {
     let parsed: DiarizationOut = serde_json::from_str(json).map_err(|e| e.to_string())?;
     Ok(parsed
         .spans
@@ -190,7 +193,7 @@ fn diarization_spans(json: &str) -> Result<Vec<(f64, f64, usize)>, String> {
         .collect())
 }
 
-fn overlap_fraction(matched_ms: usize, total_ms: usize) -> f64 {
+pub(crate) fn overlap_fraction(matched_ms: usize, total_ms: usize) -> f64 {
     if total_ms == 0 {
         0.0
     } else {
@@ -213,6 +216,12 @@ impl BenchReport {
         if self.wer > 0.35 {
             return Err(format!("{} WER too high: {self:?}", self.lang.to_uppercase()));
         }
+        if !self.der.is_finite() || self.der < 0.0 {
+            return Err(format!("bad DER: {self:?}"));
+        }
+        if !self.eer.is_finite() || (self.eer != -1.0 && !(0.0..=1.0).contains(&self.eer)) {
+            return Err(format!("bad EER: {self:?}"));
+        }
         let min_overlap = if self.lang == "en" { 0.5 } else { 0.25 };
         if self.overlap < min_overlap {
             return Err(format!("speaker overlap too low: {self:?}"));
@@ -231,12 +240,17 @@ impl BenchReport {
 fn format_summary(report: &BenchReport) -> String {
     let audio_ms = (report.audio_s * 1000.0).round() as u128;
     let (asr_rtf, total_rtf) = report.rtfs(audio_ms);
+    let eer = if report.eer < 0.0 {
+        "n/a".to_string()
+    } else {
+        format!("{:.2}", report.eer)
+    };
     let rss = report
         .peak_rss_mb
         .map(|mb| format!("{mb:.0}"))
         .unwrap_or_else(|| "unavailable".to_string());
     format!(
-        "{}: audio_s={:.2} asr_wall_s={:.2} asr_rtf={:.2} total_wall_s={:.2} total_rtf={:.2} wer={:.2} spk_overlap_pct={:.1} peak_rss_mb={}",
+        "{}: audio_s={:.2} asr_wall_s={:.2} asr_rtf={:.2} total_wall_s={:.2} total_rtf={:.2} wer={:.2} der={:.2} eer={} spk_overlap_pct={:.1} peak_rss_mb={}",
         report.lang,
         report.audio_s,
         report.asr_wall_s,
@@ -244,6 +258,8 @@ fn format_summary(report: &BenchReport) -> String {
         report.total_wall_s,
         total_rtf,
         report.wer,
+        report.der,
+        eer,
         report.overlap * 100.0,
         rss
     )
@@ -290,18 +306,18 @@ fn xml_escape(s: &str) -> String {
     out
 }
 
-fn crate_root() -> &'static Path {
+pub(crate) fn crate_root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
 }
 
-fn models_missing() -> bool {
+pub(crate) fn models_missing() -> bool {
     let models = crate_root().join("tools").join("models");
     !(models.join("pyannote-segmentation-3-0.onnx").is_file()
         && models.join("3dspeaker_campplus_en.onnx").is_file()
         && models.join("onnxruntime.dll").is_file())
 }
 
-fn run_output_bounded(mut cmd: Command, timeout: Duration, label: &str) -> Output {
+pub(crate) fn run_output_bounded(mut cmd: Command, timeout: Duration, label: &str) -> Output {
     let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -632,7 +648,7 @@ fn wait_bounded(
     }
 }
 
-fn run_cli(dir: &Path, diarize: bool) -> (Duration, Option<f64>) {
+pub(crate) fn run_cli(dir: &Path, diarize: bool) -> (Duration, Option<f64>) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_WettekNotes"));
     cmd.current_dir(crate_root())
         .env("PYTHONIOENCODING", "utf-8")
@@ -691,6 +707,7 @@ fn bench_language(lang: &'static str, personas: &(VoicePersona, VoicePersona)) -
     let spans_json =
         fs::read_to_string(diar_dir.join("spans.json")).expect("read diar spans.json");
     let hyp_spans = diarization_spans(&spans_json).expect("parse diar spans");
+    let der = compute_der(&gt.reference_spans(), &hyp_spans, 0.25).der();
     let (matched_ms, total_ms) = best_speaker_agreement(&gt.reference_spans(), &hyp_spans);
     let overlap = overlap_fraction(matched_ms, total_ms);
 
@@ -700,6 +717,8 @@ fn bench_language(lang: &'static str, personas: &(VoicePersona, VoicePersona)) -
         asr_wall_s: asr_wall.as_secs_f64(),
         total_wall_s: total_wall.as_secs_f64(),
         wer: wer_score,
+        der,
+        eer: -1.0,
         overlap,
         peak_rss_mb,
     };
@@ -890,13 +909,21 @@ mod tests {
             asr_wall_s: 6.0,
             total_wall_s: 9.0,
             wer: 0.05,
+            der: 0.12,
+            eer: -1.0,
             overlap: 0.92,
             peak_rss_mb: Some(512.4),
         };
         assert_eq!(
             format_summary(&report),
-            "en: audio_s=30.00 asr_wall_s=6.00 asr_rtf=0.20 total_wall_s=9.00 total_rtf=0.30 wer=0.05 spk_overlap_pct=92.0 peak_rss_mb=512"
+            "en: audio_s=30.00 asr_wall_s=6.00 asr_rtf=0.20 total_wall_s=9.00 total_rtf=0.30 wer=0.05 der=0.12 eer=n/a spk_overlap_pct=92.0 peak_rss_mb=512"
         );
+        let measured_eer = BenchReport {
+            eer: 0.08,
+            ..report
+        };
+        let line = format_summary(&measured_eer);
+        assert!(line.contains("eer=0.08"), "{line}");
         let no_rss = BenchReport {
             lang: "fr",
             audio_s: 28.0,
@@ -908,6 +935,44 @@ mod tests {
     }
 
     #[test]
+    fn der_computes_collar_025_from_ground_truth_and_spans_json() {
+        let gt = GroundTruth {
+            lang: "en".into(),
+            audio_s: 4.0,
+            turns: vec![
+                GroundTruthTurn {
+                    start: 0.0,
+                    end: 2.0,
+                    speaker: 0,
+                    text: "first".into(),
+                },
+                GroundTruthTurn {
+                    start: 2.0,
+                    end: 4.0,
+                    speaker: 1,
+                    text: "second".into(),
+                },
+            ],
+        };
+        let spans_json = r#"{"spans":[
+            {"start":0.0,"end":1.5,"speaker":4},
+            {"start":2.5,"end":4.0,"speaker":9}
+        ],"clusters":{"4":"Speaker 1","9":"Speaker 2"}}"#;
+        let hyps = diarization_spans(spans_json).expect("spans");
+        let d = compute_der(&gt.reference_spans(), &hyps, 0.25);
+        assert_eq!(d.miss, 0.4);
+        assert_eq!(d.confusion, 0.0);
+        assert!((d.der() - 0.4 / 2.8).abs() < 1e-9, "{d:?}");
+        assert_eq!(d.total_speech, 2.8);
+
+        let merged_json = r#"{"spans":[{"start":0.0,"end":4.0,"speaker":4}],"clusters":{"4":"Speaker 1"}}"#;
+        let merged = diarization_spans(merged_json).expect("merged spans");
+        let confused = compute_der(&gt.reference_spans(), &merged, 0.25);
+        assert!(confused.confusion > 0.0, "{confused:?}");
+        assert!(confused.der() > 0.0);
+    }
+
+    #[test]
     fn report_validation_enforces_wer_gate_for_both_en_and_fr() {
         let base = BenchReport {
             lang: "en",
@@ -915,6 +980,8 @@ mod tests {
             asr_wall_s: 6.0,
             total_wall_s: 9.0,
             wer: 0.35,
+            der: 0.10,
+            eer: -1.0,
             overlap: 0.5,
             peak_rss_mb: None,
         };
@@ -952,6 +1019,8 @@ mod tests {
             asr_wall_s: 6.0,
             total_wall_s: 9.0,
             wer: 0.05,
+            der: 0.12,
+            eer: -1.0,
             overlap: 0.92,
             peak_rss_mb: Some(512.4),
         };
@@ -1054,6 +1123,8 @@ mod tests {
             asr_wall_s: 6.0,
             total_wall_s: 9.0,
             wer: 0.05,
+            der: 0.10,
+            eer: -1.0,
             overlap: 0.5,
             peak_rss_mb: None,
         };
@@ -1115,5 +1186,36 @@ mod tests {
             ..fr
         };
         assert!(near_upper.validate(30_000).is_ok());
+    }
+
+    #[test]
+    fn report_validation_enforces_der_and_eer_bounds() {
+        let base = BenchReport {
+            lang: "en",
+            audio_s: 30.0,
+            asr_wall_s: 6.0,
+            total_wall_s: 9.0,
+            wer: 0.05,
+            der: 0.0,
+            eer: -1.0,
+            overlap: 0.92,
+            peak_rss_mb: None,
+        };
+        assert!(base.validate(30_000).is_ok());
+        for der in [-0.01, f64::NAN, f64::INFINITY] {
+            assert!(
+                BenchReport { der, ..base }.validate(30_000).is_err(),
+                "expected DER rejection for {der}"
+            );
+        }
+        for eer in [-1.0, 0.0, 0.5, 1.0] {
+            assert!(BenchReport { eer, ..base }.validate(30_000).is_ok());
+        }
+        for eer in [-1.01, -0.5, 1.01, f64::NAN] {
+            assert!(
+                BenchReport { eer, ..base }.validate(30_000).is_err(),
+                "expected EER rejection for {eer}"
+            );
+        }
     }
 }
