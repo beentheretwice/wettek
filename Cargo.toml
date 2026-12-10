@@ -11,8 +11,8 @@ path = "src/main.rs"
 winresource = "0.1"
 
 [dependencies]
-native-theme = { version = "0.8", features = ["windows", "palettes"] }
-native-theme-egui = "0.8"
+native-theme = { version = "0.8", features = ["windows", "palettes", "watch"] }
+native-theme-egui = { version = "0.8", features = ["watch"] }
 chrono = "0.4.45"
 crossbeam-channel = "0.5.17"
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "clipboard", "accesskit", "persistence"] }

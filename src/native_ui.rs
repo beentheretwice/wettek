@@ -2,11 +2,34 @@ use crate::ui_theme::{self, Palette, UiTheme};
 use native_theme::{Palette as NativePalette, Preset, Scheme, Theme, ThemeContext};
 use native_theme_egui::{to_color32, to_theme, Mapped, ThemeAtlas};
 
+static WATCHER: std::sync::Mutex<Option<native_theme_egui::ThemeWatcher>> = std::sync::Mutex::new(None);
+
 pub fn apply(ctx: &eframe::egui::Context, mode: UiTheme) {
     if let Ok(atlas) = build_atlas(mode) {
         atlas.install(ctx);
     }
     ui_theme::set_current(mode, palette_of(mode));
+    let watcher = match mode {
+        UiTheme::System => {
+            native_theme_egui::ThemeWatcher::start(ctx, native_theme_egui::ThemeWatcher::system_rebuild).ok()
+        }
+        _ => None,
+    };
+    match WATCHER.lock() {
+        Ok(mut g) => *g = watcher,
+        Err(e) => *e.into_inner() = watcher,
+    }
+}
+
+pub fn poll(ctx: &eframe::egui::Context) {
+    let taken = match WATCHER.lock() {
+        Ok(g) => g.as_ref().and_then(|w| w.take()),
+        Err(e) => e.into_inner().as_ref().and_then(|w| w.take()),
+    };
+    if let Some(atlas) = taken {
+        atlas.install(ctx);
+        ui_theme::set_current(UiTheme::System, palette_of(UiTheme::System));
+    }
 }
 
 pub fn build_atlas(mode: UiTheme) -> Mapped<ThemeAtlas> {

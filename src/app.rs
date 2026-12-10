@@ -2270,6 +2270,7 @@ fn install_status_now() -> crate::install::Status {
 
 impl eframe::App for WettekApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        crate::native_ui::poll(ui.ctx());
         self.handle_events();
         let ctx = ui.ctx().clone();
 
