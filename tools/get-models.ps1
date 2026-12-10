@@ -30,4 +30,28 @@ if (-not (Test-Path $ort)) {
     Remove-Item $extract -Recurse -Force
 }
 
+$sf = Join-Path $root "nemotron3_diar_v3.mm-int8.onnx"
+if (-not (Test-Path $sf)) {
+    & curl.exe -fL --retry 3 -o $sf "https://huggingface.co/ooobo/nemotron-3-diarization-onnx-int8/resolve/main/nemotron3_diar_v3.mm-int8.onnx"
+    if ($LASTEXITCODE -ne 0) { throw "sortformer download failed" }
+}
+
+$nem = Join-Path $root "nemotron-3.5-int8"
+New-Item -ItemType Directory -Force $nem | Out-Null
+$nemBase = "https://huggingface.co/laniakita/nemotron-3.5-asr-streaming-0.6b-ONNX/resolve/main"
+$pairs = @(
+    @("config.json", "config.json"),
+    @("decoder_joint.int8.onnx", "decoder_joint.onnx"),
+    @("encoder.int8.onnx", "encoder.onnx"),
+    @("encoder.int8.onnx.data", "encoder.onnx.data"),
+    @("tokenizer.model", "tokenizer.model")
+)
+foreach ($pair in $pairs) {
+    $dst = Join-Path $nem $pair[1]
+    if (-not (Test-Path $dst)) {
+        & curl.exe -fL --retry 3 -o $dst "$nemBase/$($pair[0])"
+        if ($LASTEXITCODE -ne 0) { throw "nemotron download failed: $($pair[0])" }
+    }
+}
+
 Write-Output "models ready in $root"

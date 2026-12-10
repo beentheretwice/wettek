@@ -12,20 +12,30 @@ banner "setup complete — everything is ready" / "configuration terminée —
 tout est prêt". `Re-check` re-probes; `Later` dismisses until next launch.
 
 ## What is checked / installed (official sources, exact versions only)
-- **Python 3.12.9**: detected on PATH (Microsoft Store stub never counts) or
-  in `%LOCALAPPDATA%\Programs\Python\Python3*`; installed via
-  `winget install Python.Python.3.12 --version 3.12.9 --scope user`
-  (winget verifies the python.org installer hash). No winget → amber note +
-  `python.org` button + Re-check.
-- **faster-whisper 1.2.1 + av 18.1.1** (PyPI, pinned in requirements.txt,
-  embedded via include_str): `pip install`, with `ensurepip` recovery when
-  pip itself is broken; then the whisper `small` weights are pre-fetched so
-  the first transcription does not stall.
-- **Speaker models** (~600 MB): pyannote segmentation (k2-fsa release
-  tar.bz2), 3dspeaker embedding (k2-fsa release), onnxruntime 1.31.1
-  (nuget.org) — `.part` + rename, extraction via System32 tar into a created
-  dir; target = existing models dir or `tools/models` next to the exe.
-  `find_models_dir` requires all three files including onnxruntime.dll.
+- **Live speech model (Nemotron 3.5 INT8, ~700 MB)**: probed via
+  `asr::models_present()`; downloaded from Hugging Face
+  `laniakita/nemotron-3.5-asr-streaming-0.6b-ONNX` (OpenMDW-1.1) into
+  `tools/models/nemotron-3.5-int8/` (`config.json`, `decoder_joint.int8.onnx`,
+  `encoder.int8.onnx`, `encoder.int8.onnx.data`, `tokenizer.model`, stored
+  under the standard names expected by `parakeet-rs`).
+- **Speaker diarization model (Nemotron-3 Sortformer INT8, ~110 MB)**:
+  probed at `tools/models/nemotron3_diar_v3.mm-int8.onnx`; downloaded from
+  Hugging Face `ooobo/nemotron-3-diarization-onnx-int8` (derived from NVIDIA
+  `nvidia/Nemotron-3-Diarization`, OpenMDW-1.1).
+- **ONNX Runtime 1.31.1** (nuget.org, ~55 MB): extracted from the official
+  nupkg into `tools/models/onnxruntime.dll`.
+- **Legacy fallback speaker models** (~35 MB): pyannote segmentation 3.0 +
+  3dspeaker CAM++ (k2-fsa releases) so the fallback diarizer works offline.
+- **Python 3.12.9 + faster-whisper 1.2.1 / av 18.1.1** (optional fallback):
+  only required when Settings → Transcription → engine is `faster-whisper`.
+  With the default Nemotron engine, missing Python does not block setup or
+  recording. When Whisper is selected, CPython 3.12.9 is installed via
+  `winget install Python.Python.3.12 --version 3.12.9 --scope user` (official
+  python.org manifest) and PyPI pins in `requirements.txt` via `pip` +
+  `ensurepip`, followed by the `small` weight prefetch.
+- Standalone installs place `transcribe.py`, `get-models.ps1`, and
+  `requirements.txt` in a real `%LOCALAPPDATA%\Programs\WettekNotes\tools`
+  folder (no dependency on a source checkout).
 
 ## Deterministic Selectors / Accessibility Labels
 - Window title: `First-run setup` / `Configuration initiale`

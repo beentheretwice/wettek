@@ -328,9 +328,9 @@ impl WettekApp {
             return;
         }
         let missing = setup.missing.clone();
-        let install_python = missing.contains(&crate::setup::Missing::Python);
-        let pip = install_python || missing.contains(&crate::setup::Missing::FasterWhisper);
-        let models = missing.contains(&crate::setup::Missing::Models);
+        let needs_whisper = self.settings.asr_engine == "whisper";
+        let install_python = needs_whisper && missing.contains(&crate::setup::Missing::Python);
+        let pip = install_python || (needs_whisper && missing.contains(&crate::setup::Missing::FasterWhisper));
         if install_python && !setup.winget {
             return;
         }
@@ -338,7 +338,10 @@ impl WettekApp {
             python_bin: setup.python_bin.clone(),
             install_python,
             pip,
-            models,
+            runtime: missing.contains(&crate::setup::Missing::Runtime),
+            legacy_models: missing.contains(&crate::setup::Missing::Models),
+            native_asr: missing.contains(&crate::setup::Missing::NativeAsr),
+            sortformer: missing.contains(&crate::setup::Missing::Sortformer),
         };
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || crate::setup::run_setup(plan, tx));
@@ -572,11 +575,16 @@ impl WettekApp {
                     let key = match m {
                         Missing::Python => T::SetupMissingPython,
                         Missing::FasterWhisper => T::SetupMissingPip,
+                        Missing::Runtime => T::SetupMissingRuntime,
                         Missing::Models => T::SetupMissingModels,
+                        Missing::NativeAsr => T::SetupMissingNativeAsr,
+                        Missing::Sortformer => T::SetupMissingSortformer,
                     };
                     ui.label(format!("• {}", crate::i18n::tr(lang, key)));
                 }
-                let python_blocked = setup.missing.contains(&Missing::Python) && !setup.winget;
+                let python_blocked = self.settings.asr_engine == "whisper"
+                    && setup.missing.contains(&Missing::Python)
+                    && !setup.winget;
                 if python_blocked {
                     ui.label(
                         RichText::new(crate::i18n::tr(lang, T::SetupPythonManual)).color(theme::cur().amber),
@@ -2276,7 +2284,8 @@ fn spawn_setup_probe() -> std::sync::mpsc::Receiver<(Option<String>, crate::setu
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let py = crate::setup::find_python();
-        let probes = crate::setup::probe_with(py.as_deref());
+        let needs_whisper = crate::settings::Settings::load().asr_engine == "whisper";
+        let probes = crate::setup::probe_with(py.as_deref(), needs_whisper);
         let _ = tx.send((py, probes));
     });
     rx
@@ -2333,6 +2342,10 @@ fn setup_msg_text(lang: crate::i18n::Lang, msg: &crate::setup::SetupMsg) -> Stri
         M::SegModel => crate::i18n::tr(lang, T::SetupMsgSeg).to_string(),
         M::EmbModel => crate::i18n::tr(lang, T::SetupMsgEmb).to_string(),
         M::OrtRuntime => crate::i18n::tr(lang, T::SetupMsgOrt).to_string(),
+        M::NativeAsrModel { name } => {
+            format!("{} ({name})", crate::i18n::tr(lang, T::SetupMsgNativeAsr))
+        }
+        M::SortformerModel => crate::i18n::tr(lang, T::SetupMsgSortformer).to_string(),
         M::WingetInstall => crate::i18n::tr(lang, T::SetupMsgWinget).to_string(),
         M::Retry { name, attempt } => {
             format!("{} ({name}, {attempt})", crate::i18n::tr(lang, T::SetupMsgRetry))

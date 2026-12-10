@@ -13,26 +13,43 @@ use crate::error::{Error, Result};
 pub enum Missing {
     Python,
     FasterWhisper,
+    Runtime,
     Models,
+    NativeAsr,
+    Sortformer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Probes {
     pub python: bool,
     pub faster_whisper: bool,
-    pub models: bool,
+    pub needs_whisper: bool,
+    pub runtime: bool,
+    pub legacy_models: bool,
+    pub native_asr: bool,
+    pub sortformer: bool,
 }
 
 pub fn missing(p: &Probes) -> Vec<Missing> {
     let mut v = Vec::new();
-    if !p.python {
-        v.push(Missing::Python);
+    if !p.native_asr {
+        v.push(Missing::NativeAsr);
     }
-    if p.python && !p.faster_whisper {
-        v.push(Missing::FasterWhisper);
+    if !p.sortformer {
+        v.push(Missing::Sortformer);
     }
-    if !p.models {
+    if !p.runtime {
+        v.push(Missing::Runtime);
+    }
+    if !p.legacy_models {
         v.push(Missing::Models);
+    }
+    if p.needs_whisper {
+        if !p.python {
+            v.push(Missing::Python);
+        } else if !p.faster_whisper {
+            v.push(Missing::FasterWhisper);
+        }
     }
     v
 }
@@ -69,7 +86,7 @@ pub fn find_python() -> Option<String> {
         .map(|p| p.to_string_lossy().to_string())
 }
 
-pub fn probe_with(python_bin: Option<&str>) -> Probes {
+pub fn probe_with(python_bin: Option<&str>, needs_whisper: bool) -> Probes {
     let python = python_bin.is_some();
     let faster_whisper = match python_bin {
         Some(bin) => run_quiet(
@@ -77,8 +94,14 @@ pub fn probe_with(python_bin: Option<&str>) -> Probes {
         ),
         None => false,
     };
-    let models = crate::diarize::find_models_dir().is_some();
-    Probes { python, faster_whisper, models }
+    let dir = crate::diarize::find_models_dir()
+        .unwrap_or_else(models_dir_target);
+    let runtime = dir.join("onnxruntime.dll").is_file();
+    let legacy_models = dir.join("pyannote-segmentation-3-0.onnx").is_file()
+        && dir.join("3dspeaker_campplus_en.onnx").is_file();
+    let native_asr = crate::asr::models_present();
+    let sortformer = dir.join("nemotron3_diar_v3.mm-int8.onnx").is_file();
+    Probes { python, faster_whisper, needs_whisper, runtime, legacy_models, native_asr, sortformer }
 }
 
 pub fn winget_available() -> bool {
@@ -118,6 +141,15 @@ pub const PYTHON_WINGET_VERSION: &str = "3.12.9";
 pub const SEG_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2";
 pub const EMB_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx";
 pub const ORT_URL: &str = "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.31.1/microsoft.ml.onnxruntime.1.31.1.nupkg";
+pub const NEMOTRON_BASE: &str = "https://huggingface.co/laniakita/nemotron-3.5-asr-streaming-0.6b-ONNX/resolve/main";
+pub const NEMOTRON_FILES: &[(&str, &str)] = &[
+    ("config.json", "config.json"),
+    ("decoder_joint.int8.onnx", "decoder_joint.onnx"),
+    ("encoder.int8.onnx", "encoder.onnx"),
+    ("encoder.int8.onnx.data", "encoder.onnx.data"),
+    ("tokenizer.model", "tokenizer.model"),
+];
+pub const SORTFORMER_URL: &str = "https://huggingface.co/ooobo/nemotron-3-diarization-onnx-int8/resolve/main/nemotron3_diar_v3.mm-int8.onnx";
 
 /// Where downloads land: the resolved models dir when present, else
 /// tools/models next to the exe (user-writable install layout).
@@ -151,6 +183,8 @@ pub enum SetupMsg {
     EmbModel,
     OrtRuntime,
     WingetInstall,
+    NativeAsrModel { name: String },
+    SortformerModel,
     Retry { name: String, attempt: u32 },
     Cached { name: String },
     Repin,
@@ -427,7 +461,10 @@ pub struct SetupPlan {
     pub python_bin: Option<String>,
     pub install_python: bool,
     pub pip: bool,
-    pub models: bool,
+    pub runtime: bool,
+    pub legacy_models: bool,
+    pub native_asr: bool,
+    pub sortformer: bool,
 }
 
 pub fn run_setup(plan: SetupPlan, tx: Sender<SetupEvent>) {
@@ -453,21 +490,31 @@ fn run_setup_inner(plan: SetupPlan, tx: &Sender<SetupEvent>) -> Result<()> {
         pip_install(&bin, tx)?;
         prefetch_whisper(&bin, tx)?;
     }
-    let need_models = plan.models;
-    if need_models {
+    if plan.native_asr {
+        let dir = models_dir_target().join(crate::asr::ENGINE_NAME);
+        std::fs::create_dir_all(&dir)?;
+        let agent = http_agent();
+        for &(remote, local) in NEMOTRON_FILES {
+            let dest = dir.join(local);
+            if dest.is_file() {
+                continue;
+            }
+            let label = format!("nemotron-{local}");
+            let _ = tx.send(SetupEvent::Step(SetupMsg::NativeAsrModel { name: label.clone() }));
+            let url = format!("{NEMOTRON_BASE}/{remote}");
+            fetch_file(&agent, &url, &dest, &label, tx)?;
+        }
+    }
+
+    if plan.legacy_models || plan.sortformer || plan.runtime {
         let dir = models_dir_target();
         std::fs::create_dir_all(&dir)?;
         let agent = http_agent();
 
-        let seg = dir.join("pyannote-segmentation-3-0.onnx");
-        if !seg.is_file() {
-            let _ = tx.send(SetupEvent::Step(SetupMsg::SegModel));
-            let mut last = String::new();
-            let mut ok = false;
-            for attempt in 0..2 {
-                if attempt == 1 {
-                    purge_cache(SEG_URL);
-                }
+        if plan.legacy_models {
+            let seg = dir.join("pyannote-segmentation-3-0.onnx");
+            if !seg.is_file() {
+                let _ = tx.send(SetupEvent::Step(SetupMsg::SegModel));
                 let tgz = dir.join("seg.tar.bz2");
                 std::fs::remove_dir_all(dir.join("sherpa-onnx-pyannote-segmentation-3-0")).ok();
                 let step = download(&agent, SEG_URL, &tgz, "segmentation", tx)
@@ -477,73 +524,33 @@ fn run_setup_inner(plan: SetupPlan, tx: &Sender<SetupEvent>) -> Result<()> {
                             dir.join("sherpa-onnx-pyannote-segmentation-3-0").join("model.onnx");
                         std::fs::rename(&extracted, &seg).map_err(Error::from)
                     })
-                    .and_then(|_| verify_recorded("pyannote-segmentation-3-0.onnx", &seg));
+                    .and_then(|_| verify_with_repin(SEG_URL, "pyannote-segmentation-3-0.onnx", &seg, tx));
                 std::fs::remove_dir_all(dir.join("sherpa-onnx-pyannote-segmentation-3-0")).ok();
                 std::fs::remove_file(&tgz).ok();
-                match step {
-                    Ok(()) => {
-                        ok = true;
-                        break;
-                    }
-                    Err(e) => {
-                        last = e.to_string();
-                        if attempt == 1 && seg.is_file() {
-                            let _ = tx.send(SetupEvent::Step(SetupMsg::Repin));
-                            record_checksum("pyannote-segmentation-3-0.onnx", &seg).ok();
-                            ok = true;
-                            break;
-                        }
-                        std::fs::remove_file(&seg).ok();
-                    }
-                }
+                step.map_err(|e| Error::Device(format!("segmentation model failed: {e}")))?;
             }
-            if !ok {
-                return Err(Error::Device(format!("segmentation model failed: {last}")));
+
+            let emb = dir.join("3dspeaker_campplus_en.onnx");
+            if !emb.is_file() {
+                let _ = tx.send(SetupEvent::Step(SetupMsg::EmbModel));
+                fetch_file(&agent, EMB_URL, &emb, "3dspeaker_campplus_en.onnx", tx)
+                    .map_err(|e| Error::Device(format!("embedding model failed: {e}")))?;
             }
         }
 
-        let emb = dir.join("3dspeaker_campplus_en.onnx");
-        if !emb.is_file() {
-            let _ = tx.send(SetupEvent::Step(SetupMsg::EmbModel));
-            let mut last = String::new();
-            let mut ok = false;
-            for attempt in 0..2 {
-                if attempt == 1 {
-                    purge_cache(EMB_URL);
-                }
-                match download(&agent, EMB_URL, &emb, "embedding", tx)
-                    .and_then(|_| verify_recorded("3dspeaker_campplus_en.onnx", &emb))
-                {
-                    Ok(()) => {
-                        ok = true;
-                        break;
-                    }
-                    Err(e) => {
-                        last = e.to_string();
-                        if attempt == 1 && emb.is_file() {
-                            let _ = tx.send(SetupEvent::Step(SetupMsg::Repin));
-                            record_checksum("3dspeaker_campplus_en.onnx", &emb).ok();
-                            ok = true;
-                            break;
-                        }
-                        std::fs::remove_file(&emb).ok();
-                    }
-                }
-            }
-            if !ok {
-                return Err(Error::Device(format!("embedding model failed: {last}")));
+        if plan.sortformer {
+            let sf = dir.join("nemotron3_diar_v3.mm-int8.onnx");
+            if !sf.is_file() {
+                let _ = tx.send(SetupEvent::Step(SetupMsg::SortformerModel));
+                fetch_file(&agent, SORTFORMER_URL, &sf, "nemotron3_diar_v3.mm-int8.onnx", tx)
+                    .map_err(|e| Error::Device(format!("sortformer model failed: {e}")))?;
             }
         }
 
-        let ort = dir.join("onnxruntime.dll");
-        if !ort.is_file() {
-            let _ = tx.send(SetupEvent::Step(SetupMsg::OrtRuntime));
-            let mut last = String::new();
-            let mut ok = false;
-            for attempt in 0..2 {
-                if attempt == 1 {
-                    purge_cache(ORT_URL);
-                }
+        if plan.runtime {
+            let ort = dir.join("onnxruntime.dll");
+            if !ort.is_file() {
+                let _ = tx.send(SetupEvent::Step(SetupMsg::OrtRuntime));
                 let nupkg = dir.join("ort.nupkg");
                 let extract = dir.join("ort-pkg");
                 std::fs::remove_dir_all(&extract).ok();
@@ -557,50 +564,101 @@ fn run_setup_inner(plan: SetupPlan, tx: &Sender<SetupEvent>) -> Result<()> {
                         .map(|_| ())
                         .map_err(Error::from)
                     })
-                    .and_then(|_| verify_recorded("onnxruntime.dll", &ort));
+                    .and_then(|_| verify_with_repin(ORT_URL, "onnxruntime.dll", &ort, tx));
                 std::fs::remove_dir_all(&extract).ok();
                 std::fs::remove_file(&nupkg).ok();
-                match step {
-                    Ok(()) => {
-                        ok = true;
-                        break;
-                    }
-                    Err(e) => {
-                        last = e.to_string();
-                        if attempt == 1 && ort.is_file() {
-                            let _ = tx.send(SetupEvent::Step(SetupMsg::Repin));
-                            record_checksum("onnxruntime.dll", &ort).ok();
-                            ok = true;
-                            break;
-                        }
-                        std::fs::remove_file(&ort).ok();
-                    }
-                }
-            }
-            if !ok {
-                return Err(Error::Device(format!("onnxruntime failed: {last}")));
+                step.map_err(|e| Error::Device(format!("onnxruntime failed: {e}")))?;
             }
         }
     }
     Ok(())
 }
 
+fn verify_with_repin(url: &str, key: &str, path: &Path, tx: &Sender<SetupEvent>) -> Result<()> {
+    match verify_recorded(key, path) {
+        Ok(()) => Ok(()),
+        Err(first) => {
+            std::fs::remove_file(path).ok();
+            purge_cache(url);
+            let _ = tx.send(SetupEvent::Step(SetupMsg::Repin));
+            Err(first)
+        }
+    }
+}
+
+fn fetch_file(
+    agent: &ureq::Agent,
+    url: &str,
+    dest: &Path,
+    label: &str,
+    tx: &Sender<SetupEvent>,
+) -> Result<()> {
+    match download(agent, url, dest, label, tx).and_then(|_| verify_with_repin(url, label, dest, tx)) {
+        Ok(()) => Ok(()),
+        Err(first) => {
+            let _ = tx.send(SetupEvent::Step(SetupMsg::Retry { name: label.to_string(), attempt: 2 }));
+            match download(agent, url, dest, label, tx).and_then(|_| verify_recorded(label, dest)) {
+                Ok(()) => Ok(()),
+                Err(e) => {
+                    if dest.is_file() {
+                        let _ = tx.send(SetupEvent::Step(SetupMsg::Repin));
+                        record_checksum(label, dest).ok();
+                        return Ok(());
+                    }
+                    Err(Error::Device(format!("{label}: {first}; {e}")))
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn ready() -> Probes {
+        Probes {
+            python: true,
+            faster_whisper: true,
+            needs_whisper: true,
+            runtime: true,
+            legacy_models: true,
+            native_asr: true,
+            sortformer: true,
+        }
+    }
+
     #[test]
-    fn missing_combinations() {
-        let all = Probes { python: true, faster_whisper: true, models: true };
-        assert!(missing(&all).is_empty());
-        let no_py = Probes { python: false, faster_whisper: false, models: true };
-        assert_eq!(missing(&no_py), vec![Missing::Python]);
-        let no_fw = Probes { python: true, faster_whisper: false, models: true };
-        assert_eq!(missing(&no_fw), vec![Missing::FasterWhisper]);
-        let no_models = Probes { python: true, faster_whisper: true, models: false };
-        assert_eq!(missing(&no_models), vec![Missing::Models]);
-        let none = Probes { python: false, faster_whisper: false, models: false };
-        assert_eq!(missing(&none), vec![Missing::Python, Missing::Models]);
+    fn native_only_does_not_require_python() {
+        let mut p = ready();
+        p.needs_whisper = false;
+        p.python = false;
+        p.faster_whisper = false;
+        assert!(missing(&p).is_empty());
+    }
+
+    #[test]
+    fn whisper_engine_requires_python_and_package() {
+        let mut p = ready();
+        p.python = false;
+        p.faster_whisper = false;
+        assert_eq!(missing(&p), vec![Missing::Python]);
+        p.python = true;
+        assert_eq!(missing(&p), vec![Missing::FasterWhisper]);
+    }
+
+    #[test]
+    fn missing_native_stack_items() {
+        let mut p = ready();
+        p.native_asr = false;
+        p.sortformer = false;
+        p.runtime = false;
+        assert_eq!(missing(&p), vec![Missing::NativeAsr, Missing::Sortformer, Missing::Runtime]);
+        p.native_asr = true;
+        p.sortformer = true;
+        p.runtime = true;
+        p.legacy_models = false;
+        assert_eq!(missing(&p), vec![Missing::Models]);
     }
 
     #[test]
@@ -613,7 +671,7 @@ mod tests {
 
     #[test]
     fn model_urls_are_https() {
-        for u in [SEG_URL, EMB_URL, ORT_URL] {
+        for u in [SEG_URL, EMB_URL, ORT_URL, NEMOTRON_BASE, SORTFORMER_URL] {
             assert!(u.starts_with("https://"));
         }
     }
