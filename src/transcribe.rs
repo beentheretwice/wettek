@@ -41,6 +41,7 @@ pub struct TranscribeOptions {
     pub user_name: Option<(String, String)>,
     /// Python interpreter to run the worker with; empty/None = "python".
     pub python: Option<String>,
+    pub asr_engine: String,
 }
 
 impl Default for TranscribeOptions {
@@ -55,6 +56,7 @@ impl Default for TranscribeOptions {
                     vocab_text: None,
             user_name: None,
             python: None,
+            asr_engine: "nemotron".into(),
         }
     }
 }
@@ -352,7 +354,16 @@ pub fn transcribe_session(
     let meta: SessionMeta = serde_json::from_str(&meta_raw)
         .map_err(|e| Error::Device(format!("corrupt meta.json: {e}")))?;
 
-    let script = find_worker_script()?;
+    let use_nemotron = opts.asr_engine == "nemotron" && crate::asr::models_present();
+    if opts.asr_engine == "nemotron" && !use_nemotron {
+        log("nemotron models missing — falling back to faster-whisper".to_string());
+    }
+    let nemotron_handle = if use_nemotron {
+        Some(crate::asr::load_handle()?)
+    } else {
+        None
+    };
+    let script = if use_nemotron { None } else { Some(find_worker_script()?) };
     let python = opts
         .python
         .clone()
@@ -379,11 +390,38 @@ pub fn transcribe_session(
             opts.model
         ));
         let partial = dir.join(format!("{}.partial.jsonl", kind.label()));
-        let result = run_asr(&python, &script, &audio, &out, &partial, opts, log);
-        fs::remove_file(&partial).ok();
-        result?;
-        let json = fs::read_to_string(&out)?;
-        parsed.insert(*kind, transcript::parse_track_json(&json)?);
+        if let Some(handle) = &nemotron_handle {
+            let bias = match opts.vocab_text.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+                Some(custom) => Some(custom.to_string()),
+                None => find_vocab()
+                    .and_then(|p| fs::read_to_string(p).ok())
+                    .and_then(|v| merge_vocab_text(Some(&v), "", "")),
+            };
+            let bias = match (bias, &opts.user_name) {
+                (Some(b), Some((name, pron))) => merge_vocab_text(Some(&b), name, pron),
+                (b, Some((name, pron))) => merge_vocab_text(None, name, pron),
+                (b, None) => b,
+            };
+            let tt = crate::asr::transcribe_track(
+                handle,
+                &decode_to_16k(&audio, &work)?,
+                opts.language.as_deref(),
+                bias.as_deref(),
+                opts.cancel.clone(),
+                |secs| opts.emit(dir, TranscribeProgress::AsrProgress { secs }),
+            )?;
+            if opts.is_cancelled() {
+                return Err(Error::Device("cancelled".into()));
+            }
+            parsed.insert(*kind, tt);
+        } else {
+            let script = script.as_ref().expect("whisper script checked above");
+            let result = run_asr(&python, script, &audio, &out, &partial, opts, log);
+            fs::remove_file(&partial).ok();
+            result?;
+            let json = fs::read_to_string(&out)?;
+            parsed.insert(*kind, transcript::parse_track_json(&json)?);
+        }
     }
     if parsed.is_empty() {
         return Err(Error::Device("no audio tracks to transcribe".into()));

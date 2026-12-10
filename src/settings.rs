@@ -49,6 +49,9 @@ pub struct Settings {
     /// Python interpreter used for transcription; empty = auto-detect.
     #[serde(default)]
     pub python_path: String,
+    /// Offline ASR engine: "nemotron" (native Rust) | "whisper" (faster-whisper).
+    #[serde(default = "default_asr_engine")]
+    pub asr_engine: String,
     /// "dark" | "white" | "default".
     #[serde(default = "default_theme")]
     pub theme: String,
@@ -86,6 +89,10 @@ fn default_language() -> String {
     "auto".into()
 }
 
+fn default_asr_engine() -> String {
+    "nemotron".into()
+}
+
 fn default_max_transcript_chars() -> usize {
     120_000
 }
@@ -108,6 +115,7 @@ impl Default for Settings {
             summary_language: String::new(),
             llm_api_format: default_api_format(),
             python_path: String::new(),
+            asr_engine: default_asr_engine(),
             auto_stop_silence: true,
             silence_minutes: 5,
         }
@@ -208,6 +216,15 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{"llm_model":"other"}"#).unwrap();
         assert_eq!(s.llm_model, "other");
         assert_eq!(s.llm_base_url, "https://api.kimi.com/coding/v1");
+    }
+
+    #[test]
+    fn asr_engine_defaults_to_nemotron() {
+        assert_eq!(Settings::default().asr_engine, "nemotron");
+        let legacy: Settings = serde_json::from_str(r#"{"language":"fr"}"#).unwrap();
+        assert_eq!(legacy.asr_engine, "nemotron");
+        let whisper: Settings = serde_json::from_str(r#"{"asr_engine":"whisper"}"#).unwrap();
+        assert_eq!(whisper.asr_engine, "whisper");
     }
 
     #[test]

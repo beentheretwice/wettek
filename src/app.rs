@@ -851,6 +851,7 @@ impl WettekApp {
             let p = self.settings.python_path.trim().to_string();
             if p.is_empty() { None } else { Some(p) }
         };
+        let asr_engine = self.settings.asr_engine.clone();
         std::thread::spawn(move || {
             let opts = crate::transcribe::TranscribeOptions {
                 cancel: Some(cancel),
@@ -859,6 +860,7 @@ impl WettekApp {
                 vocab_text: vocab_override,
                 user_name,
                 python,
+                asr_engine,
                 ..Default::default()
             };
             let mut log = |_line: String| {};

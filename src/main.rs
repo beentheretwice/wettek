@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+pub mod asr;
 pub mod bench;
 mod citations;
 mod audio;
@@ -61,11 +62,14 @@ fn main() -> eframe::Result<()> {
             eprintln!("usage: WettekNotes --transcribe <session-dir> [--model NAME] [--language CODE] [--no-diarize]");
             std::process::exit(2);
         };
-        let opts = transcribe::TranscribeOptions {
+        let mut opts = transcribe::TranscribeOptions {
             model: arg_value(&args, "--model").unwrap_or_else(|| "small".into()),
             language: arg_value(&args, "--language"),
             ..Default::default()
         };
+        opts.asr_engine = arg_value(&args, "--asr-engine").unwrap_or_else(|| {
+            settings::Settings::load().asr_engine
+        });
         let mut log = |l: String| eprintln!("[transcribe] {l}");
         let diarize_enabled = !args.iter().any(|a| a == "--no-diarize");
         return match transcribe::transcribe_session_auto(std::path::Path::new(dir), &opts, diarize_enabled, &mut log) {
