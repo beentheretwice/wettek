@@ -145,7 +145,7 @@ impl WettekApp {
         if settings.asr_engine == "nemotron" && crate::asr::models_present() {
             let slot = prewarmed_asr.clone();
             std::thread::spawn(move || {
-                if let Ok(handle) = crate::asr::load_handle() {
+                if let Ok(handle) = crate::asr::load_live_handle() {
                     match slot.lock() {
                         Ok(mut g) => *g = Some(handle),
                         Err(e) => *e.into_inner() = Some(handle),
@@ -357,7 +357,7 @@ impl WettekApp {
         }
         let slot = self.prewarmed_asr.clone();
         std::thread::spawn(move || {
-            if let Ok(handle) = crate::asr::load_handle() {
+            if let Ok(handle) = crate::asr::load_live_handle() {
                 match slot.lock() {
                     Ok(mut g) => *g = Some(handle),
                     Err(e) => *e.into_inner() = Some(handle),
@@ -380,6 +380,19 @@ impl WettekApp {
         if stale {
             let mut items: Vec<(String, String, f64)> = Vec::new();
             for (file, speaker) in [("mic.partial.jsonl", "Me"), ("system.partial.jsonl", "Them")] {
+                let spans_file = file.replace(".partial.jsonl", ".spans.partial.jsonl");
+                let active_speaker = std::fs::read_to_string(data.dir.join(&spans_file))
+                    .ok()
+                    .and_then(|c| {
+                        let mut last = None;
+                        for line in c.lines() {
+                            let v: serde_json::Value = serde_json::from_str(line).ok()?;
+                            let s = v.get("speaker")?.as_u64()? as u32;
+                            last = Some(s);
+                        }
+                        last.map(|s| format!("Speaker {}", s + 1))
+                    });
+                let speaker = active_speaker.as_deref().unwrap_or(speaker);
                 if let Ok(content) = std::fs::read_to_string(data.dir.join(file)) {
                     for line in content.lines() {
                         if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {

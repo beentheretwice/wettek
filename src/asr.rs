@@ -35,12 +35,20 @@ pub fn models_present() -> bool {
 }
 
 pub fn load_handle() -> Result<NemotronHandle> {
+    load_handle_with_threads(4)
+}
+
+pub fn load_live_handle() -> Result<NemotronHandle> {
+    load_handle_with_threads(2)
+}
+
+fn load_handle_with_threads(threads: usize) -> Result<NemotronHandle> {
     let dir = models_dir().ok_or_else(|| Error::Device("nemotron models missing".into()))?;
     let env = crate::diarize::onnx_env()?.clone();
     let config = ExecutionConfig::new()
         .with_environment(env)
         .with_execution_provider(ExecutionProvider::Cpu)
-        .with_intra_threads(4);
+        .with_intra_threads(threads);
     NemotronHandle::from_pretrained(&dir, Some(config))
         .map_err(|e| Error::Device(format!("load nemotron: {e}")))
 }
@@ -197,6 +205,8 @@ pub struct LiveAsr {
     nemotron: Nemotron,
     resampler: Resampler3To1,
     buf_16k: Vec<f32>,
+    diarizer: Option<parakeet_rs::sortformer::Sortformer>,
+    pub spans: Vec<(f64, f64, u32)>,
 }
 
 impl LiveAsr {
@@ -212,10 +222,28 @@ impl LiveAsr {
                 nemotron.set_hotwords(&refs, 1.5);
             }
         }
+        let diarizer = crate::diarize::find_models_dir()
+            .map(|d| d.join("nemotron3_diar_v3.mm-int8.onnx"))
+            .filter(|p| p.is_file())
+            .and_then(|path| {
+                let env = crate::diarize::onnx_env().ok()?.clone();
+                let cfg = ExecutionConfig::new()
+                    .with_environment(env)
+                    .with_execution_provider(ExecutionProvider::Cpu)
+                    .with_intra_threads(1);
+                parakeet_rs::sortformer::Sortformer::with_config(
+                    &path,
+                    Some(cfg),
+                    parakeet_rs::sortformer::DiarizationConfig::default(),
+                )
+                .ok()
+            });
         Ok(Self {
             nemotron,
             resampler: Resampler3To1::default(),
             buf_16k: Vec::new(),
+            diarizer,
+            spans: Vec::new(),
         })
     }
 
@@ -233,12 +261,23 @@ impl LiveAsr {
             self.nemotron
                 .transcribe_chunk(&frame)
                 .map_err(|e| Error::Device(format!("nemotron live chunk: {e}")))?;
+            if let Some(sf) = &mut self.diarizer
+                && let Ok(segs) = sf.feed(&frame)
+            {
+                for seg in segs {
+                    self.spans.push((
+                        seg.start as f64 / 16_000.0,
+                        seg.end as f64 / 16_000.0,
+                        seg.speaker_id as u32,
+                    ));
+                }
+            }
             changed = true;
         }
         Ok(changed.then(|| self.nemotron.get_transcript()))
     }
 
-    pub fn finish(mut self) -> Result<String> {
+    pub fn finish(mut self) -> Result<(String, Vec<(f64, f64, u32)>)> {
         let mut tail = self.resampler.finish();
         self.buf_16k.append(&mut tail);
         if !self.buf_16k.is_empty() {
@@ -247,8 +286,30 @@ impl LiveAsr {
             self.nemotron
                 .transcribe_chunk(&self.buf_16k)
                 .map_err(|e| Error::Device(format!("nemotron live tail: {e}")))?;
+            if let Some(sf) = &mut self.diarizer
+                && let Ok(segs) = sf.feed(&self.buf_16k)
+            {
+                for seg in segs {
+                    self.spans.push((
+                        seg.start as f64 / 16_000.0,
+                        seg.end as f64 / 16_000.0,
+                        seg.speaker_id as u32,
+                    ));
+                }
+            }
         }
-        Ok(self.nemotron.get_transcript())
+        if let Some(sf) = &mut self.diarizer
+            && let Ok(segs) = sf.flush()
+        {
+            for seg in segs {
+                self.spans.push((
+                    seg.start as f64 / 16_000.0,
+                    seg.end as f64 / 16_000.0,
+                    seg.speaker_id as u32,
+                ));
+            }
+        }
+        Ok((self.nemotron.get_transcript(), self.spans))
     }
 }
 
@@ -275,12 +336,18 @@ pub fn run_live_worker(
             return;
         }
     };
+    let spans_file = partial_file.replace(".partial.jsonl", ".spans.partial.jsonl");
+    let mut last_span_len = 0usize;
     loop {
         match rx.recv_timeout(Duration::from_millis(500)) {
             Ok(chunk) => match asr.push_48k(&chunk) {
                 Ok(Some(text)) => {
                     if let Err(e) = write_partial(dir, partial_file, &text) {
                         log(format!("live partial write: {e}"));
+                    }
+                    if asr.spans.len() > last_span_len {
+                        last_span_len = asr.spans.len();
+                        let _ = write_spans_partial(dir, &spans_file, &asr.spans);
                     }
                 }
                 Ok(None) => {}
@@ -294,11 +361,22 @@ pub fn run_live_worker(
         }
     }
     match asr.finish() {
-        Ok(text) => {
+        Ok((text, spans)) => {
             let _ = write_partial(dir, partial_file, &text);
+            let _ = write_spans_partial(dir, &spans_file, &spans);
         }
         Err(e) => log(format!("live asr finish: {e}")),
     }
+}
+
+fn write_spans_partial(dir: &Path, file: &str, spans: &[(f64, f64, u32)]) -> Result<()> {
+    let mut out = String::new();
+    for &(start, end, speaker) in spans {
+        out.push_str(&format!("{{\"start\":{start:.3},\"end\":{end:.3},\"speaker\":{speaker}}}
+"));
+    }
+    std::fs::write(dir.join(file), out)?;
+    Ok(())
 }
 
 #[cfg(test)]

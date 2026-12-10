@@ -41,6 +41,8 @@ the no-transcript hint
 - ControlType `Edit` (no UIA name; hint "find in transcript") — sole TextEdit in the detail view
 - Context menu items: `Copy line`, `Copy with time and speaker`, `Copy summary`
 
+During recording with the Nemotron engine, live chat bubbles update every ~900 ms from mic/system.partial.jsonl; when the Sortformer model is present, each track bubble shows the current active speaker (Speaker 1, Speaker 2) from mic/system.spans.partial.jsonl, replaced by the authoritative word-attributed offline pass at stop.
+
 ## What Proves It Works
 Title + transcript lines render (merged turns); `copy transcript` shows a
 green `copied` hint; context menu copies `[mm:ss] Speaker: text` to clipboard.
