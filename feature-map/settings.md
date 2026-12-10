@@ -11,9 +11,12 @@ five sections ordered by day-to-day relevance, sticky Save button
   `Minutes of silence before stopping` (indented, only while the
   checkbox is on, range 1-30)
 - **Transcription**: `Transcription vocabulary` (multiline whisper bias)
-- **Summaries**: `API format` combo, `Base URL`, `Model`, `API key`
-  (masked), `Max transcript chars`, `Summary language`, `Extra summary
-  instructions`, checkbox `Automatic notes`
+- **Summaries (LLM)** (provider-neutral header): `API format` combo
+  (`OpenAI-compatible` / `Anthropic (Messages API)`); choosing Anthropic
+  switches the `Base URL` placeholder to `https://api.anthropic.com` and
+  shows the endpoint hint `<base>/v1/messages`, followed by `Model`,
+  `API key` (masked), `Max transcript chars`, `Summary language`,
+  `Extra summary instructions`, checkbox `Automatic notes`
 - **App**: `Theme` combo (System / Default pastel / Dark; applied live,
   System follows OS light/dark live via ThemeWatcher), `Language` combo
   (the only language switch — the "•••" menu has no language submenu)

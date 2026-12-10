@@ -2526,8 +2526,15 @@ impl eframe::App for WettekApp {
                                     egui::TextEdit::singleline(&mut self.settings.llm_base_url)
                                         .desired_width(f32::INFINITY)
                                         .margin(egui::Margin::symmetric(10, 12))
-                                        .hint_text("https://api.kimi.com/coding/v1"),
+                                        .hint_text(if self.settings.llm_api_format == "anthropic" {
+                                            "https://api.anthropic.com"
+                                        } else {
+                                            "https://api.kimi.com/coding/v1"
+                                        }),
                                 ));
+                                if self.settings.llm_api_format == "anthropic" {
+                                    ui.label(RichText::new(crate::i18n::tr(lang, crate::i18n::T::AnthropicUrlHint)).small().color(theme::cur().label_secondary));
+                                }
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::Model));
                                 input_scoped(ui, |ui| ui.add(
                                     egui::TextEdit::singleline(&mut self.settings.llm_model)
