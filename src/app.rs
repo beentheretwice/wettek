@@ -921,18 +921,14 @@ impl WettekApp {
             "record-panel",
             crate::i18n::tr(self.lang, crate::i18n::T::RecordingSection),
             crate::i18n::tr(self.lang, crate::i18n::T::TipCollapse),
-        );
-        if open {
-            ui.horizontal(|ui| {
-                if ui
-                    .add(egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::RefreshDevicesBtn)))
-                    .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::MenuRefreshDevices))
-                    .clicked()
-                {
+            |ui| {
+                if refresh_icon_button(ui, crate::i18n::tr(self.lang, crate::i18n::T::MenuRefreshDevices).to_string()) {
                     self.recorder.scan_devices_async();
                 }
-            });
-            egui::Grid::new("devices").num_columns(2).spacing([8.0, 8.0]).show(ui, |ui| {
+            },
+        );
+        if open {
+                        egui::Grid::new("devices").num_columns(2).spacing([8.0, 8.0]).show(ui, |ui| {
                 device_picker(ui, crate::i18n::tr(self.lang, crate::i18n::T::Microphone), &self.mics, &mut self.sel_mic, self.lang);
                 device_picker(ui, crate::i18n::tr(self.lang, crate::i18n::T::SystemAudio), &self.systems, &mut self.sel_sys, self.lang);
             });
@@ -2212,7 +2208,40 @@ fn setup_msg_text(lang: crate::i18n::Lang, msg: &crate::setup::SetupMsg) -> Stri
 
 /// Full-width collapsible section header: painter-drawn triangle (no font
 /// glyph) + label, whole row clickable, state persisted.
-fn collapse_header(ui: &mut egui::Ui, id: &str, label: &str, tip: &str) -> bool {
+fn refresh_icon_button(ui: &mut egui::Ui, tip: String) -> bool {
+    let h = ui.spacing().interact_size.y;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(h, h), egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let c = rect.center();
+        let r = h * 0.26;
+        let col = theme::cur().label_secondary;
+        let stroke = egui::Stroke::new(h * 0.07, col);
+        let a_top_end: f32 = 4.1;
+        let a_bot_end: f32 = 7.2;
+        let arc = |a0: f32, a1: f32| -> Vec<egui::Pos2> {
+            (0..=14)
+                .map(|i| {
+                    let a = a0 + (a1 - a0) * i as f32 / 14.0;
+                    c + egui::vec2(a.cos(), a.sin()) * r
+                })
+                .collect()
+        };
+        let arrow = |tip_at: egui::Pos2, angle: f32| {
+            let back = angle + std::f32::consts::PI;
+            let wing = h * 0.11;
+            let p1 = tip_at + egui::vec2((back - 0.55).cos(), (back - 0.55).sin()) * wing;
+            let p2 = tip_at + egui::vec2((back + 0.55).cos(), (back + 0.55).sin()) * wing;
+            ui.painter().add(egui::Shape::line(vec![p1, tip_at, p2], stroke));
+        };
+        ui.painter().add(egui::Shape::line(arc(2.5, a_top_end), stroke));
+        arrow(c + egui::vec2(a_top_end.cos(), a_top_end.sin()) * r, a_top_end + std::f32::consts::FRAC_PI_2);
+        ui.painter().add(egui::Shape::line(arc(5.6, a_bot_end), stroke));
+        arrow(c + egui::vec2(a_bot_end.cos(), a_bot_end.sin()) * r, a_bot_end + std::f32::consts::FRAC_PI_2);
+    }
+    response.on_hover_text(tip).clicked()
+}
+
+fn collapse_header(ui: &mut egui::Ui, id: &str, label: &str, tip: &str, trailing: impl FnOnce(&mut egui::Ui)) -> bool {
     let eid = egui::Id::new(id);
     let mut open = ui.ctx().data_mut(|d| d.get_persisted::<bool>(eid)).unwrap_or(true);
     let inner = ui.horizontal(|ui| {
@@ -2235,6 +2264,7 @@ fn collapse_header(ui: &mut egui::Ui, id: &str, label: &str, tip: &str) -> bool 
         };
         ui.painter().add(egui::Shape::convex_polygon(points, theme::cur().label_secondary, egui::Stroke::NONE));
         input_scoped(ui, |ui| ui.add(egui::Label::new(RichText::new(label).color(theme::cur().label).strong()).selectable(false)));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| trailing(ui));
     });
     let hovered = pointer_in_visible(ui, inner.response.rect);
     if hovered {
@@ -2360,22 +2390,6 @@ impl eframe::App for WettekApp {
                             self.show_settings = true;
                             ui.close();
                         }
-                        ui.menu_button(crate::i18n::tr(self.lang, crate::i18n::T::MenuLanguage), |ui| {
-                            menu_spacing(ui);
-                            let cur = self.settings.language.clone();
-                            for (code, label) in [
-                                ("auto", crate::i18n::tr(self.lang, crate::i18n::T::LangAuto)),
-                                ("en", "English"),
-                                ("fr", "Français"),
-                            ] {
-                                if ui.selectable_label(cur == code, label).clicked() {
-                                    self.settings.language = code.to_string();
-                                    let _ = self.settings.save();
-                                    self.lang = crate::i18n::resolve(&self.settings.language);
-                                    ui.close();
-                                }
-                            }
-                        });
                         ui.separator();
                         if ui
                             .add_enabled(
@@ -2443,19 +2457,39 @@ impl eframe::App for WettekApp {
                             .show(ui, |ui| {
                                 settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionYou));
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::UserNameLabel));
-                                ui.add(
+                                input_scoped(ui, |ui| ui.add(
                                     egui::TextEdit::singleline(&mut self.settings.user_name)
                                         .desired_width(f32::INFINITY)
                                         .margin(egui::Margin::symmetric(10, 12))
                                         .hint_text(crate::i18n::tr(lang, crate::i18n::T::NamePlaceholder)),
-                                );
-                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::UserPronLabel));
-                                input_scoped(ui, |ui| ui.add(
-                                    egui::TextEdit::singleline(&mut self.settings.user_name_pronunciation)
-                                        .desired_width(f32::INFINITY)
-                                        .margin(egui::Margin::symmetric(10, 12))
-                                        .hint_text(crate::i18n::tr(lang, crate::i18n::T::PronPlaceholder)),
                                 ));
+                                if !self.settings.user_name.trim().is_empty() {
+                                    ui.indent("pron-indent", |ui| {
+                                        field_label(ui, crate::i18n::tr(lang, crate::i18n::T::UserPronLabel));
+                                        input_scoped(ui, |ui| ui.add(
+                                            egui::TextEdit::singleline(&mut self.settings.user_name_pronunciation)
+                                                .desired_width(f32::INFINITY)
+                                                .margin(egui::Margin::symmetric(10, 12))
+                                                .hint_text(crate::i18n::tr(lang, crate::i18n::T::PronPlaceholder)),
+                                        ));
+                                    });
+                                }
+
+                                settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::RecordingSection));
+                                check_scoped(ui, |ui| ui.checkbox(
+                                    &mut self.settings.auto_stop_silence,
+                                    crate::i18n::tr(lang, crate::i18n::T::AutoStopLabel),
+                                ));
+                                if self.settings.auto_stop_silence {
+                                    ui.indent("silence-indent", |ui| {
+                                        field_label(ui, crate::i18n::tr(lang, crate::i18n::T::AutoStopMinutes));
+                                        input_scoped(ui, |ui| ui.add(
+                                            egui::DragValue::new(&mut self.settings.silence_minutes)
+                                                .range(1..=30)
+                                                .speed(0.2),
+                                        ));
+                                    });
+                                }
 
                                 settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionTranscription));
                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::VocabLabel));
@@ -2464,17 +2498,6 @@ impl eframe::App for WettekApp {
                                         .desired_rows(3)
                                         .desired_width(f32::INFINITY)
                                         .hint_text(crate::i18n::tr(lang, crate::i18n::T::VocabPlaceholder)),
-                                ));
-
-                                settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::RecordingSection));
-                                check_scoped(ui, |ui| ui.checkbox(
-                                    &mut self.settings.auto_stop_silence,
-                                    crate::i18n::tr(lang, crate::i18n::T::AutoStopLabel),
-                                ));
-                                input_scoped(ui, |ui| ui.add(
-                                    egui::DragValue::new(&mut self.settings.silence_minutes)
-                                        .range(1..=30)
-                                        .speed(0.2),
                                 ));
 
                                 settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
@@ -2572,7 +2595,7 @@ impl eframe::App for WettekApp {
                                         }
                                     });
                                 });
-                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::MenuLanguage));
+                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::LanguageLabel));
                                 let cur = self.settings.language.clone();
                                 let current_label = match cur.as_str() {
                                     "en" => "English",

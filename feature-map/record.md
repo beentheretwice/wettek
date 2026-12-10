@@ -13,10 +13,10 @@ The record card is collapsible ("Note taking"/"Prise de note" header row with
 a painter-drawn triangle, whole row clickable, state persisted; expanded by
 default; while recording the controls always render).
 
-Expanded panel rows: `Refresh devices` button (rescans mic/system device
-lists), `Microphone` combo, `Audio system` combo, `Start`. The refresh
-button lives inside the collapsible panel (above the device grid), not on
-its own row.
+The collapse header row carries a painter-drawn circular-arrows refresh
+icon button (right-aligned; tooltip "Refresh devices"/"Actualiser les
+périphériques") that rescans mic/system device lists. Expanded panel rows:
+`Microphone` combo, `Audio system` combo, `Start`.
 
 ## User Path
 Launch `WettekNotes` → List view → expand "Note taking" → "Start" →
