@@ -62,10 +62,22 @@ fn bench_embedding_models() {
         let short = model_file.split('_').take(3).collect::<Vec<_>>().join("_");
         let mut d = Diarizer::load_with_embedding(&models_dir, model_file).expect("load diarizer");
         let mut turn_embs: Vec<(usize, usize, Vec<f32>)> = Vec::new();
+        if short.contains("campplus_en") {
+            for thr in [0.50, 0.58, 0.64, 0.70] {
+                for (name, corpus, samples) in &loaded {
+                    let out = d.diarize_with_threshold(samples, thr, None, None, &mut |_| {}).expect("diarize");
+                    let hyps: Vec<(f64, f64, usize)> = out.spans.iter().map(|s| (s.start, s.end, s.speaker as usize)).collect();
+                    let refs: Vec<(f64, f64, usize)> = corpus.turns.iter().map(|t| (t.start, t.end, t.speaker)).collect();
+                    let der = compute_der(&refs, &hyps, corpora::DER_COLLAR_S);
+                    let nc = hyps.iter().map(|&(_, _, c)| c).collect::<std::collections::HashSet<_>>().len();
+                    println!("SWEEP thr={thr:.2} {name}: DER={:.3} clusters={nc}", der.der());
+                }
+            }
+        }
 
         for (ci, (name, corpus, samples)) in loaded.iter().enumerate() {
             let hyps: Vec<(f64, f64, usize)> = d
-                .diarize(samples, None, None, &mut |_| {})
+                .diarize(samples, None, None, &mut |l| eprintln!("LOG {short} {name}: {l}"))
                 .expect("diarize")
                 .spans
                 .into_iter()
@@ -111,6 +123,16 @@ fn bench_embedding_models() {
                 }
             }
         }
+        let same_sims: Vec<f64> = within.iter().filter(|&&(_, s)| s).map(|&(v, _)| v).collect();
+        let diff_sims: Vec<f64> = overall.iter().filter(|&&(_, s)| !s).map(|&(v, _)| v).collect();
+        let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
+        println!(
+            "embed {short} SIMS: same mean={:.3} min={:.3} | diff mean={:.3} max={:.3}",
+            mean(&same_sims),
+            same_sims.iter().copied().fold(1.0, f64::min),
+            mean(&diff_sims),
+            diff_sims.iter().copied().fold(-1.0, f64::max)
+        );
         println!(
             "embed {short} EER: within={:.4} cross_corpus={:.4} overall={:.4} (pairs={})",
             eer(&within),

@@ -291,7 +291,7 @@ mod tests {
 
     #[test]
     fn cannot_link_keeps_same_window_local_speakers_apart() {
-        let embs = vec![unit(&[1.0, 0.0, 0.0]), unit(&[0.99, 0.02, 0.02]), unit(&[0.98, 0.05, 0.0])];
+        let embs = vec![unit(&[1.0, 0.0, 0.0]), unit(&[0.80, 0.60, 0.0]), unit(&[0.78, 0.62, 0.0])];
         let keys = [
             ChunkKey { window: 0, local_bit: 0, mixed: false, short: false },
             ChunkKey { window: 0, local_bit: 1, mixed: false, short: false },

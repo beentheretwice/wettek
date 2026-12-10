@@ -73,8 +73,13 @@ pub fn models_present() -> bool {
     find_models_dir().is_some()
 }
 
+enum SegBackend {
+    Sortformer(Box<parakeet_rs::sortformer::Sortformer>),
+    Legacy(Session),
+}
+
 pub struct Diarizer {
-    seg: Session,
+    seg: SegBackend,
     emb: Session,
 }
 
@@ -85,9 +90,26 @@ impl Diarizer {
 
     pub fn load_with_embedding(models_dir: &Path, emb_file: &str) -> Result<Self> {
         let env = onnx_env()?;
-        let seg = Session::builder(env)
-            .and_then(|mut b| b.commit_from_file(models_dir.join("pyannote-segmentation-3-0.onnx")))
-            .map_err(|e| Error::Device(format!("load segmentation model: {e}")))?;
+        let sf_path = models_dir.join("nemotron3_diar_v3.mm-int8.onnx");
+        let seg: SegBackend = if sf_path.is_file() {
+            let cfg = parakeet_rs::ExecutionConfig::new()
+                .with_environment(env.clone())
+                .with_execution_provider(parakeet_rs::ExecutionProvider::Cpu)
+                .with_intra_threads(2);
+            let sf = parakeet_rs::sortformer::Sortformer::with_config(
+                &sf_path,
+                Some(cfg),
+                parakeet_rs::sortformer::DiarizationConfig::default(),
+            )
+            .map_err(|e| Error::Device(format!("load sortformer: {e}")))?;
+            SegBackend::Sortformer(Box::new(sf))
+        } else {
+            SegBackend::Legacy(
+                Session::builder(env)
+                    .and_then(|mut b| b.commit_from_file(models_dir.join("pyannote-segmentation-3-0.onnx")))
+                    .map_err(|e| Error::Device(format!("load segmentation model: {e}")))?,
+            )
+        };
         let emb = Session::builder(env)
             .and_then(|mut b| b.commit_from_file(models_dir.join(emb_file)))
             .map_err(|e| Error::Device(format!("load embedding model: {e}")))?;
@@ -103,6 +125,20 @@ impl Diarizer {
         voices: Option<&crate::voices::VoiceStore>,
         log: &mut dyn FnMut(String),
     ) -> Result<DiarizeOutcome> {
+        self.diarize_with_threshold(samples, CLUSTER_THRESHOLD, num_speakers, voices, log)
+    }
+
+    pub fn diarize_with_threshold(
+        &mut self,
+        samples: &[f32],
+        threshold: f64,
+        num_speakers: Option<usize>,
+        voices: Option<&crate::voices::VoiceStore>,
+        log: &mut dyn FnMut(String),
+    ) -> Result<DiarizeOutcome> {
+        if matches!(self.seg, SegBackend::Sortformer(_)) {
+            return self.diarize_sortformer(samples, voices, log);
+        }
         if samples.is_empty() {
             return Ok(DiarizeOutcome { spans: Vec::new(), names: HashMap::new() });
         }
@@ -176,7 +212,16 @@ impl Diarizer {
         if chunks.is_empty() {
             return Ok(DiarizeOutcome { spans: Vec::new(), names: HashMap::new() });
         }
-        log(format!("embedding {} speech chunks…", chunks.len()));
+        let n_clean = chunk_keys.iter().filter(|k| !k.mixed && !k.short).count();
+        let n_mixed = chunk_keys.iter().filter(|k| k.mixed).count();
+        let n_short = chunk_keys.iter().filter(|k| k.short && !k.mixed).count();
+        log(format!(
+            "embedding {} speech chunks… ({} clean long, {} mixed, {} short)",
+            chunks.len(),
+            n_clean,
+            n_mixed,
+            n_short
+        ));
         let mut embeddings: Vec<Vec<f32>> = Vec::with_capacity(chunks.len());
         let sr = segment::SAMPLE_RATE as f64;
         for &(s, e) in &chunks {
@@ -185,7 +230,7 @@ impl Diarizer {
             embeddings.push(self.embed(&samples[a..b])?);
         }
 
-        let labels = cluster::cluster_constrained(&chunk_keys, &embeddings, CLUSTER_THRESHOLD, num_speakers);
+        let labels = cluster::cluster_constrained(&chunk_keys, &embeddings, threshold, num_speakers);
         let mut spans: Vec<SpeakerSpan> = chunks
             .iter()
             .zip(labels.iter())
@@ -214,12 +259,67 @@ impl Diarizer {
         self.embed(samples)
     }
 
+    fn diarize_sortformer(
+        &mut self,
+        samples: &[f32],
+        voices: Option<&crate::voices::VoiceStore>,
+        log: &mut dyn FnMut(String),
+    ) -> Result<DiarizeOutcome> {
+        if samples.is_empty() {
+            return Ok(DiarizeOutcome { spans: Vec::new(), names: HashMap::new() });
+        }
+        let segs = match &mut self.seg {
+            SegBackend::Sortformer(sf) => sf
+                .diarize(samples.to_vec(), 16_000, 1)
+                .map_err(|e| Error::Device(format!("sortformer diarize: {e}")))?,
+            SegBackend::Legacy(_) => unreachable!(),
+        };
+        let mut spans: Vec<SpeakerSpan> = segs
+            .into_iter()
+            .map(|s| SpeakerSpan {
+                start: s.start as f64 / 16_000.0,
+                end: s.end as f64 / 16_000.0,
+                speaker: s.speaker_id as u32,
+            })
+            .collect();
+        spans.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap_or(std::cmp::Ordering::Equal));
+        log(format!("sortformer diarization: {} spans", spans.len()));
+        let mut names = display_names(&spans);
+        if let Some(store) = voices {
+            let mut by_cluster: HashMap<u32, Vec<f32>> = HashMap::new();
+            for sp in &spans {
+                let entry = by_cluster.entry(sp.speaker).or_default();
+                if entry.len() < 30 * 16_000 {
+                    let a = (sp.start * 16_000.0) as usize;
+                    let b = ((sp.end * 16_000.0) as usize).min(samples.len());
+                    if b > a {
+                        entry.extend_from_slice(&samples[a..b]);
+                    }
+                }
+            }
+            let mut centroids = Vec::new();
+            for (id, audio) in by_cluster {
+                if audio.len() >= 16_000 / 2
+                    && let Ok(emb) = self.embed(&audio)
+                {
+                    centroids.push((id, emb));
+                }
+            }
+            for (id, name) in store.name_clusters(&centroids) {
+                names.insert(id, name);
+            }
+        }
+        Ok(DiarizeOutcome { spans, names })
+    }
+
     fn run_segmentation(&mut self, window: &[f32]) -> Result<Vec<f32>> {
         debug_assert_eq!(window.len(), WINDOW_SAMPLES);
         let input = Tensor::from_array((vec![1, 1, WINDOW_SAMPLES as i64], window.to_vec()))
             .map_err(|e| Error::Device(format!("seg input: {e}")))?;
-        let outputs = self
-            .seg
+        let SegBackend::Legacy(seg) = &mut self.seg else {
+            return Err(Error::Device("segmentation called on sortformer backend".into()));
+        };
+        let outputs = seg
             .run(ort::inputs!["x" => input])
             .map_err(|e| Error::Device(format!("segmentation run: {e}")))?;
         let (_shape, data) = outputs["y"]
