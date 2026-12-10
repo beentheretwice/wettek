@@ -39,7 +39,7 @@ fn onnxruntime_dll() -> Result<PathBuf> {
         .ok_or_else(|| Error::Device("onnxruntime.dll not found: run tools/get-models.ps1".into()))
 }
 
-fn onnx_env() -> Result<&'static ort::environment::Environment> {
+pub fn onnx_env() -> Result<&'static ort::environment::Environment> {
     static ENV: OnceLock<ort::environment::Environment> = OnceLock::new();
     if let Some(env) = ENV.get() {
         return Ok(env);

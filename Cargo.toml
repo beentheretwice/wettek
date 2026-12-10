@@ -18,6 +18,7 @@ crossbeam-channel = "0.5.17"
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "clipboard", "accesskit", "persistence"] }
 hound = "3.5.1"
 opus-pure = "0.2.6"
+parakeet-rs = { version = "0.5", default-features = false, features = ["ort"] }
 ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "tracing", "load-dynamic"] }
 rubato = "5.1.0"
 rustfft = "6.4.1"

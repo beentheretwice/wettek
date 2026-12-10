@@ -6,7 +6,7 @@ mod app;
 pub mod bench;
 mod citations;
 mod audio;
-mod diarize;
+pub mod diarize;
 mod motion;
 mod native_ui;
 mod humantime;
