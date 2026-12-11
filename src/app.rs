@@ -2184,6 +2184,9 @@ impl WettekApp {
                 }
             }
             self.detail_turn_rects = turn_rects;
+            if self.player.is_some() && !data.utterances.is_empty() {
+                ui.add_space(viewport_h * 0.5);
+            }
         });
         let cur_y = t_out.state.offset().y;
         let pointer_in_scroll = ui
