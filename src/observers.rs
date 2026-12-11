@@ -1,7 +1,7 @@
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 
-use crate::meeting::{MeetingApp, MeetingEvent};
+use crate::meeting::{MeetingApp, MeetingEvent, extract_meeting_title};
 
 pub fn classify_window(process: &str, title: &str) -> Option<MeetingApp> {
     let proc = process.to_ascii_lowercase();
@@ -178,26 +178,27 @@ mod windows_impl {
                 let mut windows: Vec<WindowInfo> = Vec::new();
                 let _ = EnumWindows(Some(enum_cb), LPARAM(&mut windows as *mut _ as isize));
 
-                let mut found_call: Option<(MeetingApp, Option<IUIAutomationElement>)> = None;
+                let mut found_call: Option<(MeetingApp, Option<String>, Option<IUIAutomationElement>)> = None;
                 for w in &windows {
                     let Some(proc) = process_name(w.pid) else { continue };
                     let Some(app) = classify_window(&proc, &w.title) else { continue };
+                    let title = extract_meeting_title(&app, &w.title);
                     if app == MeetingApp::Meet || app == MeetingApp::Zoom {
                         if app == MeetingApp::Meet {
-                            found_call = Some((app, None));
+                            found_call = Some((app, title, None));
                             break;
                         }
                     }
                     let Ok(root) = uia.ElementFromHandle(w.hwnd) else { continue };
                     if let Ok(el) = root.FindFirst(TreeScope_Descendants, &hangup_cond) {
-                        found_call = Some((app, Some(el)));
+                        found_call = Some((app, title, Some(el)));
                         break;
                     }
                 }
 
                 match (active_app.clone(), found_call) {
-                    (None, Some((app, maybe_el))) => {
-                        if tx.send(MeetingEvent::Started { app: app.clone(), at_s: elapsed_s }).is_err() {
+                    (None, Some((app, title, maybe_el))) => {
+                        if tx.send(MeetingEvent::Started { app: app.clone(), title, at_s: elapsed_s }).is_err() {
                             return;
                         }
                         if let Some(el) = &maybe_el
@@ -223,7 +224,7 @@ mod windows_impl {
                         }
                         active_app = Some(app);
                     }
-                    (Some(app), Some((_, maybe_el))) => {
+                    (Some(app), Some((_, _, maybe_el))) => {
                         if let Some(el) = &maybe_el
                             && let Ok(items) = el.FindAll(TreeScope_Descendants, &roster_cond) {
                             let mut names = HashSet::new();

@@ -2,7 +2,10 @@
 
 ## User path
 - Tray icon ("Notes", pastel app icon) appears whenever the GUI runs and is
-  removed on exit. Double-clicking the icon (or choosing `Open Notes` /
+  removed on exit. While the window is hidden, eframe runs `App::logic`
+  instead of `App::ui`; a shared `tick()` pumps tray commands, recorder
+  events, close requests, and the silence watchdog in both paths so quick
+  actions and live capture stay responsive while hidden. Double-clicking the icon (or choosing `Open Notes` /
   `Ouvrir Notes`) restores and focuses the main window.
 - Tray menu quick actions: `Open Notes`/`Ouvrir Notes`,
   `Start recording`/`Démarrer l'enregistrement`,

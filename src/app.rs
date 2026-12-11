@@ -95,6 +95,7 @@ pub struct WettekApp {
     really_quit: bool,
     quit_when_stopped: bool,
     meeting_auto_recorded: bool,
+    pending_meeting: Option<(Option<String>, String)>,
     last_tray_sync: Option<(State, bool, bool, crate::i18n::Lang)>,
 
     jobs: HashMap<PathBuf, Job>,
@@ -217,6 +218,7 @@ impl WettekApp {
             really_quit: false,
             quit_when_stopped: false,
             meeting_auto_recorded: false,
+            pending_meeting: None,
             last_tray_sync: None,
             jobs: HashMap::new(),
             job_queue: Vec::new(),
@@ -718,13 +720,18 @@ impl WettekApp {
         while let Ok(ev) = self.meeting_rx.try_recv() {
             use crate::meeting::MeetingEvent;
             match ev {
-                MeetingEvent::Started { app, .. } => {
+                MeetingEvent::Started { app, title, .. } => {
+                    let meeting_ctx = Some((
+                        title.filter(|t| !t.trim().is_empty()),
+                        crate::meeting::meeting_app_key(&app).to_string(),
+                    ));
                     let auto = crate::meeting::should_auto_record(
                         self.settings.auto_record_meetings,
                         self.settings.detect_meetings,
                         self.meeting_auto_recorded,
                         self.recorder.state() == State::Idle,
                     );
+                    self.pending_meeting = meeting_ctx;
                     if auto {
                         self.meeting_auto_recorded = true;
                         let app_name = crate::meeting::meeting_app_name(&app);
@@ -1060,7 +1067,13 @@ impl WettekApp {
         self.progress.clear();
         if let Err(e) = self
             .recorder
-            .start(&self.root, self.sel_mic.clone(), self.sel_sys.clone(), self.live_asr_setup())
+            .start(
+                &self.root,
+                self.sel_mic.clone(),
+                self.sel_sys.clone(),
+                self.live_asr_setup(),
+                self.pending_meeting.take(),
+            )
         {
             self.banner = Some((format!("could not start recording: {e}"), false));
         }
@@ -1094,6 +1107,7 @@ impl WettekApp {
                         }
                         if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::MeetingDismissBtn)).clicked() {
                             self.meeting_prompt_dismissed = true;
+                            self.pending_meeting = None;
                         }
                     });
                     ui.add_space(4.0);
@@ -2428,6 +2442,15 @@ impl WettekApp {
                                     );
                                 }
                             }
+                            if let Some(m) = &session.meta
+                                && let Some(app) = &m.meeting_app
+                            {
+                                ui.label(
+                                    RichText::new(format!("{app} ·"))
+                                        .small()
+                                        .color(theme::cur().accent_text),
+                                );
+                            }
                             ui.label(RichText::new(duration).small().color(theme::cur().label_secondary));
                             let track_details: String = session
                                 .files
@@ -2706,16 +2729,11 @@ fn install_status_now() -> crate::install::Status {
     }
 }
 
-impl eframe::App for WettekApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        crate::native_ui::poll(ui.ctx());
+impl WettekApp {
+    fn tick(&mut self, ctx: &egui::Context) {
+        crate::native_ui::poll(ctx);
         self.handle_events();
-        let ctx = ui.ctx().clone();
-
-        if self.quit_after_install {
-            self.really_quit = true;
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-        }
+        self.handle_tray(ctx);
         if ctx.input(|i| i.viewport().close_requested()) && !self.really_quit {
             if self.settings.launch_at_startup && self.tray.is_some() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -2725,7 +2743,23 @@ impl eframe::App for WettekApp {
                 self.really_quit = true;
             }
         }
-        self.handle_tray(&ctx);
+        self.update_silence_watchdog(ctx);
+    }
+}
+
+impl eframe::App for WettekApp {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.tick(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.tick(&ctx);
+
+        if self.quit_after_install {
+            self.really_quit = true;
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         if !self.window_clamped {
             self.window_clamped = true;
             let rect = ui.input(|i| i.viewport().outer_rect);
@@ -2757,7 +2791,6 @@ impl eframe::App for WettekApp {
             ui.ctx().memory_mut(|m| m.request_focus(egui::Id::new("search-field")));
         }
 
-        self.update_silence_watchdog(&ctx);
         self.top_infobar(ui);
 
         let view = std::mem::replace(&mut self.view, View::List);

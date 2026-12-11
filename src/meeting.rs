@@ -14,7 +14,7 @@ pub enum MeetingApp {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum MeetingEvent {
-    Started { app: MeetingApp, at_s: f64 },
+    Started { app: MeetingApp, title: Option<String>, at_s: f64 },
     Ended { app: MeetingApp, at_s: f64 },
     Roster { app: MeetingApp, names: Vec<String> },
     ActiveSpeaker { name: String, at_s: f64 },
@@ -110,6 +110,73 @@ pub fn window_overlap(a: &[(f64, f64)], b: &[(f64, f64)]) -> f64 {
 
 fn cosine_sim(a: &[f32], b: &[f32]) -> f32 {
     (1.0 - cosine_distance(a, b)) as f32
+}
+
+pub fn meeting_app_key(app: &MeetingApp) -> &'static str {
+    match app {
+        MeetingApp::Teams => "Teams",
+        MeetingApp::Meet => "Google Meet",
+        MeetingApp::Zoom => "Zoom",
+        MeetingApp::Slack => "Slack",
+        MeetingApp::Other(_) => "Meeting",
+    }
+}
+
+pub fn extract_meeting_title(app: &MeetingApp, raw: &str) -> Option<String> {
+    let mut s = raw.trim();
+    if let Some(rest) = s.strip_prefix('(') {
+        if let Some(end) = rest.find(") ") {
+            if rest[..end].chars().all(|c| c.is_ascii_digit()) {
+                s = rest[end + 2..].trim_start();
+            }
+        }
+    }
+    for suffix in [
+        " - Microsoft Edge",
+        " – Microsoft Edge",
+        " - Google Chrome",
+        " – Google Chrome",
+        " - Mozilla Firefox",
+    ] {
+        if let Some(stripped) = s.strip_suffix(suffix) {
+            s = stripped.trim_end();
+            break;
+        }
+    }
+    match app {
+        MeetingApp::Teams => {
+            if let Some(stripped) = s.strip_suffix(" | Microsoft Teams") {
+                s = stripped.trim_end();
+            }
+            for prefix in [
+                "Conversation | ",
+                "Chat | ",
+                "Réunion | ",
+                "Meeting | ",
+                "Appel | ",
+                "Call | ",
+            ] {
+                if let Some(stripped) = s.strip_prefix(prefix) {
+                    s = stripped.trim_start();
+                    break;
+                }
+            }
+            let s = s.trim_matches('|').trim();
+            if s.is_empty() || s == "Microsoft Teams" { None } else { Some(s.to_string()) }
+        }
+        MeetingApp::Meet => None,
+        MeetingApp::Zoom => {
+            let s = s.strip_suffix(" - Zoom").unwrap_or(s).trim();
+            if s.is_empty() || s == "Zoom Meeting" || s == "Zoom Workplace" {
+                None
+            } else {
+                Some(s.to_string())
+            }
+        }
+        MeetingApp::Slack | MeetingApp::Other(_) => {
+            if s.is_empty() { None } else { Some(s.to_string()) }
+        }
+    }
 }
 
 pub fn meeting_app_name(app: &MeetingApp) -> String {
@@ -355,6 +422,45 @@ mod tests {
         let out = assign_names(&clusters, &roster, &voices, &AssignConfig::default());
         assert_eq!(out.len(), 2);
         assert!(out.iter().all(|a| a.name.is_some()));
+    }
+
+    #[test]
+    fn extracts_teams_titles_across_locales_and_prefixes() {
+        assert_eq!(
+            extract_meeting_title(
+                &MeetingApp::Teams,
+                "Conversation | Save the date - OWI All hands in english | Microsoft Teams"
+            ),
+            Some("Save the date - OWI All hands in english".into())
+        );
+        assert_eq!(
+            extract_meeting_title(
+                &MeetingApp::Teams,
+                "(2) Réunion | Point hebdo OWI | Microsoft Teams - Google Chrome"
+            ),
+            Some("Point hebdo OWI".into())
+        );
+        assert_eq!(
+            extract_meeting_title(&MeetingApp::Teams, "General | OWI | Microsoft Teams"),
+            Some("General | OWI".into())
+        );
+        assert_eq!(extract_meeting_title(&MeetingApp::Teams, "Microsoft Teams"), None);
+    }
+
+    #[test]
+    fn meet_code_is_not_used_as_a_note_title() {
+        assert_eq!(
+            extract_meeting_title(&MeetingApp::Meet, "(3) Meet - abc-defg-hij - Microsoft Edge"),
+            None
+        );
+        assert_eq!(
+            extract_meeting_title(&MeetingApp::Zoom, "Zoom Meeting"),
+            None
+        );
+        assert_eq!(
+            extract_meeting_title(&MeetingApp::Zoom, "OWI Weekly Sync - Zoom"),
+            Some("OWI Weekly Sync".into())
+        );
     }
 
     #[test]

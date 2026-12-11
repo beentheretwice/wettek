@@ -60,6 +60,8 @@ pub struct SessionMeta {
     /// Human-friendly name (e.g. imported Vibe session names). None = show date.
     #[serde(default)]
     pub title: Option<String>,
+    #[serde(default)]
+    pub meeting_app: Option<String>,
 }
 
 impl SessionMeta {
@@ -298,6 +300,7 @@ mod tests {
             stopped_at: "2026-12-04T14:10:00+01:00".into(),
             paused_s: 3.5,
             title: Some("Weekly sync".into()),
+            meeting_app: None,
             tracks: vec![
                 (TrackKind::Mic, TrackMeta {
                     file: "mic.opus".into(),

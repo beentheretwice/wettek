@@ -57,6 +57,7 @@ pub struct Recorder {
     started: HashMap<TrackKind, String>,
     failed: HashMap<TrackKind, String>,
     finished: Vec<(TrackKind, TrackMeta)>,
+    meeting: Option<(Option<String>, String)>,
 }
 
 impl Recorder {
@@ -77,6 +78,7 @@ impl Recorder {
             started: HashMap::new(),
             failed: HashMap::new(),
             finished: Vec::new(),
+            meeting: None,
         }
     }
 
@@ -105,7 +107,9 @@ impl Recorder {
         mic_id: Option<String>,
         sys_id: Option<String>,
         live_asr: Option<crate::asr::LiveAsrSetup>,
+        meeting: Option<(Option<String>, String)>,
     ) -> Result<()> {
+        self.meeting = meeting;
         if self.state != State::Idle {
             return Err(Error::Device("already recording".into()));
         }
@@ -296,7 +300,8 @@ impl Recorder {
                 stopped_at: chrono::Local::now().to_rfc3339(),
                 paused_s: self.paused_total.as_secs_f64(),
                 tracks,
-                title: None,
+                title: self.meeting.as_ref().and_then(|(t, _)| t.clone()).filter(|t| !t.trim().is_empty()),
+                meeting_app: self.meeting.as_ref().map(|(_, a)| a.clone()),
             };
             if let Err(e) = session::write_meta(&dir, &meta) {
                 let _ = self.events_tx.send(Event::Error(format!("writing meta.json: {e}")));

@@ -30,7 +30,9 @@ bottom, find-navigation force-extends to its target).
   left; row title label = session title, or the
   relative date for untitled sessions (`Today 15:03` / `Friday 15:31` /
   `04 Dec 15:31`, localized; `src/humantime.rs`); titled rows carry a
-  relative-date prefix in the meta line; durations are humanized (`32 s`,
+  relative-date prefix in the meta line; meetings recorded from a detected
+  call also show their `meeting_app` badge (`Teams`, `Google Meet`, `Zoom`)
+  in accent color before the duration; durations are humanized (`32 s`,
   `49 min`, `1 h 5 min`); size shows a single total with the per-track
   breakdown in its hover tooltip; task counts render as filled pills
   (accent = open items, green = all done)

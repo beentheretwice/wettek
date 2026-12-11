@@ -320,7 +320,7 @@ fn selftest(root: &PathBuf, secs: u64) -> i32 {
         std::thread::sleep(Duration::from_millis(20));
     }
 
-    if let Err(e) = rec.start(root, None, None, None) {
+    if let Err(e) = rec.start(root, None, None, None, None) {
         eprintln!("[selftest] FAILED to start: {e}");
         return 1;
     }
