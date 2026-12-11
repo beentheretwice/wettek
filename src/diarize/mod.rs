@@ -25,7 +25,11 @@ const MAX_CHUNK_S: f64 = 10.0;
 /// Path of the ONNX Runtime shared library (a *library*, fetched by
 /// tools/get-models.ps1 from NuGet — no executables, per supply-chain policy).
 fn onnxruntime_dll() -> Result<PathBuf> {
-    let mut candidates = vec![PathBuf::from("tools").join("models").join("onnxruntime.dll")];
+    let mut candidates: Vec<PathBuf> = std::env::var_os("WETTEK_ORT_DLL")
+        .map(PathBuf::from)
+        .into_iter()
+        .collect();
+    candidates.push(PathBuf::from("tools").join("models").join("onnxruntime.dll"));
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             candidates.push(dir.join("onnxruntime.dll"));
@@ -37,6 +41,18 @@ fn onnxruntime_dll() -> Result<PathBuf> {
         .into_iter()
         .find(|p| p.is_file())
         .ok_or_else(|| Error::Device("onnxruntime.dll not found: run tools/get-models.ps1".into()))
+}
+
+pub fn selected_ep() -> parakeet_rs::ExecutionProvider {
+    #[cfg(feature = "gpu-spike")]
+    {
+        match std::env::var("WETTEK_ASR_EP").as_deref() {
+            Ok("directml") => return parakeet_rs::ExecutionProvider::DirectML,
+            Ok("openvino") => return parakeet_rs::ExecutionProvider::OpenVINO,
+            _ => {}
+        }
+    }
+    parakeet_rs::ExecutionProvider::Cpu
 }
 
 pub fn onnx_env() -> Result<&'static ort::environment::Environment> {
@@ -94,7 +110,7 @@ impl Diarizer {
         let seg: SegBackend = if sf_path.is_file() {
             let cfg = parakeet_rs::ExecutionConfig::new()
                 .with_environment(env.clone())
-                .with_execution_provider(parakeet_rs::ExecutionProvider::Cpu)
+                .with_execution_provider(selected_ep())
                 .with_intra_threads(2);
             let sf = parakeet_rs::sortformer::Sortformer::with_config(
                 &sf_path,

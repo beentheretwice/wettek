@@ -128,7 +128,7 @@ impl Corpus {
         })
     }
 
-    fn reference_spans(&self) -> Vec<(f64, f64, usize)> {
+    pub(crate) fn reference_spans(&self) -> Vec<(f64, f64, usize)> {
         self.turns
             .iter()
             .map(|t| (t.start, t.end, t.speaker))

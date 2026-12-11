@@ -47,7 +47,7 @@ fn load_handle_with_threads(threads: usize) -> Result<NemotronHandle> {
     let env = crate::diarize::onnx_env()?.clone();
     let config = ExecutionConfig::new()
         .with_environment(env)
-        .with_execution_provider(ExecutionProvider::Cpu)
+        .with_execution_provider(crate::diarize::selected_ep())
         .with_intra_threads(threads);
     NemotronHandle::from_pretrained(&dir, Some(config))
         .map_err(|e| Error::Device(format!("load nemotron: {e}")))

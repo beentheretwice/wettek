@@ -10,6 +10,10 @@ path = "src/main.rs"
 [build-dependencies]
 winresource = "0.1"
 
+[features]
+default = []
+gpu-spike = ["parakeet-rs/directml", "parakeet-rs/openvino"]
+
 [dependencies]
 native-theme = { version = "0.8", features = ["windows", "palettes", "watch"] }
 native-theme-egui = { version = "0.8", features = ["watch"] }
