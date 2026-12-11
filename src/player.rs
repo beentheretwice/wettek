@@ -6,6 +6,33 @@ use crate::error::{Error, Result};
 
 pub const SAMPLE_RATE: u32 = 48_000;
 pub const CLIP_TAIL_S: f64 = 0.15;
+pub const CLIP_FADE_S: f64 = 0.012;
+pub const SESSION_FADE_S: f64 = 0.005;
+pub const GAIN_SLEW_SAMPLES: f32 = 128.0;
+
+pub fn raised_cosine(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    0.5 - 0.5 * (t * std::f32::consts::PI).cos()
+}
+
+pub fn edge_envelope(idx: u64, start: u64, end: u64, fade: u64) -> f32 {
+    if end <= start {
+        return 0.0;
+    }
+    let fade = fade.max(1).min((end - start) / 2).max(1);
+    let in_t = idx.saturating_sub(start) as f32 / fade as f32;
+    let out_t = end.saturating_sub(idx) as f32 / fade as f32;
+    raised_cosine(in_t.min(out_t))
+}
+
+pub fn slew_step(current: f32, target: f32) -> f32 {
+    let step = 1.0 / GAIN_SLEW_SAMPLES;
+    if target > current {
+        (current + step).min(target)
+    } else {
+        (current - step).max(target)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PlayMode {
@@ -94,6 +121,7 @@ pub enum PlayerEvent {
 struct Shared {
     buffer: RwLock<Option<Arc<Vec<f32>>>>,
     pos_samples: AtomicU64,
+    start_samples: AtomicU64,
     end_samples: AtomicU64,
     playing: AtomicBool,
     gain_bits: AtomicU32,
@@ -149,6 +177,7 @@ impl Player {
         let shared = Arc::new(Shared {
             buffer: RwLock::new(None),
             pos_samples: AtomicU64::new(0),
+            start_samples: AtomicU64::new(0),
             end_samples: AtomicU64::new(0),
             playing: AtomicBool::new(false),
             gain_bits: AtomicU32::new(volume.to_bits()),
@@ -200,6 +229,7 @@ impl Player {
         if self.position_s() >= self.duration_s - 0.01 {
             self.seek(0.0);
         }
+        self.shared.start_samples.store(0, Ordering::Relaxed);
         self.shared.end_samples.store(
             (self.duration_s * SAMPLE_RATE as f64).round() as u64,
             Ordering::Relaxed,
@@ -210,6 +240,7 @@ impl Player {
     pub fn play_clip(&mut self, start_s: f64, end_s: f64) {
         let (a, b) = clip_range_samples(start_s, end_s, self.duration_s);
         self.shared.pos_samples.store(a, Ordering::Relaxed);
+        self.shared.start_samples.store(a, Ordering::Relaxed);
         self.shared.end_samples.store(b, Ordering::Relaxed);
         self.mode = PlayMode::Clip { start_s: a as f64 / SAMPLE_RATE as f64, end_s: b as f64 / SAMPLE_RATE as f64 };
         self.shared.playing.store(true, Ordering::Relaxed);
@@ -234,6 +265,7 @@ impl Player {
             (pos * SAMPLE_RATE as f64).round() as u64,
             Ordering::Relaxed,
         );
+        self.shared.start_samples.store(0, Ordering::Relaxed);
         self.shared.end_samples.store(
             (self.duration_s * SAMPLE_RATE as f64).round() as u64,
             Ordering::Relaxed,
@@ -280,28 +312,40 @@ fn build_output_stream() -> Result<(cpal::Stream, u32)> {
     let channels = supported.channels() as usize;
     let config: cpal::StreamConfig = supported.clone().into();
     let stream = match supported.sample_format() {
-        cpal::SampleFormat::F32 => device.build_output_stream(
-            config,
-            move |data: &mut [f32], _| render_into(data, channels, out_rate, |s| s),
-            |_| {},
-            None,
-        ),
-        cpal::SampleFormat::I16 => device.build_output_stream(
-            config,
-            move |data: &mut [i16], _| {
-                render_into(data, channels, out_rate, |s| (s.clamp(-1.0, 1.0) * i16::MAX as f32) as i16)
-            },
-            |_| {},
-            None,
-        ),
-        cpal::SampleFormat::U16 => device.build_output_stream(
-            config,
-            move |data: &mut [u16], _| {
-                render_into(data, channels, out_rate, |s| ((s.clamp(-1.0, 1.0) * 0.5 + 0.5) * u16::MAX as f32) as u16)
-            },
-            |_| {},
-            None,
-        ),
+        cpal::SampleFormat::F32 => {
+            let mut ramp = 0.0f32;
+            let mut last_range = (u64::MAX, u64::MAX);
+            device.build_output_stream(
+                config,
+                move |data: &mut [f32], _| render_into(data, channels, out_rate, &mut ramp, &mut last_range, |s| s),
+                |_| {},
+                None,
+            )
+        }
+        cpal::SampleFormat::I16 => {
+            let mut ramp = 0.0f32;
+            let mut last_range = (u64::MAX, u64::MAX);
+            device.build_output_stream(
+                config,
+                move |data: &mut [i16], _| {
+                    render_into(data, channels, out_rate, &mut ramp, &mut last_range, |s| (s.clamp(-1.0, 1.0) * i16::MAX as f32) as i16)
+                },
+                |_| {},
+                None,
+            )
+        }
+        cpal::SampleFormat::U16 => {
+            let mut ramp = 0.0f32;
+            let mut last_range = (u64::MAX, u64::MAX);
+            device.build_output_stream(
+                config,
+                move |data: &mut [u16], _| {
+                    render_into(data, channels, out_rate, &mut ramp, &mut last_range, |s| ((s.clamp(-1.0, 1.0) * 0.5 + 0.5) * u16::MAX as f32) as u16)
+                },
+                |_| {},
+                None,
+            )
+        }
         fmt => return Err(Error::Device(format!("unsupported output format {fmt:?}"))),
     }
     .map_err(|e| Error::Device(format!("output stream: {e}")))?;
@@ -322,45 +366,89 @@ fn attach_stream(_stream: &cpal::Stream, shared: &Arc<Shared>) -> Result<()> {
 static STREAM_SHARED: std::sync::Mutex<Option<Arc<Shared>>> = std::sync::Mutex::new(None);
 
 #[cfg(windows)]
-fn render_into<T: Copy>(data: &mut [T], channels: usize, out_rate: u32, convert: impl Fn(f32) -> T) {
+fn render_into<T: Copy>(
+    data: &mut [T],
+    channels: usize,
+    out_rate: u32,
+    ramp: &mut f32,
+    last_range: &mut (u64, u64),
+    convert: impl Fn(f32) -> T,
+) {
+    let channels = channels.max(1);
+    let write_silence = |data: &mut [T]| {
+        let z = convert(0.0);
+        for s in data {
+            *s = z;
+        }
+    };
     let guard = match STREAM_SHARED.lock() {
         Ok(g) => g,
-        Err(_) => return,
-    };
-    let Some(shared) = guard.as_ref() else { return };
-    let buf_guard = match shared.buffer.read() {
-        Ok(g) => g,
-        Err(_) => return,
-    };
-    let Some(buf) = buf_guard.as_ref() else { return };
-    if !shared.playing.load(Ordering::Relaxed) {
-        for frame in data.chunks_mut(channels.max(1)) {
-            for ch in frame {
-                *ch = convert(0.0);
-            }
+        Err(_) => {
+            write_silence(data);
+            return;
         }
+    };
+    let Some(shared) = guard.as_ref() else {
+        write_silence(data);
+        return;
+    };
+    let playing = shared.playing.load(Ordering::Relaxed);
+    if !playing && *ramp <= 0.0 {
+        write_silence(data);
         return;
     }
+    let buf_guard = match shared.buffer.read() {
+        Ok(g) => g,
+        Err(_) => {
+            write_silence(data);
+            return;
+        }
+    };
+    let Some(buf) = buf_guard.as_ref() else {
+        write_silence(data);
+        return;
+    };
+    let start = shared.start_samples.load(Ordering::Relaxed);
     let end = shared.end_samples.load(Ordering::Relaxed);
+    if playing && *last_range != (start, end) {
+        if last_range.0 != u64::MAX {
+            *ramp = 0.0;
+        }
+        *last_range = (start, end);
+    }
+    let fade_s = if start > 0 { CLIP_FADE_S } else { SESSION_FADE_S };
+    let fade = (fade_s * SAMPLE_RATE as f64).round() as u64;
     let gain = f32::from_bits(shared.gain_bits.load(Ordering::Relaxed));
     let ratio = SAMPLE_RATE as f64 / out_rate.max(1) as f64;
     let mut src = shared.pos_samples.load(Ordering::Relaxed) as f64;
-    let channels = channels.max(1);
+    let mut hit_end = false;
     for frame in data.chunks_mut(channels) {
-        let idx = src.round() as u64;
+        let target = if playing && !hit_end { 1.0 } else { 0.0 };
+        *ramp = slew_step(*ramp, target);
+        let idx = src as u64;
         let s = if idx < end && (idx as usize) < buf.len() {
-            buf[idx as usize] * gain
+            let i = idx as usize;
+            let frac = (src - idx as f64) as f32;
+            let a = buf[i];
+            let b = buf.get(i + 1).copied().unwrap_or(a);
+            let interp = a + (b - a) * frac;
+            interp * gain * edge_envelope(idx, start, end, fade) * *ramp
         } else {
-            shared.playing.store(false, Ordering::Relaxed);
+            hit_end = true;
             0.0
         };
         let v = convert(s);
         for ch in frame {
             *ch = v;
         }
-        src += ratio;
+        if !hit_end {
+            src += ratio;
+        }
     }
     shared.pos_samples.store(src.round() as u64, Ordering::Relaxed);
+    if hit_end && *ramp <= 0.0 {
+        shared.playing.store(false, Ordering::Relaxed);
+    }
 }
 
 #[cfg(not(windows))]
@@ -408,6 +496,48 @@ mod tests {
         assert_eq!(active_index_at(&starts, 100.0), Some(3));
         assert_eq!(active_index_at(&starts, -1.0), None);
         assert_eq!(active_index_at(&[], 1.0), None);
+    }
+
+    #[test]
+    fn edge_envelope_is_zero_at_clip_bounds_and_unity_in_middle() {
+        let (start, end, fade) = (1000u64, 5000u64, 576u64);
+        assert_eq!(edge_envelope(start, start, end, fade), 0.0);
+        assert_eq!(edge_envelope(end, start, end, fade), 0.0);
+        assert_eq!(edge_envelope(3000, start, end, fade), 1.0);
+        let a = edge_envelope(start + 100, start, end, fade);
+        let b = edge_envelope(start + 200, start, end, fade);
+        assert!(a > 0.0 && b > a && b < 1.0);
+    }
+
+    #[test]
+    fn sine_wave_through_edge_envelope_has_no_boundary_clicks() {
+        let (start, end, fade) = (0u64, 4800u64, 576u64);
+        let mut prev = 0.0f32;
+        let mut max_step = 0.0f32;
+        for i in 0..=end {
+            let raw = (2.0 * std::f32::consts::PI * 440.0 * i as f32 / 48_000.0).sin() * 0.9;
+            let out = raw * edge_envelope(i, start, end, fade);
+            if i > 0 {
+                max_step = max_step.max((out - prev).abs());
+            }
+            prev = out;
+        }
+        assert!(max_step < 0.13, "boundary step too sharp: {max_step}");
+        assert_eq!(prev, 0.0);
+    }
+
+    #[test]
+    fn slew_step_ramps_smoothly_and_clamps() {
+        let mut g = 0.0f32;
+        for _ in 0..200 {
+            g = slew_step(g, 1.0);
+        }
+        assert_eq!(g, 1.0);
+        for _ in 0..200 {
+            g = slew_step(g, 0.0);
+        }
+        assert_eq!(g, 0.0);
+        assert!(slew_step(0.0, 1.0) > 0.0 && slew_step(0.0, 1.0) < 0.02);
     }
 
     #[test]

@@ -32,7 +32,7 @@ Right-click transcript line → copy menu.
 - Audio decodes on a background thread (`opus_pure::OggOpusReader` +
   `OpusDecoder` at 48 kHz, mixed with `start_offset_ms` alignment) and plays
   through a `cpal` WASAPI stream (`src/player.rs`), with allocation-free
-  output callbacks and linear rate conversion when the device rate differs.
+  output callbacks, linear interpolation when the device rate differs, 12 ms raised-cosine fade-in/fade-out at clip edges (5 ms at session head/tail), and a 2.7 ms gain slew on play/pause/seek/clip-switch so message boundaries never click.
 - While playing or paused mid-session, the active turn (binary search
   `active_index_at`) gets an accent border and tinted fill. When the active
   turn changes and Follow is on, the transcript smoothly scrolls that bubble
