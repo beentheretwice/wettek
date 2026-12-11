@@ -52,6 +52,12 @@ foreach ($pair in $pairs) {
         & curl.exe -fL --retry 3 -o $dst "$nemBase/$($pair[0])"
         if ($LASTEXITCODE -ne 0) { throw "nemotron download failed: $($pair[0])" }
     }
+    if ($pair[0] -eq "encoder.int8.onnx.data") {
+        $alias = Join-Path $nem "encoder.int8.onnx.data"
+        if (-not (Test-Path $alias)) {
+            New-Item -ItemType HardLink -Path $alias -Target $dst | Out-Null
+        }
+    }
 }
 
 Write-Output "models ready in $root"

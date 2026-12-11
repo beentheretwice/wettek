@@ -5,7 +5,9 @@ Detail view → "find in transcript" → type term(s); `prev`/`next` cycle match
 with auto-scroll; `clear` resets.
 
 ## Keyboard Shortcuts
-None dedicated (field is focused by click/tab).
+`Ctrl+F` in the recording viewer focuses the find-in-transcript field and
+selects all existing query text (ignored while Settings or another modal
+is open).
 
 ## Deterministic Selectors / Accessibility Labels
 - ControlType `Edit` (no UIA name; hint "find in transcript")

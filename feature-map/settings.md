@@ -1,15 +1,23 @@
 # Feature: settings
 
 ## User Path
-List view → "•••" menu → "Settings…" → modal window, scrollable, grouped in
-five sections ordered by day-to-day relevance, sticky Save button
-(persists settings.json and closes the dialog):
+List view → "•••" menu → "Settings…" → modal window (547.2dp content
+width, 20dp left / 12dp right inner padding), scrollable, grouped in five
+sections ordered most-general-first (App → You → Recording → Transcription
+→ Summaries). Every section's fields sit inside an extra `ui.indent`
+under their unindented section heading. Sticky Save button persists
+settings.json and closes the dialog:
+- **App**: `Theme` combo (System / Windows 11 Light / Default pastel /
+  Dark; applied live, System follows OS light/dark live via ThemeWatcher),
+  `Language` combo (the only language switch — the "•••" menu has no
+  language submenu)
 - **You**: `Your name` (identity for summaries + whisper bias); its
   dependent `Name pronunciation` appears indented only while a name is
   set (progressive disclosure)
 - **Recording**: checkbox `Auto-stop after silence` + its dependent
   `Minutes of silence before stopping` (indented, only while the
-  checkbox is on, range 1-30)
+  checkbox is on, range 1-30), checkbox `Detect conference meetings
+  (Teams, Meet)`
 - **Transcription**: `Transcription engine` combo (`Nemotron 3.5 (live
   streaming, EN/FR)` default — prewarmed at startup for instant Start + live
   560 ms cache-aware streaming while recording; falls back to
@@ -21,10 +29,6 @@ five sections ordered by day-to-day relevance, sticky Save button
   shows the endpoint hint `<base>/v1/messages`, followed by `Model`,
   `API key` (masked), `Max transcript chars`, `Summary language`,
   `Extra summary instructions`, checkbox `Automatic notes`
-- **App**: `Theme` combo (System / Default pastel / Dark; applied live,
-  System follows OS light/dark live via ThemeWatcher), `Language` combo
-  (the only language switch — the "•••" menu has no language submenu)
-
 Inputs, combos, checkboxes and radios render through the native theme's
 role styles (`native_scope`); dependent fields are indented under their
 controlling field.
@@ -35,8 +39,8 @@ Esc → close window (egui default)
 ## Deterministic Selectors / Accessibility Labels
 - UIA name: `•••` (menu button), menu item `Settings…`
 - Window title: `Settings`; UIA name: `Save` (sticky, full width)
-- Section headers (T_HEADLINE): `You`/`Vous`, `Transcription`,
-  `Summaries (OpenAI-compatible LLM)`/`Résumés…`, `App`/`Application`
+- Section headers (Heading): `App`/`Application`, `You`/`Vous`,
+  `Recording`/`Prise de note`, `Transcription`, `Summaries (LLM)`/`Résumés (LLM)`
 - Field labels per section as listed in User Path; checkbox `Automatic notes:
   transcribe + summarize new recordings` (stopping a recording queues
   transcription, which chains into summarize)

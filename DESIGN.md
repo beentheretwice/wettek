@@ -8,14 +8,15 @@ Token contract (single source: `src/ui_theme.rs`; no raw `Color32`/
 Native engine: `native-theme-egui 0.8` (egui 0.37). `src/native_ui.rs`
 builds a `ThemeAtlas` per mode and installs it (`ThemeAtlas::install`) —
 fonts, text sizes, spacing, padding, radii, widget states all come from
-the theme. Three modes via `ui_theme::UiTheme` (settings `theme`):
+the theme. Four modes via `ui_theme::UiTheme` (settings `theme`):
 `System` (OS-read theme incl. accent, `Theme::from_system_or_default`),
-`Default` (Windows11 light preset + pastel palette overlay), `Dark`
-(Windows11 dark preset). App surfaces without a native widget equivalent
-(chat bubbles, banner fills, speaker colors) read `theme::cur()`, whose
-palette is converted from the resolved theme's semantic color roles
-(`native_ui::convert`). All three modes pass the AA contrast loop in
-`native_ui::tests`. Role-specific widget styling (inputs, checkboxes,
+`Win11Light` (`win11`: unmodified Windows11 light preset; both atlas slots
+resolve against `ThemeContext::light()`), `Default` (Windows11 light preset
++ pastel palette overlay), `Dark` (Windows11 dark preset). App surfaces
+without a native widget equivalent (chat bubbles, banner fills, speaker
+colors) read `theme::cur()`, whose palette is converted from the resolved
+theme's semantic color roles (`native_ui::convert`). All modes pass the AA
+contrast loop in `native_ui::tests`. Role-specific widget styling (inputs, checkboxes,
 radios, combos) goes through `native_scope` in `app.rs`
 (`input_scoped`/`check_scoped`). Pastel overlay (mode Default):
 window/view #FFFFC5 · card #F7EFA8 · text #2B2B2B · muted #544E3C ·
@@ -30,7 +31,8 @@ border/divider #E0D58A; accent/selection/link/caret/status stay native.
 | Type scale | native theme typography; hierarchy via `TextStyle::Heading` + strong |
 | Radii | native per widget role (square-corners directive retired 2026-12-09, full-native decision) |
 | Touch floor | native (44dp mandate retired 2026-12-09, full-native decision) |
-| Window geometry | phi: 528dp fixed width · y on 38.2% axis · phi-centered; eframe persistence + first-frame off-screen clamp |
+| Window geometry | phi: 633.6dp fixed width (528 × 1.2, min 547.2dp) · y on 38.2% axis · phi-centered; eframe persistence + first-frame off-screen clamp |
+| Settings dialog | 547.2dp content width (456 × 1.2) · inner margin L20/R12/T12/B12 · categories ordered App → You → Recording → Transcription → Summaries · category bodies indented via `ui.indent` |
 | Numerals | live numbers Monospace (`fmt_duration` always `.monospace()`) |
 | Motion | view transition 220 ms ease-out · REC pulse 1.6 s; gated on `SPI_GETCLIENTAREAANIMATION` |
 | Scrollbars | `VisibleWhenNeeded` on every `ScrollArea` |
@@ -44,8 +46,8 @@ border/divider #E0D58A; accent/selection/link/caret/status stay native.
 
 | Rule | Exception | Reason |
 |---|---|---|
-| Default width = 0.618 × work area | fixed 528dp (440 × 1.2, owner 2026-12-08) | narrow utility recorder; a ~1187dp window fails its form factor |
-| Min size 640×400 | 380×460 | same; 640 min-width breaks the single-pane narrow layout |
+| Default width = 0.618 × work area | fixed 633.6dp (owner 2026-12-10: +20% over 528dp) | utility recorder form factor |
+| Min size 640×400 | 547.2×460 | 640 min-width breaks the single-pane narrow layout |
 | Media/cards at h = w/1.618 | cards are content-height | no media cards; rows/lists size to content |
 | Focal points on 38.2/61.8 axes | full-width primary CTA | single-column narrow mode; one primary action per surface |
 | Wayland placement fallback | N/A | Windows-only (`cfg(windows)`), per AGENTS.md |

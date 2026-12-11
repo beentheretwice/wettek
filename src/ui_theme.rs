@@ -5,6 +5,7 @@ pub enum UiTheme {
     System,
     Default,
     Dark,
+    Win11Light,
 }
 
 impl UiTheme {
@@ -12,6 +13,7 @@ impl UiTheme {
         match name {
             "dark" => UiTheme::Dark,
             "default" | "yellow" => UiTheme::Default,
+            "win11" => UiTheme::Win11Light,
             _ => UiTheme::System,
         }
     }
@@ -20,6 +22,7 @@ impl UiTheme {
             UiTheme::System => "system",
             UiTheme::Default => "default",
             UiTheme::Dark => "dark",
+            UiTheme::Win11Light => "win11",
         }
     }
 }
@@ -78,6 +81,7 @@ pub fn cur_theme() -> UiTheme {
     match CURRENT.load(std::sync::atomic::Ordering::Relaxed) {
         2 => UiTheme::Dark,
         1 => UiTheme::Default,
+        3 => UiTheme::Win11Light,
         _ => UiTheme::System,
     }
 }
@@ -147,5 +151,7 @@ mod tests {
         assert_eq!(UiTheme::from_name("white"), UiTheme::System);
         assert_eq!(UiTheme::from_name("dark"), UiTheme::Dark);
         assert_eq!(UiTheme::from_name("default"), UiTheme::Default);
+        assert_eq!(UiTheme::from_name("win11"), UiTheme::Win11Light);
+        assert_eq!(UiTheme::from_name("win11").name(), "win11");
     }
 }

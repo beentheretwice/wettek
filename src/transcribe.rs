@@ -387,7 +387,7 @@ pub fn transcribe_session(
             "transcribing {} ({:.0}s, model {})…",
             kind.label(),
             tmeta.duration_s,
-            opts.model
+            if use_nemotron { crate::asr::ENGINE_NAME } else { &opts.model }
         ));
         let partial = dir.join(format!("{}.partial.jsonl", kind.label()));
         if let Some(handle) = &nemotron_handle {

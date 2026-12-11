@@ -149,6 +149,7 @@ pub const NEMOTRON_FILES: &[(&str, &str)] = &[
     ("encoder.int8.onnx.data", "encoder.onnx.data"),
     ("tokenizer.model", "tokenizer.model"),
 ];
+pub const NEMOTRON_ENCODER_DATA_ALIAS: &str = "encoder.int8.onnx.data";
 pub const SORTFORMER_URL: &str = "https://huggingface.co/ooobo/nemotron-3-diarization-onnx-int8/resolve/main/nemotron3_diar_v3.mm-int8.onnx";
 
 /// Where downloads land: the resolved models dir when present, else
@@ -503,6 +504,12 @@ fn run_setup_inner(plan: SetupPlan, tx: &Sender<SetupEvent>) -> Result<()> {
             let _ = tx.send(SetupEvent::Step(SetupMsg::NativeAsrModel { name: label.clone() }));
             let url = format!("{NEMOTRON_BASE}/{remote}");
             fetch_file(&agent, &url, &dest, &label, tx)?;
+            if remote == "encoder.int8.onnx.data" {
+                let alias = dir.join(NEMOTRON_ENCODER_DATA_ALIAS);
+                if !alias.is_file() {
+                    link_or_copy(&dest, &alias)?;
+                }
+            }
         }
     }
 
@@ -703,6 +710,18 @@ mod tests {
         assert!(!download_complete(0, Some(100)));
         assert!(download_complete(5, None));
         assert!(!download_complete(0, None));
+    }
+
+    #[test]
+    fn nemotron_external_data_alias_matches_upstream_graph_reference() {
+        let (_, local) = NEMOTRON_FILES
+            .iter()
+            .find(|(remote, _)| *remote == "encoder.int8.onnx.data")
+            .copied()
+            .expect("encoder data entry");
+        assert_eq!(local, "encoder.onnx.data");
+        assert_eq!(NEMOTRON_ENCODER_DATA_ALIAS, "encoder.int8.onnx.data");
+        assert_ne!(local, NEMOTRON_ENCODER_DATA_ALIAS);
     }
 
     #[test]

@@ -1392,6 +1392,20 @@ impl WettekApp {
             .map(|u| (u.speaker.clone(), u.text.clone()))
             .collect();
         let matches = crate::search::find_utterance_matches(&lines, &find_terms);
+        let find_id = egui::Id::new("find-in-transcript");
+        if !self.show_settings
+            && ui.ctx().input_mut(|i| {
+                i.consume_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::CTRL, egui::Key::F))
+            })
+        {
+            if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), find_id) {
+                state.cursor.set_char_range(Some(
+                    egui::text_selection::CCursorRange::select_all_str(&self.find_query),
+                ));
+                egui::TextEdit::store_state(ui.ctx(), find_id, state);
+            }
+            ui.ctx().memory_mut(|m| m.request_focus(find_id));
+        }
         ui.horizontal(|ui| {
             if !find_terms.is_empty() {
                 if matches.is_empty() {
@@ -1433,6 +1447,7 @@ impl WettekApp {
                 let find_w = (ui.available_width() * 0.45).clamp(140.0, 240.0);
                 ui.add(
                     egui::TextEdit::singleline(&mut self.find_query)
+                        .id(find_id)
                         .desired_width(find_w)
                         .margin(egui::Margin::symmetric(10, 12))
                         .hint_text(crate::i18n::tr(self.lang, crate::i18n::T::SearchPlaceholder)),
@@ -2596,214 +2611,223 @@ impl eframe::App for WettekApp {
                     .open(&mut open)
                     .collapsible(false)
                     .resizable(false)
-                    .frame(egui::Frame::window(ui.style()).inner_margin(egui::Margin::symmetric(16, 12)))
+                    .frame(egui::Frame::window(ui.style()).inner_margin(egui::Margin { left: 20, right: 12, top: 12, bottom: 12 }))
                     .show(ui.ctx(), |ui| {
-                        ui.set_width(456.0);
+                        ui.set_width(547.2);
                         let lang = self.lang;
                         egui::ScrollArea::vertical()
                             .max_height((ui.ctx().content_rect().height() - 220.0).max(280.0))
                             .auto_shrink([false, true])
                             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
                             .show(ui, |ui| {
-                                settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionYou));
-                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::UserNameLabel));
-                                input_scoped(ui, |ui| ui.add(
-                                    egui::TextEdit::singleline(&mut self.settings.user_name)
-                                        .desired_width(f32::INFINITY)
-                                        .margin(egui::Margin::symmetric(10, 12))
-                                        .hint_text(crate::i18n::tr(lang, crate::i18n::T::NamePlaceholder)),
-                                ));
-                                if !self.settings.user_name.trim().is_empty() {
-                                    ui.indent("pron-indent", |ui| {
-                                        field_label(ui, crate::i18n::tr(lang, crate::i18n::T::UserPronLabel));
-                                        input_scoped(ui, |ui| ui.add(
-                                            egui::TextEdit::singleline(&mut self.settings.user_name_pronunciation)
-                                                .desired_width(f32::INFINITY)
-                                                .margin(egui::Margin::symmetric(10, 12))
-                                                .hint_text(crate::i18n::tr(lang, crate::i18n::T::PronPlaceholder)),
-                                        ));
-                                    });
-                                }
-
-                                settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::RecordingSection));
-                                check_scoped(ui, |ui| ui.checkbox(
-                                    &mut self.settings.auto_stop_silence,
-                                    crate::i18n::tr(lang, crate::i18n::T::AutoStopLabel),
-                                ));
-                                check_scoped(ui, |ui| ui.checkbox(
-                                    &mut self.settings.detect_meetings,
-                                    crate::i18n::tr(lang, crate::i18n::T::DetectMeetingsLabel),
-                                ));
-                                if self.settings.auto_stop_silence {
-                                    ui.indent("silence-indent", |ui| {
-                                        field_label(ui, crate::i18n::tr(lang, crate::i18n::T::AutoStopMinutes));
-                                        input_scoped(ui, |ui| ui.add(
-                                            egui::DragValue::new(&mut self.settings.silence_minutes)
-                                                .range(1..=30)
-                                                .speed(0.2),
-                                        ));
-                                    });
-                                }
-
-                                settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionTranscription));
-                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::AsrEngineLabel));
-                                let cur_engine = self.settings.asr_engine.clone();
-                                let engine_label = if cur_engine == "whisper" {
-                                    crate::i18n::tr(lang, crate::i18n::T::AsrEngineWhisper)
-                                } else {
-                                    crate::i18n::tr(lang, crate::i18n::T::AsrEngineNemotron)
-                                };
-                                input_scoped(ui, |ui| {
-                                    egui::ComboBox::from_id_salt("settings-asr-engine")
-                                        .width(ui.available_width())
-                                        .selected_text(engine_label)
-                                        .show_ui(ui, |ui| {
-                                            for (code, key) in [
-                                                ("nemotron", crate::i18n::T::AsrEngineNemotron),
-                                                ("whisper", crate::i18n::T::AsrEngineWhisper),
-                                            ] {
-                                                if ui.selectable_label(cur_engine == code, crate::i18n::tr(lang, key)).clicked() {
-                                                    self.settings.asr_engine = code.to_string();
-                                                    if code == "nemotron" {
-                                                        self.prewarm_asr();
+                                ui.set_width(547.2);
+                                settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionApp));
+                                ui.indent("settings-sec-app", |ui| {
+                                        field_label(ui, crate::i18n::tr(lang, crate::i18n::T::ThemeLabel));
+                                        let cur_theme_name = self.settings.theme.clone();
+                                        let theme_label = match cur_theme_name.as_str() {
+                                            "dark" => crate::i18n::tr(lang, crate::i18n::T::ThemeDark),
+                                            "system" => crate::i18n::tr(lang, crate::i18n::T::ThemeSystem),
+                                            "win11" => crate::i18n::tr(lang, crate::i18n::T::ThemeWin11Light),
+                                            _ => crate::i18n::tr(lang, crate::i18n::T::ThemeDefault),
+                                        };
+                                        input_scoped(ui, |ui| {
+                                            egui::ComboBox::from_id_salt("settings-theme")
+                                            .selected_text(theme_label)
+                                            .show_ui(ui, |ui| {
+                                                for (code, key) in [
+                                                    ("system", crate::i18n::T::ThemeSystem),
+                                                    ("win11", crate::i18n::T::ThemeWin11Light),
+                                                    ("default", crate::i18n::T::ThemeDefault),
+                                                    ("dark", crate::i18n::T::ThemeDark),
+                                                ] {
+                                                    if ui
+                                                        .selectable_label(cur_theme_name == code, crate::i18n::tr(lang, key))
+                                                        .clicked()
+                                                    {
+                                                        self.settings.theme = code.to_string();
+                                                        let _ = self.settings.save();
+                                                        crate::native_ui::apply(
+                                                            ui.ctx(),
+                                                            crate::ui_theme::UiTheme::from_name(code),
+                                                        );
                                                     }
                                                 }
-                                            }
+                                            });
+                                        });
+                                        field_label(ui, crate::i18n::tr(lang, crate::i18n::T::LanguageLabel));
+                                        let cur = self.settings.language.clone();
+                                        let current_label = match cur.as_str() {
+                                            "en" => "English",
+                                            "fr" => "Français",
+                                            _ => crate::i18n::tr(lang, crate::i18n::T::LangAuto),
+                                        };
+                                        input_scoped(ui, |ui| {
+                                            egui::ComboBox::from_id_salt("settings-language")
+                                            .selected_text(current_label)
+                                            .show_ui(ui, |ui| {
+                                                for (code, label) in [
+                                                    ("auto", crate::i18n::tr(lang, crate::i18n::T::LangAuto)),
+                                                    ("en", "English"),
+                                                    ("fr", "Français"),
+                                                ] {
+                                                    if ui.selectable_label(cur == code, label).clicked() {
+                                                        self.settings.language = code.to_string();
+                                                        let _ = self.settings.save();
+                                                        self.lang = crate::i18n::resolve(&self.settings.language);
+                                                    }
+                                                }
+                                            });
                                         });
                                 });
-                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::VocabLabel));
-                                input_scoped(ui, |ui| ui.add(
-                                    egui::TextEdit::multiline(&mut self.settings.vocab_prompt)
-                                        .desired_rows(3)
-                                        .desired_width(f32::INFINITY)
-                                        .hint_text(crate::i18n::tr(lang, crate::i18n::T::VocabPlaceholder)),
-                                ));
-
-                                settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
-                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::ApiFormatLabel));
-                                let cur_fmt = self.settings.llm_api_format.clone();
-                                input_scoped(ui, |ui| {
-                                    egui::ComboBox::from_id_salt("settings-api-format")
-                                    .selected_text(if cur_fmt == "anthropic" {
-                                        "Anthropic (Messages API)"
-                                    } else {
-                                        "OpenAI-compatible"
-                                    })
-                                    .show_ui(ui, |ui| {
-                                        for (code, label) in [
-                                            ("openai", "OpenAI-compatible"),
-                                            ("anthropic", "Anthropic (Messages API)"),
-                                        ] {
-                                            if ui.selectable_label(cur_fmt == code, label).clicked() {
-                                                self.settings.llm_api_format = code.to_string();
-                                            }
+settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionYou));
+                                ui.indent("settings-sec-you", |ui| {
+                                        field_label(ui, crate::i18n::tr(lang, crate::i18n::T::UserNameLabel));
+                                        input_scoped(ui, |ui| ui.add(
+                                            egui::TextEdit::singleline(&mut self.settings.user_name)
+                                                .desired_width(f32::INFINITY)
+                                                .margin(egui::Margin::symmetric(10, 12))
+                                                .hint_text(crate::i18n::tr(lang, crate::i18n::T::NamePlaceholder)),
+                                        ));
+                                        if !self.settings.user_name.trim().is_empty() {
+                                            ui.indent("pron-indent", |ui| {
+                                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::UserPronLabel));
+                                                input_scoped(ui, |ui| ui.add(
+                                                    egui::TextEdit::singleline(&mut self.settings.user_name_pronunciation)
+                                                        .desired_width(f32::INFINITY)
+                                                        .margin(egui::Margin::symmetric(10, 12))
+                                                        .hint_text(crate::i18n::tr(lang, crate::i18n::T::PronPlaceholder)),
+                                                ));
+                                            });
                                         }
-                                    });
                                 });
-                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::BaseUrl));
-                                input_scoped(ui, |ui| ui.add(
-                                    egui::TextEdit::singleline(&mut self.settings.llm_base_url)
-                                        .desired_width(f32::INFINITY)
-                                        .margin(egui::Margin::symmetric(10, 12))
-                                        .hint_text(if self.settings.llm_api_format == "anthropic" {
-                                            "https://api.anthropic.com"
+settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::RecordingSection));
+                                ui.indent("settings-sec-recording", |ui| {
+                                        check_scoped(ui, |ui| ui.checkbox(
+                                            &mut self.settings.auto_stop_silence,
+                                            crate::i18n::tr(lang, crate::i18n::T::AutoStopLabel),
+                                        ));
+                                        check_scoped(ui, |ui| ui.checkbox(
+                                            &mut self.settings.detect_meetings,
+                                            crate::i18n::tr(lang, crate::i18n::T::DetectMeetingsLabel),
+                                        ));
+                                        if self.settings.auto_stop_silence {
+                                            ui.indent("silence-indent", |ui| {
+                                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::AutoStopMinutes));
+                                                input_scoped(ui, |ui| ui.add(
+                                                    egui::DragValue::new(&mut self.settings.silence_minutes)
+                                                        .range(1..=30)
+                                                        .speed(0.2),
+                                                ));
+                                            });
+                                        }
+                                });
+settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionTranscription));
+                                ui.indent("settings-sec-transcription", |ui| {
+                                        field_label(ui, crate::i18n::tr(lang, crate::i18n::T::AsrEngineLabel));
+                                        let cur_engine = self.settings.asr_engine.clone();
+                                        let engine_label = if cur_engine == "whisper" {
+                                            crate::i18n::tr(lang, crate::i18n::T::AsrEngineWhisper)
                                         } else {
-                                            "https://api.kimi.com/coding/v1"
-                                        }),
-                                ));
-                                if self.settings.llm_api_format == "anthropic" {
-                                    ui.label(RichText::new(crate::i18n::tr(lang, crate::i18n::T::AnthropicUrlHint)).small().color(theme::cur().label_secondary));
-                                }
-                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::Model));
-                                input_scoped(ui, |ui| ui.add(
-                                    egui::TextEdit::singleline(&mut self.settings.llm_model)
-                                        .desired_width(f32::INFINITY)
-                                        .margin(egui::Margin::symmetric(10, 12))
-                                        .hint_text("kimi-for-coding"),
-                                ));
-                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::ApiKey));
-                                input_scoped(ui, |ui| ui.add(
-                                    egui::TextEdit::singleline(&mut self.settings.llm_api_key)
-                                        .password(true)
-                                        .desired_width(f32::INFINITY)
-                                        .margin(egui::Margin::symmetric(10, 12))
-                                        .hint_text("sk-…"),
-                                ));
-                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::MaxChars));
-                                input_scoped(ui, |ui| ui.add(egui::DragValue::new(&mut self.settings.max_transcript_chars).range(10_000..=1_000_000)));
-                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::SummaryLangLabel));
-                                input_scoped(ui, |ui| ui.add(
-                                    egui::TextEdit::singleline(&mut self.settings.summary_language)
-                                        .desired_width(f32::INFINITY)
-                                        .margin(egui::Margin::symmetric(10, 12))
-                                        .hint_text(crate::i18n::tr(lang, crate::i18n::T::SummaryLangPlaceholder)),
-                                ));
-                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::SummaryExtraLabel));
-                                input_scoped(ui, |ui| ui.add(
-                                    egui::TextEdit::multiline(&mut self.settings.summary_extra)
-                                        .desired_rows(3)
-                                        .desired_width(f32::INFINITY)
-                                        .hint_text(crate::i18n::tr(lang, crate::i18n::T::SummaryExtraPlaceholder)),
-                                ));
-                                check_scoped(ui, |ui| ui.checkbox(
-                                    &mut self.settings.auto_notes,
-                                    crate::i18n::tr(lang, crate::i18n::T::SettingsAutoSummarize),
-                                ));
-
-                                settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionApp));
-                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::ThemeLabel));
-                                let cur_theme_name = self.settings.theme.clone();
-                                let theme_label = match cur_theme_name.as_str() {
-                                    "dark" => crate::i18n::tr(lang, crate::i18n::T::ThemeDark),
-                                    "system" => crate::i18n::tr(lang, crate::i18n::T::ThemeSystem),
-                                    _ => crate::i18n::tr(lang, crate::i18n::T::ThemeDefault),
-                                };
-                                input_scoped(ui, |ui| {
-                                    egui::ComboBox::from_id_salt("settings-theme")
-                                    .selected_text(theme_label)
-                                    .show_ui(ui, |ui| {
-                                        for (code, key) in [
-                                            ("default", crate::i18n::T::ThemeDefault),
-                                            ("system", crate::i18n::T::ThemeSystem),
-                                            ("dark", crate::i18n::T::ThemeDark),
-                                        ] {
-                                            if ui
-                                                .selectable_label(cur_theme_name == code, crate::i18n::tr(lang, key))
-                                                .clicked()
-                                            {
-                                                self.settings.theme = code.to_string();
-                                                let _ = self.settings.save();
-                                                crate::native_ui::apply(
-                                                    ui.ctx(),
-                                                    crate::ui_theme::UiTheme::from_name(code),
-                                                );
-                                            }
-                                        }
-                                    });
+                                            crate::i18n::tr(lang, crate::i18n::T::AsrEngineNemotron)
+                                        };
+                                        input_scoped(ui, |ui| {
+                                            egui::ComboBox::from_id_salt("settings-asr-engine")
+                                                .width(ui.available_width())
+                                                .selected_text(engine_label)
+                                                .show_ui(ui, |ui| {
+                                                    for (code, key) in [
+                                                        ("nemotron", crate::i18n::T::AsrEngineNemotron),
+                                                        ("whisper", crate::i18n::T::AsrEngineWhisper),
+                                                    ] {
+                                                        if ui.selectable_label(cur_engine == code, crate::i18n::tr(lang, key)).clicked() {
+                                                            self.settings.asr_engine = code.to_string();
+                                                            if code == "nemotron" {
+                                                                self.prewarm_asr();
+                                                            }
+                                                        }
+                                                    }
+                                                });
+                                        });
+                                        field_label(ui, crate::i18n::tr(lang, crate::i18n::T::VocabLabel));
+                                        input_scoped(ui, |ui| ui.add(
+                                            egui::TextEdit::multiline(&mut self.settings.vocab_prompt)
+                                                .desired_rows(3)
+                                                .desired_width(f32::INFINITY)
+                                                .hint_text(crate::i18n::tr(lang, crate::i18n::T::VocabPlaceholder)),
+                                        ));
                                 });
-                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::LanguageLabel));
-                                let cur = self.settings.language.clone();
-                                let current_label = match cur.as_str() {
-                                    "en" => "English",
-                                    "fr" => "Français",
-                                    _ => crate::i18n::tr(lang, crate::i18n::T::LangAuto),
-                                };
-                                input_scoped(ui, |ui| {
-                                    egui::ComboBox::from_id_salt("settings-language")
-                                    .selected_text(current_label)
-                                    .show_ui(ui, |ui| {
-                                        for (code, label) in [
-                                            ("auto", crate::i18n::tr(lang, crate::i18n::T::LangAuto)),
-                                            ("en", "English"),
-                                            ("fr", "Français"),
-                                        ] {
-                                            if ui.selectable_label(cur == code, label).clicked() {
-                                                self.settings.language = code.to_string();
-                                                let _ = self.settings.save();
-                                                self.lang = crate::i18n::resolve(&self.settings.language);
-                                            }
+settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
+                                ui.indent("settings-sec-summaries", |ui| {
+                                        field_label(ui, crate::i18n::tr(lang, crate::i18n::T::ApiFormatLabel));
+                                        let cur_fmt = self.settings.llm_api_format.clone();
+                                        input_scoped(ui, |ui| {
+                                            egui::ComboBox::from_id_salt("settings-api-format")
+                                            .selected_text(if cur_fmt == "anthropic" {
+                                                "Anthropic (Messages API)"
+                                            } else {
+                                                "OpenAI-compatible"
+                                            })
+                                            .show_ui(ui, |ui| {
+                                                for (code, label) in [
+                                                    ("openai", "OpenAI-compatible"),
+                                                    ("anthropic", "Anthropic (Messages API)"),
+                                                ] {
+                                                    if ui.selectable_label(cur_fmt == code, label).clicked() {
+                                                        self.settings.llm_api_format = code.to_string();
+                                                    }
+                                                }
+                                            });
+                                        });
+                                        field_label(ui, crate::i18n::tr(lang, crate::i18n::T::BaseUrl));
+                                        input_scoped(ui, |ui| ui.add(
+                                            egui::TextEdit::singleline(&mut self.settings.llm_base_url)
+                                                .desired_width(f32::INFINITY)
+                                                .margin(egui::Margin::symmetric(10, 12))
+                                                .hint_text(if self.settings.llm_api_format == "anthropic" {
+                                                    "https://api.anthropic.com"
+                                                } else {
+                                                    "https://api.kimi.com/coding/v1"
+                                                }),
+                                        ));
+                                        if self.settings.llm_api_format == "anthropic" {
+                                            ui.label(RichText::new(crate::i18n::tr(lang, crate::i18n::T::AnthropicUrlHint)).small().color(theme::cur().label_secondary));
                                         }
-                                    });
+                                        field_label(ui, crate::i18n::tr(lang, crate::i18n::T::Model));
+                                        input_scoped(ui, |ui| ui.add(
+                                            egui::TextEdit::singleline(&mut self.settings.llm_model)
+                                                .desired_width(f32::INFINITY)
+                                                .margin(egui::Margin::symmetric(10, 12))
+                                                .hint_text("kimi-for-coding"),
+                                        ));
+                                        field_label(ui, crate::i18n::tr(lang, crate::i18n::T::ApiKey));
+                                        input_scoped(ui, |ui| ui.add(
+                                            egui::TextEdit::singleline(&mut self.settings.llm_api_key)
+                                                .password(true)
+                                                .desired_width(f32::INFINITY)
+                                                .margin(egui::Margin::symmetric(10, 12))
+                                                .hint_text("sk-…"),
+                                        ));
+                                        field_label(ui, crate::i18n::tr(lang, crate::i18n::T::MaxChars));
+                                        input_scoped(ui, |ui| ui.add(egui::DragValue::new(&mut self.settings.max_transcript_chars).range(10_000..=1_000_000)));
+                                        field_label(ui, crate::i18n::tr(lang, crate::i18n::T::SummaryLangLabel));
+                                        input_scoped(ui, |ui| ui.add(
+                                            egui::TextEdit::singleline(&mut self.settings.summary_language)
+                                                .desired_width(f32::INFINITY)
+                                                .margin(egui::Margin::symmetric(10, 12))
+                                                .hint_text(crate::i18n::tr(lang, crate::i18n::T::SummaryLangPlaceholder)),
+                                        ));
+                                        field_label(ui, crate::i18n::tr(lang, crate::i18n::T::SummaryExtraLabel));
+                                        input_scoped(ui, |ui| ui.add(
+                                            egui::TextEdit::multiline(&mut self.settings.summary_extra)
+                                                .desired_rows(3)
+                                                .desired_width(f32::INFINITY)
+                                                .hint_text(crate::i18n::tr(lang, crate::i18n::T::SummaryExtraPlaceholder)),
+                                        ));
+                                        check_scoped(ui, |ui| ui.checkbox(
+                                            &mut self.settings.auto_notes,
+                                            crate::i18n::tr(lang, crate::i18n::T::SettingsAutoSummarize),
+                                        ));
                                 });
                             });
                         ui.separator();

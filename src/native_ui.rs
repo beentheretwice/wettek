@@ -35,7 +35,11 @@ pub fn poll(ctx: &eframe::egui::Context) {
 pub fn build_atlas(mode: UiTheme) -> Mapped<ThemeAtlas> {
     let theme = base_theme(mode);
     let light = ThemeContext::light();
-    let dark = ThemeContext::dark();
+    let dark = if mode == UiTheme::Dark {
+        ThemeContext::dark()
+    } else {
+        ThemeContext::light()
+    };
     to_theme(
         &theme.resolve(&light),
         &theme.resolve(&light.with_window_active(false)),
@@ -58,6 +62,7 @@ fn base_theme(mode: UiTheme) -> Theme {
         UiTheme::System => Theme::from_system_or_default(),
         UiTheme::Default => Theme::preset(Preset::Windows11).with_palette(pastel_palette()),
         UiTheme::Dark => Theme::preset(Preset::Windows11),
+        UiTheme::Win11Light => Theme::preset(Preset::Windows11),
     }
 }
 

@@ -11,13 +11,19 @@ New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 Copy-Item $exe (Join-Path $InstallDir "WettekNotes.exe") -Force
 
 $toolsLink = Join-Path $InstallDir "tools"
+$junctionModels = $null
 if (Test-Path $toolsLink) {
   $item = Get-Item $toolsLink -Force
   if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+    $candidate = Join-Path $item.Target "models"
+    if (Test-Path $candidate) { $junctionModels = $candidate }
     [System.IO.Directory]::Delete($toolsLink)
   }
 }
 New-Item -ItemType Directory -Force -Path $toolsLink | Out-Null
+if ($junctionModels -and -not (Test-Path (Join-Path $toolsLink "models"))) {
+  New-Item -ItemType Junction -Path (Join-Path $toolsLink "models") -Target $junctionModels | Out-Null
+}
 foreach ($rel in @("tools\transcribe.py", "tools\get-models.ps1", "requirements.txt")) {
   $src = Join-Path $RepoRoot $rel
   if (Test-Path $src) {

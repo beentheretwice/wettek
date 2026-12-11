@@ -17,7 +17,9 @@ tout est prêt". `Re-check` re-probes; `Later` dismisses until next launch.
   `laniakita/nemotron-3.5-asr-streaming-0.6b-ONNX` (OpenMDW-1.1) into
   `tools/models/nemotron-3.5-int8/` (`config.json`, `decoder_joint.int8.onnx`,
   `encoder.int8.onnx`, `encoder.int8.onnx.data`, `tokenizer.model`, stored
-  under the standard names expected by `parakeet-rs`).
+  as `encoder.onnx` / `encoder.onnx.data` for `parakeet-rs` plus a
+  same-inode NTFS hard-link `encoder.int8.onnx.data` so ONNX Runtime's
+  graph-internal external-data path validation succeeds).
 - **Speaker diarization model (Nemotron-3 Sortformer INT8, ~110 MB)**:
   probed at `tools/models/nemotron3_diar_v3.mm-int8.onnx`; downloaded from
   Hugging Face `ooobo/nemotron-3-diarization-onnx-int8` (derived from NVIDIA
