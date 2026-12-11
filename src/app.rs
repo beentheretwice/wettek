@@ -90,6 +90,12 @@ pub struct WettekApp {
     banner_seen: Option<String>,
     banner_since: Option<std::time::Instant>,
     silence_warning: Option<(u64, std::time::Instant)>,
+    tray: Option<crate::tray::TrayHandles>,
+    tray_rx: std::sync::mpsc::Receiver<crate::tray::TrayCommand>,
+    really_quit: bool,
+    quit_when_stopped: bool,
+    meeting_auto_recorded: bool,
+    last_tray_sync: Option<(State, bool, bool, crate::i18n::Lang)>,
 
     jobs: HashMap<PathBuf, Job>,
     job_queue: Vec<PathBuf>,
@@ -149,8 +155,8 @@ pub struct WettekApp {
 }
 
 impl WettekApp {
-    pub fn new(root: PathBuf, ctx: egui::Context) -> Self {
-        let settings = crate::settings::Settings::load();
+    pub fn new(root: PathBuf, ctx: egui::Context, start_hidden: bool) -> Self {
+        let mut settings = crate::settings::Settings::load();
         let prewarmed_asr = Arc::new(std::sync::Mutex::new(None));
         if settings.asr_engine == "nemotron" && crate::asr::models_present() {
             let slot = prewarmed_asr.clone();
@@ -165,6 +171,24 @@ impl WettekApp {
         }
         let recorder = Recorder::new();
         recorder.scan_devices_async();
+        settings.launch_at_startup = crate::autostart::is_enabled();
+        let (tray_tx, tray_rx) = std::sync::mpsc::channel();
+        let lang = crate::i18n::resolve(&settings.language);
+        let tray = crate::tray::build(
+            tray_tx,
+            ctx.clone(),
+            &crate::tray::TraySnapshot {
+                recording: false,
+                paused: false,
+                auto_record: settings.auto_record_meetings,
+                autostart: settings.launch_at_startup,
+                lang,
+            },
+        )
+        .ok();
+        if start_hidden && tray.is_none() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        }
         let sessions = scan_sessions(&root);
         let (dtx, drx) = std::sync::mpsc::channel();
         let (ptx, prx) = std::sync::mpsc::channel();
@@ -188,6 +212,12 @@ impl WettekApp {
             banner_seen: None,
             banner_since: None,
             silence_warning: None,
+            tray,
+            tray_rx,
+            really_quit: false,
+            quit_when_stopped: false,
+            meeting_auto_recorded: false,
+            last_tray_sync: None,
             jobs: HashMap::new(),
             job_queue: Vec::new(),
             job_progress_rx: prx,
@@ -688,11 +718,21 @@ impl WettekApp {
         while let Ok(ev) = self.meeting_rx.try_recv() {
             use crate::meeting::MeetingEvent;
             match ev {
-                MeetingEvent::Started { .. } => {
-                    let app = match ev {
-                        MeetingEvent::Started { app, .. } => app,
-                        _ => continue,
-                    };
+                MeetingEvent::Started { app, .. } => {
+                    let auto = crate::meeting::should_auto_record(
+                        self.settings.auto_record_meetings,
+                        self.settings.detect_meetings,
+                        self.meeting_auto_recorded,
+                        self.recorder.state() == State::Idle,
+                    );
+                    if auto {
+                        self.meeting_auto_recorded = true;
+                        let app_name = crate::meeting::meeting_app_name(&app);
+                        self.start_recording();
+                        let msg = crate::i18n::tr(self.lang, crate::i18n::T::AutoRecordedFmt)
+                            .replace("{app}", &app_name);
+                        self.set_banner(msg, true);
+                    }
                     self.active_meeting = Some(app);
                     self.meeting_ended = false;
                     self.meeting_prompt_dismissed = false;
@@ -705,6 +745,7 @@ impl WettekApp {
                 MeetingEvent::ActiveSpeaker { .. } => {}
                 MeetingEvent::Ended { .. } => {
                     self.meeting_ended = true;
+                    self.meeting_auto_recorded = false;
                     if self.recorder.state() == State::Idle {
                         self.active_meeting = None;
                     }
@@ -897,8 +938,16 @@ impl WettekApp {
                     self.progress.insert(kind, (secs, bytes));
                 }
                 Event::TrackFinished(..) => {}
-                Event::Error(msg) => self.banner = Some((msg, false)),
+                Event::Error(msg) => {
+                    self.banner = Some((msg, false));
+                    if self.quit_when_stopped {
+                        self.finish_quit();
+                    }
+                }
                 Event::Stopped => {
+                    if self.quit_when_stopped {
+                        self.finish_quit();
+                    }
                     self.levels.clear();
                     self.progress.clear();
                     self.active_devices.clear();
@@ -1098,6 +1147,92 @@ impl WettekApp {
             if no_devices {
                 ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::LookingForDevices)).small().color(theme::cur().label_secondary));
             }
+        }
+    }
+
+    fn tray_snapshot(&self) -> crate::tray::TraySnapshot {
+        let state = self.recorder.state();
+        crate::tray::TraySnapshot {
+            recording: state == State::Recording { paused: false } || state == State::Recording { paused: true },
+            paused: state == State::Recording { paused: true },
+            auto_record: self.settings.auto_record_meetings,
+            autostart: self.settings.launch_at_startup,
+            lang: self.lang,
+        }
+    }
+
+    fn apply_autostart(&mut self, enabled: bool) {
+        match crate::autostart::set_enabled(enabled) {
+            Ok(()) => {
+                self.settings.launch_at_startup = enabled;
+                let _ = self.settings.save();
+            }
+            Err(e) => {
+                self.set_banner(e.to_string(), false);
+            }
+        }
+    }
+
+    fn request_quit(&mut self) {
+        self.really_quit = true;
+        if self.recorder.state() == State::Idle {
+            self.finish_quit();
+        } else {
+            self.quit_when_stopped = true;
+            self.recorder.stop();
+        }
+    }
+
+    fn finish_quit(&mut self) -> ! {
+        self.tray.take();
+        std::process::exit(0);
+    }
+
+    fn handle_tray(&mut self, ctx: &egui::Context) {
+        while let Ok(cmd) = self.tray_rx.try_recv() {
+            use crate::tray::TrayCommand;
+            match cmd {
+                TrayCommand::Open => crate::tray::restore_window(ctx),
+                TrayCommand::ToggleRecord => match self.recorder.state() {
+                    State::Idle => self.start_recording(),
+                    State::Recording { .. } => self.recorder.stop(),
+                    State::Stopping => {}
+                },
+                TrayCommand::PauseResume => {
+                    if let State::Recording { paused } = self.recorder.state() {
+                        self.recorder.set_paused(!paused);
+                    }
+                }
+                TrayCommand::Stop => {
+                    if self.recorder.state() != State::Idle {
+                        self.recorder.stop();
+                    }
+                }
+                TrayCommand::ToggleAutoRecord => {
+                    self.settings.auto_record_meetings = !self.settings.auto_record_meetings;
+                    if self.settings.auto_record_meetings {
+                        self.settings.detect_meetings = true;
+                    }
+                    let _ = self.settings.save();
+                }
+                TrayCommand::ToggleAutostart => {
+                    self.apply_autostart(!self.settings.launch_at_startup);
+                }
+                TrayCommand::Quit => self.request_quit(),
+            }
+        }
+        let snap = self.tray_snapshot();
+        let key = (
+            self.recorder.state(),
+            snap.auto_record,
+            snap.autostart,
+            snap.lang,
+        );
+        if self.last_tray_sync != Some(key) {
+            if let Some(tray) = &self.tray {
+                tray.sync(&snap);
+            }
+            self.last_tray_sync = Some(key);
         }
     }
 
@@ -2578,8 +2713,19 @@ impl eframe::App for WettekApp {
         let ctx = ui.ctx().clone();
 
         if self.quit_after_install {
+            self.really_quit = true;
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
+        if ctx.input(|i| i.viewport().close_requested()) && !self.really_quit {
+            if self.settings.launch_at_startup && self.tray.is_some() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            } else {
+                self.tray.take();
+                self.really_quit = true;
+            }
+        }
+        self.handle_tray(&ctx);
         if !self.window_clamped {
             self.window_clamped = true;
             let rect = ui.input(|i| i.viewport().outer_rect);
@@ -2761,6 +2907,18 @@ impl eframe::App for WettekApp {
                                                 }
                                             });
                                         });
+                                        ui.add_space(6.0);
+                                        let mut autostart_val = self.settings.launch_at_startup;
+                                        let changed = check_scoped(ui, |ui| {
+                                            ui.checkbox(
+                                                &mut autostart_val,
+                                                crate::i18n::tr(lang, crate::i18n::T::LaunchAtStartupLabel),
+                                            )
+                                            .changed()
+                                        });
+                                        if changed {
+                                            self.apply_autostart(autostart_val);
+                                        }
                                 });
 settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionYou));
                                 ui.indent("settings-sec-you", |ui| {
@@ -2793,6 +2951,14 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::RecordingSection));
                                             &mut self.settings.detect_meetings,
                                             crate::i18n::tr(lang, crate::i18n::T::DetectMeetingsLabel),
                                         ));
+                                        if self.settings.detect_meetings {
+                                            ui.indent("autorec-indent", |ui| {
+                                                check_scoped(ui, |ui| ui.checkbox(
+                                                    &mut self.settings.auto_record_meetings,
+                                                    crate::i18n::tr(lang, crate::i18n::T::AutoRecordMeetingsLabel),
+                                                ));
+                                            });
+                                        }
                                         if self.settings.auto_stop_silence {
                                             ui.indent("silence-indent", |ui| {
                                                 field_label(ui, crate::i18n::tr(lang, crate::i18n::T::AutoStopMinutes));

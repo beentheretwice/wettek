@@ -10,7 +10,9 @@ settings.json and closes the dialog:
 - **App**: `Theme` combo (System / Windows 11 Light / Default pastel /
   Dark; applied live, System follows OS light/dark live via ThemeWatcher),
   `Language` combo (the only language switch — the "•••" menu has no
-  language submenu)
+  language submenu), `Launch at Windows startup (minimize to tray)`
+  checkbox (writes/removes HKCU Run `"<exe>" --autostart`; when on, X hides
+  to tray)
 - **You**: `Your name` (identity for summaries + whisper bias); its
   dependent `Name pronunciation` appears indented only while a name is
   set (progressive disclosure)
@@ -46,7 +48,7 @@ Esc → close window (egui default)
   transcription, which chains into summarize)
 - No language entries in the "•••" menu (removed 2026-12-09); the settings combo is the only switch
 
-- Recording section: "Detect conference meetings (Teams, Meet)" / "Détecter les réunions (Teams, Meet)" checkbox (`settings.detect_meetings`, default true).
+- Recording section: "Detect conference meetings (Teams, Meet)" / "Détecter les réunions (Teams, Meet)" checkbox (`settings.detect_meetings`, default true), with indented "Automatically record detected meetings" / "Enregistrer automatiquement les réunions détectées" (`settings.auto_record_meetings`, default false, visible only while meeting detection is on).
 
 ## What Proves It Works
 Editing `Model` → Save → `%APPDATA%/WettekNotes/settings.json` contains the new

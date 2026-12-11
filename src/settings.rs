@@ -66,6 +66,10 @@ pub struct Settings {
     pub silence_minutes: u32,
     #[serde(default = "default_true")]
     pub detect_meetings: bool,
+    #[serde(default)]
+    pub auto_record_meetings: bool,
+    #[serde(default)]
+    pub launch_at_startup: bool,
 }
 
 fn default_base_url() -> String {
@@ -125,6 +129,8 @@ impl Default for Settings {
             auto_stop_silence: true,
             silence_minutes: 5,
             detect_meetings: true,
+            auto_record_meetings: false,
+            launch_at_startup: false,
         }
     }
 }

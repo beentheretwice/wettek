@@ -4,6 +4,8 @@
 
 mod app;
 pub mod asr;
+pub mod autostart;
+pub mod tray;
 pub mod bench;
 pub mod meeting;
 pub mod observers;
@@ -119,12 +121,14 @@ fn main() -> eframe::Result<()> {
         std::process::exit(code);
     }
 
+    let start_hidden = args.iter().any(|a| a == autostart::AUTOSTART_ARG);
+    if !proc::ensure_single_gui_instance() {
+        return Ok(());
+    }
     let options = eframe::NativeOptions {
-        viewport: egui_viewport(),
+        viewport: egui_viewport().with_visible(!start_hidden),
         ..Default::default()
     };
-    proc::kill_other_instances("WettekNotes.exe");
-    std::thread::sleep(std::time::Duration::from_millis(300));
     eframe::run_native(
         "WettekNotes",
         options,
@@ -132,7 +136,7 @@ fn main() -> eframe::Result<()> {
             let startup_settings = settings::Settings::load();
             let mode = ui_theme::UiTheme::from_name(&startup_settings.theme);
             native_ui::apply(&cc.egui_ctx, mode);
-            Ok(Box::new(app::WettekApp::new(root, cc.egui_ctx.clone())))
+            Ok(Box::new(app::WettekApp::new(root, cc.egui_ctx.clone(), start_hidden)))
         }),
     )
 }

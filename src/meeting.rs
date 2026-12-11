@@ -112,6 +112,25 @@ fn cosine_sim(a: &[f32], b: &[f32]) -> f32 {
     (1.0 - cosine_distance(a, b)) as f32
 }
 
+pub fn meeting_app_name(app: &MeetingApp) -> String {
+    match app {
+        MeetingApp::Teams => "Microsoft Teams".to_string(),
+        MeetingApp::Meet => "Google Meet".to_string(),
+        MeetingApp::Zoom => "Zoom".to_string(),
+        MeetingApp::Slack => "Slack".to_string(),
+        MeetingApp::Other(n) => n.clone(),
+    }
+}
+
+pub fn should_auto_record(
+    auto_record: bool,
+    detect_meetings: bool,
+    already_recorded_this_call: bool,
+    is_idle: bool,
+) -> bool {
+    auto_record && detect_meetings && !already_recorded_this_call && is_idle
+}
+
 pub fn tightened_timeout(base: Duration, meeting_ended: bool) -> Duration {
     if meeting_ended {
         base.min(Duration::from_secs(10))
@@ -336,6 +355,15 @@ mod tests {
         let out = assign_names(&clusters, &roster, &voices, &AssignConfig::default());
         assert_eq!(out.len(), 2);
         assert!(out.iter().all(|a| a.name.is_some()));
+    }
+
+    #[test]
+    fn auto_record_is_opt_in_and_deduped_per_call() {
+        assert!(!should_auto_record(false, true, false, true));
+        assert!(!should_auto_record(true, false, false, true));
+        assert!(!should_auto_record(true, true, true, true));
+        assert!(!should_auto_record(true, true, false, false));
+        assert!(should_auto_record(true, true, false, true));
     }
 
     #[test]

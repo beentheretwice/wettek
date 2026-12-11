@@ -18,4 +18,5 @@ labels via `src/i18n.rs` (`tr()` table) for the active language.
 | [settings.md](settings.md) | LLM settings window | "•••" menu → "Settings…" | Editable endpoint/model/key; Save persists |
 | [self-install.md](self-install.md) | Per-user install/uninstall | "•••" menu → state-dependent entry | Shortcut + install dir appear/disappear; user data preserved |
 | [first-run-setup.md](first-run-setup.md) | Dependency check + guided install | automatic at startup when components missing | Dialog lists missing parts; install shows progress; banner on completion |
-| [meeting-detect.md](meeting-detect.md) | Detect Teams/Zoom/Meet calls via Win32 UIA, prompt to record, roster capture, hybrid meeting-end stop |
+| [meeting-detect.md](meeting-detect.md) | Detect Teams/Zoom/Meet calls via Win32 UIA, prompt or opt-in auto-record, roster capture, hybrid meeting-end stop |
+| [tray-and-startup.md](tray-and-startup.md) | System tray quick actions, close-to-tray, per-user HKCU autostart, single-instance focus handoff |

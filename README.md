@@ -20,6 +20,7 @@ cargo run --release            # GUI
 WettekNotes --selftest 8            # headless end-to-end check (records 8 s incl. a pause cycle)
 WettekNotes --list-devices          # show capture/render devices
 WettekNotes --dir D:\rec            # custom recordings root (default: %APPDATA%\WettekNotes\recordings)
+WettekNotes --autostart             # launch hidden in the system tray (per-user startup entry)
 WettekNotes --transcribe recordings/<session>    # transcript.md + transcript.json (Me / Speaker 1..N)
 WettekNotes --summarize recordings/<session>     # summary.md via Kimi for Coding (see Settings)
 ```
