@@ -2389,11 +2389,24 @@ impl WettekApp {
                         } else {
                             crate::i18n::tr(lang, crate::i18n::T::PlayerMute)
                         };
-                        if ui.small_button(mute_label).clicked() {
+                        let btn_size = ui.spacing().interact_size.y;
+                        let mute_resp = ui
+                            .add(
+                                egui::Button::new("")
+                                    .min_size(egui::Vec2::splat(btn_size)),
+                            )
+                            .on_hover_text(mute_label);
+                        paint_speaker_icon(
+                            ui,
+                            mute_resp.rect.shrink(btn_size * 0.22),
+                            p.muted,
+                            theme::cur().label,
+                        );
+                        if mute_resp.clicked() {
                             p.set_muted(!p.muted);
-                            self.settings.player_volume = p.volume;
                             let _ = self.settings.save();
                         }
+                        ui.add_space(btn_size * 0.25);
                         if ui.available_width() > 130.0 {
                             let mut vol = p.volume;
                             let r = ui.scope(|ui| {
@@ -2913,6 +2926,45 @@ fn pointer_in_visible(ui: &egui::Ui, rect: egui::Rect) -> bool {
     ui.input(|i| i.pointer.interact_pos().or_else(|| i.pointer.hover_pos()))
         .map(|p| rect.intersect(ui.clip_rect()).contains(p))
         .unwrap_or(false)
+}
+
+fn paint_speaker_icon(ui: &egui::Ui, r: egui::Rect, muted: bool, color: egui::Color32) {
+    let w = r.width();
+    let h = r.height();
+    let c = r.center();
+    let stroke = egui::Stroke::new((w * 0.09).max(1.0), color);
+    let body = egui::Rect::from_min_max(
+        egui::pos2(r.left(), c.y - h * 0.18),
+        egui::pos2(r.left() + w * 0.26, c.y + h * 0.18),
+    );
+    ui.painter().rect_filled(body, 1.0, color);
+    let cone = vec![
+        egui::pos2(r.left() + w * 0.22, c.y - h * 0.18),
+        egui::pos2(r.left() + w * 0.52, c.y - h * 0.42),
+        egui::pos2(r.left() + w * 0.52, c.y + h * 0.42),
+        egui::pos2(r.left() + w * 0.22, c.y + h * 0.18),
+    ];
+    ui.painter().add(egui::Shape::convex_polygon(cone, color, egui::Stroke::NONE));
+    if muted {
+        let x0 = egui::pos2(r.left() + w * 0.64, c.y - h * 0.2);
+        let x1 = egui::pos2(r.left() + w * 0.94, c.y + h * 0.2);
+        let x2 = egui::pos2(r.left() + w * 0.94, c.y - h * 0.2);
+        let x3 = egui::pos2(r.left() + w * 0.64, c.y + h * 0.2);
+        ui.painter().line_segment([x0, x1], stroke);
+        ui.painter().line_segment([x2, x3], stroke);
+    } else {
+        let origin = egui::pos2(r.left() + w * 0.52, c.y);
+        for rad in [0.24, 0.42] {
+            let steps = 8;
+            let pts: Vec<egui::Pos2> = (0..=steps)
+                .map(|i| {
+                    let a = (-0.6 + 1.2 * i as f32 / steps as f32) * std::f32::consts::FRAC_PI_2;
+                    egui::pos2(origin.x + a.cos() * w * rad, origin.y + a.sin() * w * rad)
+                })
+                .collect();
+            ui.painter().add(egui::Shape::line(pts, stroke));
+        }
+    }
 }
 
 fn click_on_top_layer(ui: &egui::Ui) -> bool {

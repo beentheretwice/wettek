@@ -276,15 +276,45 @@ impl Player {
         self.seek(self.position_s() + delta_s);
     }
 
-    pub fn set_volume(&self, vol: f32) {
-        let v = vol.clamp(0.0, 1.0);
-        let gain = if self.muted { 0.0 } else { v };
-        self.shared.gain_bits.store(gain.to_bits(), Ordering::Relaxed);
+    pub fn set_volume(&mut self, vol: f32) {
+        self.volume = vol.clamp(0.0, 1.0);
+        self.apply_gain();
     }
 
     pub fn set_muted(&mut self, muted: bool) {
         self.muted = muted;
-        self.set_volume(self.volume);
+        self.apply_gain();
+    }
+
+    pub fn current_gain(&self) -> f32 {
+        f32::from_bits(self.shared.gain_bits.load(Ordering::Relaxed))
+    }
+
+    fn apply_gain(&self) {
+        let gain = if self.muted { 0.0 } else { self.volume };
+        self.shared.gain_bits.store(gain.to_bits(), Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    fn for_test(volume: f32) -> Self {
+        let (_tx, rx) = mpsc::channel();
+        Self {
+            shared: Arc::new(Shared {
+                buffer: RwLock::new(None),
+                pos_samples: AtomicU64::new(0),
+                start_samples: AtomicU64::new(0),
+                end_samples: AtomicU64::new(0),
+                playing: AtomicBool::new(false),
+                gain_bits: AtomicU32::new(volume.to_bits()),
+                out_rate: SAMPLE_RATE,
+            }),
+            rx,
+            _stream: None,
+            duration_s: 10.0,
+            mode: PlayMode::Session,
+            volume,
+            muted: false,
+        }
     }
 }
 
@@ -538,6 +568,21 @@ mod tests {
         }
         assert_eq!(g, 0.0);
         assert!(slew_step(0.0, 1.0) > 0.0 && slew_step(0.0, 1.0) < 0.02);
+    }
+
+    #[test]
+    fn volume_slider_updates_state_and_mute_restores_chosen_level() {
+        let mut p = Player::for_test(0.8);
+        p.set_volume(0.3);
+        assert!((p.volume - 0.3).abs() < 1e-6);
+        assert!((p.current_gain() - 0.3).abs() < 1e-6);
+        p.set_muted(true);
+        assert_eq!(p.current_gain(), 0.0);
+        assert!((p.volume - 0.3).abs() < 1e-6);
+        p.set_muted(false);
+        assert!((p.current_gain() - 0.3).abs() < 1e-6);
+        p.set_volume(1.5);
+        assert_eq!(p.volume, 1.0);
     }
 
     #[test]

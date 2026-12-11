@@ -27,7 +27,7 @@ Right-click transcript line → copy menu.
   painter scrubber (hover/press thumb, click or drag to seek with an
   `is_scrubbing` guard so playback never fights the thumb), `Play`/`Lecture`
   / `Pause`, `-5 s` / `+15 s` skip buttons, monospace `elapsed / total`,
-  and a right-aligned volume widget (mute toggle + slider on wide windows,
+  and a right-aligned volume widget (native-height speaker-icon mute button (tooltip Mute/Unmute or Couper le son/Rétablir le son, painter waves/x) + spaced slider on wide windows,
   popover on narrow windows; persisted in `settings.player_volume`).
 - Audio decodes on a background thread (`opus_pure::OggOpusReader` +
   `OpusDecoder` at 48 kHz, mixed with `start_offset_ms` alignment) and plays
