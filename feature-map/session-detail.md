@@ -17,10 +17,39 @@ marked, replace atomically). Old summaries without citations show an
 bubbles (user's "Me" turns right-aligned in accent bubbles labeled with the
 settings name when set, others left in card bubbles, max 0.618 width,
 caption "Name · mm:ss" above each)
-(timestamp, colored speaker, text). Right-click transcript line → copy menu.
+(timestamp, colored speaker, text; caption timestamp seeks full-session
+playback, `Play this message`/`Écouter ce message` plays the single turn).
+Right-click transcript line → copy menu.
+
+## Recording player and synced transcript
+- When a transcribed session has audio tracks, a pinned bottom transport bar
+  (`player_bar`) appears below the transcript scroll area: full-width
+  painter scrubber (hover/press thumb, click or drag to seek with an
+  `is_scrubbing` guard so playback never fights the thumb), `Play`/`Lecture`
+  / `Pause`, `-5 s` / `+15 s` skip buttons, monospace `elapsed / total`,
+  and a right-aligned volume widget (mute toggle + slider on wide windows,
+  popover on narrow windows; persisted in `settings.player_volume`).
+- Audio decodes on a background thread (`opus_pure::OggOpusReader` +
+  `OpusDecoder` at 48 kHz, mixed with `start_offset_ms` alignment) and plays
+  through a `cpal` WASAPI stream (`src/player.rs`), with allocation-free
+  output callbacks and linear rate conversion when the device rate differs.
+- While playing or paused mid-session, the active turn (binary search
+  `active_index_at`) gets an accent border and tinted fill. When the active
+  turn changes and Follow is on, the transcript smoothly scrolls that bubble
+  toward the top quarter of the viewport (280 ms `ease_out_cubic`, skipped
+  when Windows animations are disabled).
+- Manual mouse-wheel scrolling pauses follow and reveals a `Follow
+  playback`/`Suivre la lecture` chip in the find bar; clicking it resumes
+  follow and jumps to the active turn.
+- Clicking a bubble's timestamp seeks and plays the full session from that
+  time; clicking `Play this message`/`Écouter ce message` plays only that
+  utterance's range (plus a 150 ms tail) and stops at the end of the clip.
 
 ## Keyboard Shortcuts
 - Esc → back to list
+- Space → play/pause recording (when not typing in a text field)
+- Left / Right → seek -5 s / +15 s
+- M → mute / unmute player
 
 ## Deterministic Selectors / Accessibility Labels
 - Toolbar (single row, wraps only below min width): `< Back`/`< Retour`,

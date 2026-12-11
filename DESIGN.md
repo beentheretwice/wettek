@@ -35,6 +35,8 @@ border/divider #E0D58A; accent/selection/link/caret/status stay native.
 | Settings dialog | 547.2dp content width (456 × 1.2) · centered in viewport (anchor CENTER_CENTER + constrain_to content_rect; scroll reset to App on open) · inner margin L28/R20/T14/B12 · categories ordered App → You → Recording → Transcription → Summaries · category bodies indented via `ui.indent` |
 | Top InfoBar | `egui::Panel::top` above List/Detail · `bg_info` (light: 9% accent over white #E7F1FF; dark: 19% accent over window) + 3dp `border_info` left bar · bold title + message + stacked action buttons (1 primary) · status banners use 9% `tint_over` surfaces + `ensure_contrast` AA text, auto-dismiss 4 s |
 | Numerals | live numbers Monospace (`fmt_duration` always `.monospace()`) |
+| Player bar | pinned bottom of session detail · full-width painter scrubber (`accent` fill + 4–5.5dp thumb, `separator` track, `is_scrubbing` guard) · Play/Pause + −5 s/+15 s + tabular `elapsed / total` + right-aligned mute/slider (popover <130dp free width) · volume persisted in `settings.player_volume` |
+| Synced transcript | active turn = `tint_over(accent, bg_card, 28)` + 1dp `accent` stroke · turn change smooth-scrolls bubble to 25% viewport height over 280 ms `ease_out_cubic` · wheel pauses follow + `Follow playback` chip · per-message clip play (+150 ms tail) via `cpal` + `opus_pure` |
 | Motion | view transition 220 ms ease-out · REC pulse 1.6 s; gated on `SPI_GETCLIENTAREAANIMATION` |
 | Scrollbars | `VisibleWhenNeeded` on every `ScrollArea` |
 | Layout | single-pane List ↔ Detail; narrow mode (<600dp): vertical stacking per proportional-layout-system §2 |

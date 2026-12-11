@@ -70,6 +70,8 @@ pub struct Settings {
     pub auto_record_meetings: bool,
     #[serde(default)]
     pub launch_at_startup: bool,
+    #[serde(default = "default_player_volume")]
+    pub player_volume: f32,
 }
 
 fn default_base_url() -> String {
@@ -84,6 +86,10 @@ fn default_theme() -> String {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_player_volume() -> f32 {
+    0.8
 }
 
 fn default_silence_minutes() -> u32 {
@@ -131,6 +137,7 @@ impl Default for Settings {
             detect_meetings: true,
             auto_record_meetings: false,
             launch_at_startup: false,
+            player_volume: 0.8,
         }
     }
 }

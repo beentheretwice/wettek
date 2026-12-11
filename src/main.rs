@@ -18,6 +18,7 @@ mod humantime;
 mod icon;
 mod i18n;
 mod install;
+mod player;
 mod proc;
 mod error;
 mod recorder;

@@ -99,6 +99,14 @@ pub struct WettekApp {
     last_tray_sync: Option<(State, bool, bool, crate::i18n::Lang)>,
     recording_active: Arc<AtomicBool>,
     settings_just_opened: bool,
+    player: Option<crate::player::Player>,
+    player_dir: Option<PathBuf>,
+    player_failed: bool,
+    is_scrubbing: bool,
+    scrub_pos_s: f64,
+    follow_playback: bool,
+    last_active_turn: Option<usize>,
+    scroll_anim: Option<(f32, f32, std::time::Instant)>,
 
     jobs: HashMap<PathBuf, Job>,
     job_queue: Vec<PathBuf>,
@@ -243,6 +251,14 @@ impl WettekApp {
             },
             recording_active,
             settings_just_opened: false,
+            player: None,
+            player_dir: None,
+            player_failed: false,
+            is_scrubbing: false,
+            scrub_pos_s: 0.0,
+            follow_playback: true,
+            last_active_turn: None,
+            scroll_anim: None,
             active_meeting: None,
             meeting_roster: Vec::new(),
             meeting_ended: false,
@@ -315,6 +331,7 @@ impl WettekApp {
     }
 
     fn open_detail(&mut self, dir: PathBuf) {
+        self.stop_player();
         let meta: Option<SessionMeta> = std::fs::read_to_string(dir.join("meta.json"))
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok());
@@ -1509,6 +1526,7 @@ impl WettekApp {
     /// Session detail: summary + transcript, in-app (returns true on back).
     fn detail_view(&mut self, ui: &mut egui::Ui, data: &mut DetailData) -> bool {
         let mut back = false;
+        self.ensure_player_for(data);
 
         if !ui.ctx().egui_wants_keyboard_input()
             && !self.show_settings
@@ -1661,6 +1679,15 @@ impl WettekApp {
             ui.ctx().memory_mut(|m| m.request_focus(find_id));
         }
         ui.horizontal(|ui| {
+            if !self.follow_playback && self.player.as_ref().map(|p| p.is_playing()).unwrap_or(false) {
+                if ui
+                    .small_button(crate::i18n::tr(self.lang, crate::i18n::T::FollowPlayback))
+                    .clicked()
+                {
+                    self.follow_playback = true;
+                    self.last_active_turn = None;
+                }
+            }
             if !find_terms.is_empty() {
                 if matches.is_empty() {
                     ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::NoMatches)).small().color(theme::cur().label_secondary));
@@ -1717,10 +1744,26 @@ impl WettekApp {
             None
         };
         let mut turn_rects: Vec<egui::Rect> = Vec::new();
-        ScrollArea::vertical()
+        let clip_top = ui.clip_rect().top();
+        let viewport_h = ui.clip_rect().height();
+        let active_turn = self.player.as_ref().and_then(|p| {
+            let starts: Vec<f64> = turns.iter().map(|u| u.start).collect();
+            crate::player::active_index_at(&starts, p.position_s())
+        });
+        let mut t_scroll = ScrollArea::vertical()
             .auto_shrink([false, false])
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
-            .show(ui, |ui| {
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded);
+        if let Some((from, to, t0)) = self.scroll_anim {
+            let k = (t0.elapsed().as_secs_f32() / 0.28).min(1.0);
+            let y = from + (to - from) * crate::motion::ease_out_cubic(k);
+            t_scroll = t_scroll.vertical_scroll_offset(y);
+            if k >= 1.0 {
+                self.scroll_anim = None;
+            } else {
+                ui.ctx().request_repaint();
+            }
+        }
+        let t_out = t_scroll.show(ui, |ui| {
 
             if let Some(rect) = scroll_target {
                 ui.scroll_to_rect(rect, Some(Align::Center));
@@ -2031,8 +2074,9 @@ impl WettekApp {
                 } else {
                     u.speaker.clone()
                 };
+                let is_active = Some(i) == active_turn;
                 let bubble_w = (ui.available_width() * 0.618).max(200.0);
-                let caption = format!("{} · {}", display, fmt_duration(u.start));
+                let has_player = self.player.is_some();
                 let row = ui
                     .scope(|ui| {
                         ui.horizontal(|ui| {
@@ -2043,17 +2087,58 @@ impl WettekApp {
                             ui.vertical(|ui| {
                                 ui.set_max_width(bubble_w);
                                 ui.horizontal(|ui| {
+                                    let mut stamp_clicked = false;
+                                    let mut clip_clicked = false;
                                     if is_user {
                                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                            ui.label(RichText::new(&caption).small().color(theme::cur().label_secondary));
+                                            ui.label(RichText::new(&display).small().color(theme::cur().label_secondary));
+                                            if has_player {
+                                                stamp_clicked = ui.add(
+                                                    egui::Button::new(RichText::new(fmt_duration(u.start)).small().color(theme::cur().accent_text)).frame(false),
+                                                ).clicked();
+                                            } else {
+                                                ui.label(RichText::new(fmt_duration(u.start)).small().color(theme::cur().label_secondary));
+                                            }
                                         });
                                     } else {
-                                        ui.label(RichText::new(&caption).small().color(theme::cur().label_secondary));
+                                        ui.label(RichText::new(&display).small().color(theme::cur().label_secondary));
+                                        if has_player {
+                                            stamp_clicked = ui.add(
+                                                egui::Button::new(RichText::new(fmt_duration(u.start)).small().color(theme::cur().accent_text)).frame(false),
+                                            ).on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::PlayerPlay)).clicked();
+                                            clip_clicked = ui.add(
+                                                egui::Button::new(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::PlayMessage)).small().color(theme::cur().label_secondary)).frame(false),
+                                            ).clicked();
+                                        } else {
+                                            ui.label(RichText::new(fmt_duration(u.start)).small().color(theme::cur().label_secondary));
+                                        }
+                                    }
+                                    if let Some(p) = &mut self.player {
+                                        if stamp_clicked {
+                                            p.seek(u.start);
+                                            p.play_session();
+                                            self.follow_playback = true;
+                                        } else if clip_clicked {
+                                            p.play_clip(u.start, u.end);
+                                            self.follow_playback = true;
+                                        }
                                     }
                                 });
-                                let fill = if is_user { theme::cur().accent } else { theme::cur().bg_card };
+                                let fill = if is_user {
+                                    theme::cur().accent
+                                } else if is_active {
+                                    crate::ui_theme::tint_over(theme::cur().accent, theme::cur().bg_card, 28)
+                                } else {
+                                    theme::cur().bg_card
+                                };
+                                let stroke = if is_active && !is_user {
+                                    egui::Stroke::new(1.0, theme::cur().accent)
+                                } else {
+                                    egui::Stroke::NONE
+                                };
                                 egui::Frame::default()
                                     .fill(fill)
+                                    .stroke(stroke)
                                     .inner_margin(egui::Margin::symmetric(10, 8))
                                     .show(ui, |ui| {
                                         ui.set_max_width((bubble_w - 2.0 * BUBBLE_PAD).max(80.0));
@@ -2061,8 +2146,6 @@ impl WettekApp {
                                     });
                             });
                         });
-                        if is_user {
-                        }
                     })
                     .response;
                 if find_terms.is_empty() || matches.contains(&i) {
@@ -2097,7 +2180,239 @@ impl WettekApp {
             }
             self.detail_turn_rects = turn_rects;
         });
+        let cur_y = t_out.state.offset().y;
+        let pointer_in_scroll = ui
+            .input(|i| i.pointer.hover_pos())
+            .map(|p| t_out.inner_rect.contains(p))
+            .unwrap_or(false);
+        let manual_wheel = pointer_in_scroll && ui.input(|i| i.smooth_scroll_delta.y.abs() > 0.0);
+        if manual_wheel && self.scroll_anim.is_none() {
+            self.follow_playback = false;
+        }
+        if active_turn != self.last_active_turn {
+            self.last_active_turn = active_turn;
+            if self.follow_playback && find_terms.is_empty() {
+                if let Some(idx) = active_turn {
+                    if let Some(rect) = self.detail_turn_rects.get(idx) {
+                        let content_top = rect.top() - clip_top + cur_y;
+                        let target = (content_top - viewport_h * 0.25).max(0.0);
+                        if (target - cur_y).abs() > 4.0 {
+                            let from = if crate::motion::animations_enabled() { cur_y } else { target };
+                            self.scroll_anim = Some((from, target, std::time::Instant::now()));
+                            ui.ctx().request_repaint();
+                        }
+                    }
+                }
+            }
+        }
+        self.player_bar(ui);
+        if back {
+            self.stop_player();
+        }
         back
+    }
+
+    fn stop_player(&mut self) {
+        self.player = None;
+        self.player_dir = None;
+        self.player_failed = false;
+        self.is_scrubbing = false;
+        self.last_active_turn = None;
+        self.scroll_anim = None;
+    }
+
+    fn ensure_player_for(&mut self, data: &DetailData) {
+        if data.utterances.is_empty() || self.player_dir.as_deref() == Some(data.dir.as_path()) {
+            return;
+        }
+        self.stop_player();
+        let Some(meta) = self
+            .sessions
+            .iter()
+            .find(|s| s.dir == data.dir)
+            .and_then(|s| s.meta.as_ref())
+        else {
+            return;
+        };
+        if meta.tracks.is_empty() {
+            return;
+        }
+        match crate::player::Player::load_session(&data.dir, &meta.tracks, self.settings.player_volume) {
+            Ok(p) => {
+                self.player = Some(p);
+                self.player_dir = Some(data.dir.clone());
+            }
+            Err(_) => self.player_failed = true,
+        }
+    }
+
+    fn player_bar(&mut self, ui: &mut egui::Ui) {
+        if self.player_dir.is_none() {
+            return;
+        }
+        let lang = self.lang;
+        if self.player_failed {
+            ui.label(
+                RichText::new(crate::i18n::tr(lang, crate::i18n::T::PlayerLoadFailed))
+                    .small()
+                    .color(theme::cur().text_danger),
+            );
+            return;
+        }
+        if !ui.ctx().egui_wants_keyboard_input() && !self.show_settings {
+            let mut toggle = false;
+            let mut skip = 0.0;
+            let mut mute = false;
+            ui.input(|i| {
+                if i.key_pressed(egui::Key::Space) { toggle = true; }
+                if i.key_pressed(egui::Key::ArrowLeft) { skip -= 5.0; }
+                if i.key_pressed(egui::Key::ArrowRight) { skip += 15.0; }
+                if i.key_pressed(egui::Key::M) { mute = true; }
+            });
+            if let Some(p) = &mut self.player {
+                if toggle { p.toggle(); }
+                if skip != 0.0 { p.skip(skip); }
+                if mute {
+                    p.set_muted(!p.muted);
+                    self.settings.player_volume = p.volume;
+                    let _ = self.settings.save();
+                }
+            }
+        }
+        let Some(p) = self.player.as_mut() else { return };
+        let ready = p.duration_s > 0.0;
+        let playing = p.is_playing();
+        let duration = p.duration_s.max(0.01);
+        let live_pos = p.position_s().min(duration);
+
+        ui.add_space(4.0);
+        ui.separator();
+        egui::Frame::new()
+            .fill(theme::cur().bg_card)
+            .inner_margin(egui::Margin::symmetric(10, 6))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let bar_h = ui.spacing().interact_size.y * 0.55;
+                let (rect, resp) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), bar_h),
+                    egui::Sense::click_and_drag(),
+                );
+                let pos_frac = if self.is_scrubbing {
+                    (self.scrub_pos_s / duration).clamp(0.0, 1.0) as f32
+                } else {
+                    (live_pos / duration).clamp(0.0, 1.0) as f32
+                };
+                let cy = rect.center().y;
+                let track = egui::Rect::from_min_max(
+                    egui::pos2(rect.left(), cy - 2.0),
+                    egui::pos2(rect.right(), cy + 2.0),
+                );
+                ui.painter().rect_filled(track, 2.0, theme::cur().separator);
+                let played_x = rect.left() + rect.width() * pos_frac;
+                let played = egui::Rect::from_min_max(
+                    egui::pos2(rect.left(), cy - 2.0),
+                    egui::pos2(played_x, cy + 2.0),
+                );
+                ui.painter().rect_filled(played, 2.0, theme::cur().accent);
+                let hovered = resp.hovered() || resp.dragged() || self.is_scrubbing;
+                let radius = if hovered { 5.5 } else { 4.0 };
+                ui.painter().circle_filled(egui::pos2(played_x, cy), radius, theme::cur().accent);
+                if resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if resp.clicked() || resp.dragged() {
+                    if let Some(pos) = resp.interact_pointer_pos() {
+                        let frac = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0) as f64;
+                        self.is_scrubbing = true;
+                        self.scrub_pos_s = frac * duration;
+                    }
+                }
+                if resp.drag_stopped() || (resp.clicked() && self.is_scrubbing) {
+                    p.seek(self.scrub_pos_s);
+                    self.is_scrubbing = false;
+                }
+
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    let label = if playing {
+                        crate::i18n::tr(lang, crate::i18n::T::PlayerPause)
+                    } else {
+                        crate::i18n::tr(lang, crate::i18n::T::PlayerPlay)
+                    };
+                    let play_btn = egui::Button::new(RichText::new(label).strong())
+                        .min_size(egui::Vec2::new(64.0, ui.spacing().interact_size.y));
+                    if ui.add_enabled(ready, play_btn).clicked() {
+                        p.toggle();
+                    }
+                    if ui
+                        .add_enabled(ready, egui::Button::new("-5 s"))
+                        .on_hover_text(crate::i18n::tr(lang, crate::i18n::T::PlayerBack5))
+                        .clicked()
+                    {
+                        p.skip(-5.0);
+                    }
+                    if ui
+                        .add_enabled(ready, egui::Button::new("+15 s"))
+                        .on_hover_text(crate::i18n::tr(lang, crate::i18n::T::PlayerFwd15))
+                        .clicked()
+                    {
+                        p.skip(15.0);
+                    }
+                    let shown_pos = if self.is_scrubbing { self.scrub_pos_s } else { live_pos };
+                    ui.label(
+                        RichText::new(format!(
+                            "{} / {}",
+                            crate::session::fmt_duration(shown_pos),
+                            crate::session::fmt_duration(p.duration_s)
+                        ))
+                        .monospace()
+                        .small()
+                        .color(theme::cur().label_secondary),
+                    );
+                    if !ready {
+                        ui.label(
+                            RichText::new(crate::i18n::tr(lang, crate::i18n::T::LoadingAudio))
+                                .small()
+                                .color(theme::cur().label_secondary),
+                        );
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let mute_label = if p.muted {
+                            crate::i18n::tr(lang, crate::i18n::T::PlayerUnmute)
+                        } else {
+                            crate::i18n::tr(lang, crate::i18n::T::PlayerMute)
+                        };
+                        if ui.small_button(mute_label).clicked() {
+                            p.set_muted(!p.muted);
+                            self.settings.player_volume = p.volume;
+                            let _ = self.settings.save();
+                        }
+                        if ui.available_width() > 130.0 {
+                            let mut vol = p.volume;
+                            let r = ui.scope(|ui| {
+                                ui.spacing_mut().slider_width = 76.0;
+                                ui.add(egui::Slider::new(&mut vol, 0.0..=1.0).show_value(false))
+                            }).inner;
+                            if r.changed() {
+                                p.set_volume(vol);
+                                self.settings.player_volume = p.volume;
+                            }
+                            if r.drag_stopped() {
+                                let _ = self.settings.save();
+                            }
+                            r.on_hover_text(crate::i18n::tr(lang, crate::i18n::T::PlayerVolume));
+                        } else {
+                            ui.menu_button(crate::i18n::tr(lang, crate::i18n::T::PlayerVolume), |ui| {
+                                let mut vol = p.volume;
+                                if ui.add(egui::Slider::new(&mut vol, 0.0..=1.0).show_value(true)).changed() {
+                                    p.set_volume(vol);
+                                    self.settings.player_volume = p.volume;
+                                }
+                            });
+                        }
+                    });
+                });
+            });
     }
 
     fn invalidate_index(&mut self) {
@@ -2741,6 +3056,12 @@ impl WettekApp {
         self.recording_active
             .store(self.recorder.state() != State::Idle, Ordering::Relaxed);
         self.handle_events();
+        if let Some(p) = &mut self.player {
+            p.poll_ready();
+            if p.is_playing() {
+                ctx.request_repaint_after(std::time::Duration::from_millis(60));
+            }
+        }
         self.handle_tray(ctx);
         if ctx.input(|i| i.viewport().close_requested()) && !self.really_quit {
             if self.settings.launch_at_startup && self.tray.is_some() {
