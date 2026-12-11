@@ -1527,6 +1527,11 @@ impl WettekApp {
     fn detail_view(&mut self, ui: &mut egui::Ui, data: &mut DetailData) -> bool {
         let mut back = false;
         self.ensure_player_for(data);
+        if self.player_dir.is_some() {
+            egui::Panel::bottom("detail-player")
+                .frame(egui::Frame::new().fill(theme::cur().bg_window))
+                .show(ui, |ui| self.player_bar(ui));
+        }
 
         if !ui.ctx().egui_wants_keyboard_input()
             && !self.show_settings
@@ -2205,7 +2210,6 @@ impl WettekApp {
                 }
             }
         }
-        self.player_bar(ui);
         if back {
             self.stop_player();
         }
