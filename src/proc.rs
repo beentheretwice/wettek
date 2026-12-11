@@ -91,3 +91,20 @@ pub fn set_suspended(pid: u32, suspend: bool) -> bool {
 pub fn set_suspended(_pid: u32, _suspend: bool) -> bool {
     false
 }
+
+pub(crate) fn terminate_tree(pid: u32) {
+    #[cfg(windows)]
+    {
+        let _ = set_suspended(pid, false);
+        let mut cmd = std::process::Command::new("taskkill");
+        cmd.args(["/PID", &pid.to_string(), "/T", "/F"]);
+        let _ = hide_console(&mut cmd)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+    }
+}

@@ -33,6 +33,7 @@ border/divider #E0D58A; accent/selection/link/caret/status stay native.
 | Touch floor | native (44dp mandate retired 2026-12-09, full-native decision) |
 | Window geometry | phi: 633.6dp fixed width (528 × 1.2, min 547.2dp) · y on 38.2% axis · phi-centered; eframe persistence + first-frame off-screen clamp |
 | Settings dialog | 547.2dp content width (456 × 1.2) · inner margin L20/R12/T12/B12 · categories ordered App → You → Recording → Transcription → Summaries · category bodies indented via `ui.indent` |
+| Top InfoBar | `egui::Panel::top` above List/Detail · `bg_info` (light: 9% accent over white #E7F1FF; dark: 19% accent over window) + 3dp `border_info` left bar · bold title + message + stacked action buttons (1 primary) · status banners use 9% `tint_over` surfaces + `ensure_contrast` AA text, auto-dismiss 4 s |
 | Numerals | live numbers Monospace (`fmt_duration` always `.monospace()`) |
 | Motion | view transition 220 ms ease-out · REC pulse 1.6 s; gated on `SPI_GETCLIENTAREAANIMATION` |
 | Scrollbars | `VisibleWhenNeeded` on every `ScrollArea` |

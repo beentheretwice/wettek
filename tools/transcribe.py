@@ -43,42 +43,57 @@ def main() -> int:
         prompt = ", ".join(t for t in terms if t) or None
 
     from faster_whisper import WhisperModel
+    from faster_whisper.audio import decode_audio
 
+    print("stage loading-model", file=sys.stderr, flush=True)
     model = WhisperModel(args.model, device="cpu", compute_type="int8")
-    segments, info = model.transcribe(
-        args.input,
-        vad_filter=True,
-        vad_parameters={"min_silence_duration_ms": 500},
-        word_timestamps=True,
-        beam_size=5,
-        initial_prompt=prompt,
-        language=args.language,
-    )
+    print("stage decoding-audio", file=sys.stderr, flush=True)
+    audio = decode_audio(args.input, sampling_rate=16000)
+    total_s = len(audio) / 16000.0
+    chunk_s = 300.0
+    n_chunks = max(1, int((total_s + chunk_s - 1) // chunk_s))
 
     out = {
-        "language": info.language,
-        "language_probability": round(info.language_probability, 3),
+        "language": None,
+        "language_probability": 0.0,
         "segments": [],
     }
-    for seg in segments:
-        entry = {
-            "start": round(seg.start, 3),
-            "end": round(seg.end, 3),
-            "text": seg.text.strip(),
-            "words": [
-                {
-                    "start": round(w.start, 3),
-                    "end": round(w.end, 3),
-                    "word": w.word,
-                    "prob": round(w.probability, 3),
-                }
-                for w in (seg.words or [])
-            ],
-        }
-        out["segments"].append(entry)
-        if args.stream:
-            print(json.dumps(entry, ensure_ascii=False), flush=True)
-        print(f"progress {seg.end:.1f}", file=sys.stderr, flush=True)
+    for idx in range(n_chunks):
+        offset = idx * chunk_s
+        clip = audio[int(offset * 16000):int(min(total_s, (idx + 1) * chunk_s) * 16000)]
+        if len(clip) == 0:
+            break
+        segments, info = model.transcribe(
+            clip,
+            vad_filter=True,
+            vad_parameters={"min_silence_duration_ms": 500},
+            word_timestamps=True,
+            beam_size=5,
+            initial_prompt=prompt,
+            language=out["language"] or args.language,
+        )
+        if out["language"] is None:
+            out["language"] = info.language
+            out["language_probability"] = round(info.language_probability, 3)
+        for seg in segments:
+            entry = {
+                "start": round(offset + seg.start, 3),
+                "end": round(offset + seg.end, 3),
+                "text": seg.text.strip(),
+                "words": [
+                    {
+                        "start": round(offset + w.start, 3),
+                        "end": round(offset + w.end, 3),
+                        "word": w.word,
+                        "prob": round(w.probability, 3),
+                    }
+                    for w in (seg.words or [])
+                ],
+            }
+            out["segments"].append(entry)
+            if args.stream:
+                print(json.dumps(entry, ensure_ascii=False), flush=True)
+        print(f"progress {min(total_s, (idx + 1) * chunk_s):.1f}", file=sys.stderr, flush=True)
 
     with open(args.output, "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, indent=1)

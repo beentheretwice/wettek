@@ -43,6 +43,9 @@ pub struct Palette {
     pub text_danger: Color32,
     pub bg_success: Color32,
     pub text_success: Color32,
+    pub bg_info: Color32,
+    pub border_info: Color32,
+    pub text_info: Color32,
 }
 
 const FALLBACK: Palette = Palette {
@@ -58,8 +61,11 @@ const FALLBACK: Palette = Palette {
     amber: Color32::from_rgb(0x8A, 0x5A, 0x00),
     bg_danger: Color32::from_rgb(0xE8, 0x9A, 0x6B),
     text_danger: Color32::from_rgb(0x6E, 0x14, 0x0B),
-    bg_success: Color32::from_rgb(0xD9, 0xC4, 0x52),
-    text_success: Color32::from_rgb(0x2E, 0x5C, 0x10),
+    bg_success: Color32::from_rgb(0xE9, 0xF5, 0xE9),
+    text_success: Color32::from_rgb(0x1E, 0x7A, 0x1E),
+    bg_info: Color32::from_rgb(0xE5, 0xF1, 0xFB),
+    border_info: Color32::from_rgb(0x0A, 0x84, 0xFF),
+    text_info: Color32::from_rgb(0x2B, 0x2B, 0x2B),
 };
 
 static CURRENT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(UiTheme::Default as u8);
@@ -91,6 +97,34 @@ pub fn cur() -> Palette {
         Ok(g) => *g,
         Err(e) => *e.into_inner(),
     }
+}
+
+pub fn ensure_contrast(fg: Color32, bg: Color32, min_ratio: f64) -> Color32 {
+    if contrast_ratio(fg, bg) >= min_ratio {
+        return fg;
+    }
+    let target = if relative_luminance(bg) > 0.35 {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    };
+    let lerp = |a: u8, b: u8, t: f32| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
+    for step in 1..=20 {
+        let t = step as f32 / 20.0;
+        let cand = Color32::from_rgb(
+            lerp(fg.r(), target.r(), t),
+            lerp(fg.g(), target.g(), t),
+            lerp(fg.b(), target.b(), t),
+        );
+        if contrast_ratio(cand, bg) >= min_ratio {
+            return cand;
+        }
+    }
+    target
+}
+
+pub fn tint_over(tint: Color32, bg: Color32, alpha: u8) -> Color32 {
+    blend_over(Color32::from_rgba_unmultiplied(tint.r(), tint.g(), tint.b(), alpha), bg)
 }
 
 pub fn relative_luminance(c: Color32) -> f64 {
@@ -137,6 +171,24 @@ mod tests {
     fn speaker_color_is_stable() {
         assert_eq!(speaker_color("Speaker 1"), speaker_color("Speaker 1"));
         assert_eq!(speaker_color("Me"), speaker_color("Me"));
+    }
+
+    #[test]
+    fn ensure_contrast_reaches_aa_on_tinted_surface() {
+        let bg = tint_over(Color32::from_rgb(0xC4, 0x2B, 0x1C), Color32::from_rgb(0xDE, 0xDD, 0xDC), 24);
+        let fixed = ensure_contrast(Color32::from_rgb(0xC4, 0x2B, 0x1C), bg, 4.5);
+        assert!(contrast_ratio(fixed, bg) >= 4.5);
+        assert_eq!(ensure_contrast(Color32::BLACK, Color32::WHITE, 4.5), Color32::BLACK);
+    }
+
+    #[test]
+    fn tint_over_keeps_background_dominant() {
+        let white = Color32::WHITE;
+        let blue = Color32::from_rgb(0x0A, 0x84, 0xFF);
+        let t = tint_over(blue, white, 24);
+        assert!(t.b() > t.r());
+        assert!(contrast_ratio(blue, t) >= 2.5);
+        assert_eq!(tint_over(blue, white, 255), blue);
     }
 
     #[test]

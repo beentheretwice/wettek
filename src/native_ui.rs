@@ -100,9 +100,13 @@ fn pastel_palette() -> NativePalette {
 
 fn convert(r: &native_theme::ResolvedTheme) -> Palette {
     let c = &r.colors;
+    let window_bg = to_color32(c.window.background.unwrap_or(native_theme::Color::rgb(1.0, 1.0, 1.0)));
+    let accent = to_color32(c.accent.fill);
     let on_surface = |s: &native_theme::StatusColors| {
         s.standalone.unwrap_or(s.fill)
     };
+    let red = to_color32(on_surface(&c.error));
+    let green = to_color32(on_surface(&c.success));
     let fallback_bg = c.view.background.or(c.window.background);
     Palette {
         bg_window: to_color32(c.window.background.unwrap_or(native_theme::Color::rgb(1.0, 1.0, 1.0))),
@@ -133,10 +137,21 @@ fn convert(r: &native_theme::ResolvedTheme) -> Palette {
         red: to_color32(on_surface(&c.error)),
         green: to_color32(on_surface(&c.success)),
         amber: to_color32(on_surface(&c.warning)),
-        bg_danger: to_color32(c.error.fill),
-        text_danger: to_color32(c.error.foreground),
-        bg_success: to_color32(c.success.fill),
-        text_success: to_color32(c.success.foreground),
+        bg_danger: ui_theme::tint_over(red, window_bg, 24),
+        text_danger: ui_theme::ensure_contrast(red, ui_theme::tint_over(red, window_bg, 24), 4.5),
+        bg_success: ui_theme::tint_over(green, window_bg, 24),
+        text_success: ui_theme::ensure_contrast(green, ui_theme::tint_over(green, window_bg, 24), 4.5),
+        bg_info: if ui_theme::relative_luminance(window_bg) > 0.5 {
+            ui_theme::tint_over(accent, eframe::egui::Color32::WHITE, 24)
+        } else {
+            ui_theme::tint_over(accent, window_bg, 48)
+        },
+        border_info: accent,
+        text_info: to_color32(
+            c.window
+                .foreground
+                .unwrap_or_else(|| native_theme::Color::rgb(0.0, 0.0, 0.0)),
+        ),
     }
 }
 
@@ -183,7 +198,7 @@ mod tests {
 
     #[test]
     fn accent_is_saturated() {
-        for mode in [UiTheme::System, UiTheme::Default, UiTheme::Dark] {
+        for mode in [UiTheme::System, UiTheme::Default, UiTheme::Dark, UiTheme::Win11Light] {
             let p = palette_of(mode);
             let [r, g, b, _] = p.accent.to_array();
             let mx = r.max(g).max(b) as f64 / 255.0;
@@ -194,7 +209,7 @@ mod tests {
 
     #[test]
     fn all_modes_pass_aa() {
-        for mode in [UiTheme::System, UiTheme::Default, UiTheme::Dark] {
+        for mode in [UiTheme::System, UiTheme::Default, UiTheme::Dark, UiTheme::Win11Light] {
             let p = palette_of(mode);
             for bg in [p.bg_window, p.bg_card] {
                 assert!(
@@ -206,8 +221,13 @@ mod tests {
                     "{mode:?} secondary on {bg:?}"
                 );
             }
-            assert!(ui_theme::contrast_ratio(p.text_danger, p.bg_danger) >= 4.5);
-            assert!(ui_theme::contrast_ratio(p.text_success, p.bg_success) >= 4.5);
+            let rd = ui_theme::contrast_ratio(p.text_danger, p.bg_danger);
+            assert!(rd >= 4.5, "{mode:?} danger {rd:.2} ({:?} on {:?})", p.text_danger, p.bg_danger);
+            let rs = ui_theme::contrast_ratio(p.text_success, p.bg_success);
+            assert!(rs >= 4.5, "{mode:?} success {rs:.2} ({:?} on {:?})", p.text_success, p.bg_success);
+            assert!(ui_theme::contrast_ratio(p.text_info, p.bg_info) >= 4.5);
+            let [r, g, b, _] = p.bg_info.to_array();
+            assert!(b > r, "{mode:?} bg_info should be blue-tinted, got {r},{g},{b}");
         }
     }
 }

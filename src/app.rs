@@ -32,6 +32,7 @@ const MAX_PARALLEL: usize = 2;
 struct Job {
     cancel: Arc<AtomicBool>,
     pause: Arc<AtomicBool>,
+    cancelling: bool,
     state: JobState,
 }
 
@@ -86,6 +87,9 @@ pub struct WettekApp {
 
     sessions: Vec<Session>,
     banner: Option<(String, bool)>,
+    banner_seen: Option<String>,
+    banner_since: Option<std::time::Instant>,
+    silence_warning: Option<(u64, std::time::Instant)>,
 
     jobs: HashMap<PathBuf, Job>,
     job_queue: Vec<PathBuf>,
@@ -181,6 +185,9 @@ impl WettekApp {
             track_errors: HashMap::new(),
             sessions,
             banner: None,
+            banner_seen: None,
+            banner_since: None,
+            silence_warning: None,
             jobs: HashMap::new(),
             job_queue: Vec::new(),
             job_progress_rx: prx,
@@ -922,6 +929,7 @@ impl WettekApp {
         let job = Job {
             cancel: Arc::new(AtomicBool::new(false)),
             pause: Arc::new(AtomicBool::new(false)),
+            cancelling: false,
             state: JobState::Queued,
         };
         crate::session::write_job_lock(&dir, "transcribe", 0.0);
@@ -1093,36 +1101,166 @@ impl WettekApp {
         }
     }
 
-    fn recording_controls(&mut self, ui: &mut egui::Ui, paused: bool) {
+    fn set_banner(&mut self, msg: impl Into<String>, ok: bool) {
+        self.banner = Some((msg.into(), ok));
+    }
 
-        if ui.input(|i| i.key_pressed(egui::Key::Space)) {
-            self.recorder.set_paused(!paused);
+    fn update_silence_watchdog(&mut self, ctx: &egui::Context) {
+        let cur_banner = self.banner.as_ref().map(|(m, _)| m.clone());
+        if cur_banner != self.banner_seen {
+            self.banner_seen = cur_banner;
+            self.banner_since = self.banner.as_ref().and(Some(std::time::Instant::now()));
+        } else if self.banner.as_ref().map(|(_, ok)| *ok).unwrap_or(false)
+            && self.banner_since.map(|t| t.elapsed() > std::time::Duration::from_secs(4)).unwrap_or(false)
+        {
+            self.banner = None;
+            self.banner_seen = None;
+            self.banner_since = None;
         }
-
+        let State::Recording { paused } = self.recorder.state() else {
+            self.silence_warning = None;
+            self.auto_stop.warned_at = None;
+            return;
+        };
+        if !self.settings.auto_stop_silence || paused {
+            self.silence_warning = None;
+            self.auto_stop.warned_at = None;
+            return;
+        }
         let now = std::time::Instant::now();
         let peak = self.levels.values().copied().fold(0.0f32, f32::max);
         self.silence.update(peak, now);
-        let mut expired = false;
-        let mut warning_remaining: Option<u64> = None;
-        if self.settings.auto_stop_silence && !paused {
-            match self.auto_stop.update(
-                &self.silence,
-                now,
-                crate::meeting::tightened_timeout(
-                    std::time::Duration::from_secs(u64::from(self.settings.silence_minutes) * 60),
-                    self.meeting_ended,
-                ),
-                if self.meeting_ended { 15 } else { 60 },
-            ) {
-                crate::silence::AutoStopState::Active => {}
-                crate::silence::AutoStopState::Warning { remaining } => {
-                    warning_remaining = Some(remaining.as_secs().max(1));
-                    ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
-                }
-                crate::silence::AutoStopState::Expired => expired = true,
+        match self.auto_stop.update(
+            &self.silence,
+            now,
+            crate::meeting::tightened_timeout(
+                std::time::Duration::from_secs(u64::from(self.settings.silence_minutes) * 60),
+                self.meeting_ended,
+            ),
+            if self.meeting_ended { 15 } else { 60 },
+        ) {
+            crate::silence::AutoStopState::Active => self.silence_warning = None,
+            crate::silence::AutoStopState::Warning { remaining } => {
+                self.silence_warning = Some((remaining.as_secs().max(1), now));
+                ctx.request_repaint_after(std::time::Duration::from_secs(1));
             }
-        } else {
-            self.auto_stop.warned_at = None;
+            crate::silence::AutoStopState::Expired => {
+                self.silence_warning = None;
+                self.auto_stop.keep_recording(&mut self.silence, now);
+                self.recorder.stop();
+                let msg = crate::i18n::tr(self.lang, crate::i18n::T::AutoStoppedBanner).to_string();
+                self.set_banner(msg, true);
+            }
+        }
+    }
+
+    fn top_infobar(&mut self, ui: &mut egui::Ui) {
+        let silence = self.silence_warning;
+        let banner = self.banner.clone();
+        if silence.is_none() && banner.is_none() {
+            return;
+        }
+        egui::Panel::top("top-infobar")
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::cur().bg_window)
+                    .inner_margin(egui::Margin { left: 12, right: 12, top: 8, bottom: 4 }),
+            )
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                if let Some((secs, now)) = silence {
+                    egui::Frame::new()
+                        .fill(theme::cur().bg_info)
+                        .stroke(egui::Stroke::new(1.0, theme::cur().border_info))
+                        .inner_margin(egui::Margin::symmetric(12, 10))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                let (bar_rect, _) = ui.allocate_exact_size(
+                                    egui::vec2(ui.spacing().interact_size.y / 8.0, ui.spacing().interact_size.y * 1.6),
+                                    egui::Sense::hover(),
+                                );
+                                ui.painter().rect_filled(bar_rect, 1.0, theme::cur().border_info);
+                                ui.vertical(|ui| {
+                                    ui.label(
+                                        RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::SilenceWarningTitle))
+                                            .color(theme::cur().text_info)
+                                            .strong(),
+                                    );
+                                    ui.label(
+                                        RichText::new(
+                                            crate::i18n::tr(self.lang, crate::i18n::T::SilenceWarning)
+                                                .replace("{s}", &secs.to_string()),
+                                        )
+                                        .color(theme::cur().text_info),
+                                    );
+                                    ui.add_space(4.0);
+                                    ui.horizontal(|ui| {
+                                        let primary = egui::Button::new(
+                                            RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::KeepRecording))
+                                                .color(egui::Color32::WHITE)
+                                                .strong(),
+                                        )
+                                        .fill(theme::cur().accent);
+                                        if ui.add(primary).clicked() {
+                                            self.auto_stop.keep_recording(&mut self.silence, now);
+                                            self.silence_warning = None;
+                                        }
+                                        if ui
+                                            .add(egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::StopNow)))
+                                            .clicked()
+                                        {
+                                            self.silence_warning = None;
+                                            self.auto_stop.keep_recording(&mut self.silence, now);
+                                            self.recorder.stop();
+                                            let msg = crate::i18n::tr(self.lang, crate::i18n::T::AutoStoppedBanner).to_string();
+                                            self.set_banner(msg, true);
+                                        }
+                                    });
+                                });
+                            });
+                        });
+                } else if let Some((msg, ok)) = banner {
+                    let shown: String = msg.chars().take(160).collect();
+                    let clipped = shown.len() < msg.len();
+                    let (bg, fg) = if ok {
+                        (theme::cur().bg_success, theme::cur().text_success)
+                    } else {
+                        (theme::cur().bg_danger, theme::cur().text_danger)
+                    };
+                    egui::Frame::new()
+                        .fill(bg)
+                        .stroke(egui::Stroke::new(1.0, fg.gamma_multiply(0.35)))
+                        .inner_margin(egui::Margin::symmetric(12, 8))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                let text_w = (ui.available_width() - ui.spacing().interact_size.y).max(80.0);
+                                let resp = ui.add_sized(
+                                    [text_w, 0.0],
+                                    egui::Label::new(RichText::new(shown).color(fg)).wrap().halign(Align::Min),
+                                );
+                                if clipped {
+                                    resp.on_hover_text(msg);
+                                }
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if ui.button("×").clicked() {
+                                        self.banner = None;
+                                    }
+                                });
+                            });
+                        });
+                }
+            });
+    }
+
+    fn recording_controls(&mut self, ui: &mut egui::Ui, paused: bool) {
+
+        if !ui.ctx().egui_wants_keyboard_input()
+            && !self.show_settings
+            && ui.input(|i| i.key_pressed(egui::Key::Space))
+        {
+            self.recorder.set_paused(!paused);
         }
 
         let elapsed = self
@@ -1200,40 +1338,6 @@ impl WettekApp {
             if ui.add(pause_btn).on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipPauseRec)).clicked() {
                 self.recorder.set_paused(!paused);
             }
-            if let Some(secs) = warning_remaining {
-                egui::Frame::group(ui.style())
-                    .fill(theme::cur().bg_card)
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.label(
-                            RichText::new(
-                                crate::i18n::tr(self.lang, crate::i18n::T::SilenceWarning)
-                                    .replace("{s}", &secs.to_string()),
-                            )
-                            .color(theme::cur().amber),
-                        );
-                        ui.horizontal(|ui| {
-                            if ui
-                                .add(
-                                    egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::KeepRecording))
-                                        .min_size(egui::Vec2::new(0.0, ui.spacing().interact_size.y)),
-                                )
-                                .clicked()
-                            {
-                                self.auto_stop.keep_recording(&mut self.silence, now);
-                            }
-                            if ui
-                                .add(
-                                    egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::StopNow))
-                                        .min_size(egui::Vec2::new(0.0, ui.spacing().interact_size.y)),
-                                )
-                                .clicked()
-                            {
-                                expired = true;
-                            }
-                        });
-                    });
-            }
             let stop_btn = egui::Button::new(
                 RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Stop))
                     .text_style(egui::TextStyle::Heading)
@@ -1244,14 +1348,6 @@ impl WettekApp {
             if ui.add(stop_btn).on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipStop)).clicked() {
                 self.recorder.stop();
             }
-            if expired {
-                self.auto_stop.keep_recording(&mut self.silence, now);
-                self.recorder.stop();
-                self.banner = Some((
-                    crate::i18n::tr(self.lang, crate::i18n::T::AutoStoppedBanner).to_string(),
-                    true,
-                ));
-            }
         });
     }
 
@@ -1259,7 +1355,10 @@ impl WettekApp {
     fn detail_view(&mut self, ui: &mut egui::Ui, data: &mut DetailData) -> bool {
         let mut back = false;
 
-        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if !ui.ctx().egui_wants_keyboard_input()
+            && !self.show_settings
+            && ui.input(|i| i.key_pressed(egui::Key::Escape))
+        {
             back = true;
         }
         ui.horizontal_wrapped(|ui| {
@@ -1945,6 +2044,7 @@ impl WettekApp {
                     };
                     let cancel = job.cancel.clone();
                     let pause = job.pause.clone();
+                    let cancelling = job.cancelling;
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(name));
                         match frac {
@@ -1984,12 +2084,21 @@ impl WettekApp {
                             }
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::Cancel)).clicked() {
+                            if cancelling {
+                                ui.label(
+                                    RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::JobCancelling))
+                                        .small()
+                                        .color(theme::cur().label_secondary),
+                                );
+                            } else if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::Cancel)).clicked() {
                                 cancel.store(true, Ordering::Relaxed);
                                 if queued {
                                     self.jobs.remove(&dir);
                                     self.job_queue.retain(|d| d != &dir);
+                                } else if let Some(j) = self.jobs.get_mut(&dir) {
+                                    j.cancelling = true;
                                 }
+                                ui.ctx().request_repaint();
                             }
                             if !queued {
                                 let label = if paused {
@@ -2490,16 +2599,20 @@ impl eframe::App for WettekApp {
         }
 
         let cmd = ui.input(|i| i.modifiers.command);
-        if cmd && ui.input(|i| i.key_pressed(egui::Key::R)) {
+        let typing = ui.ctx().egui_wants_keyboard_input() || self.show_settings;
+        if cmd && !typing && ui.input(|i| i.key_pressed(egui::Key::R)) {
             match self.recorder.state() {
                 State::Idle => self.start_recording(),
                 State::Recording { .. } => self.recorder.stop(),
                 State::Stopping => {}
             }
         }
-        if cmd && ui.input(|i| i.key_pressed(egui::Key::F)) {
+        if cmd && !self.show_settings && matches!(self.view, View::List) && ui.input(|i| i.key_pressed(egui::Key::F)) {
             ui.ctx().memory_mut(|m| m.request_focus(egui::Id::new("search-field")));
         }
+
+        self.update_silence_watchdog(&ctx);
+        self.top_infobar(ui);
 
         let view = std::mem::replace(&mut self.view, View::List);
         if let View::Detail(mut data) = view {
@@ -2573,37 +2686,6 @@ impl eframe::App for WettekApp {
                 });
             });
             ui.add_space(8.0);
-
-            if let Some((msg, ok)) = self.banner.clone() {
-                let shown: String = msg.chars().take(120).collect();
-                let clipped = shown.len() < msg.len();
-                let (bg, fg) = if ok {
-                    (theme::cur().bg_success, theme::cur().text_success)
-                } else {
-                    (theme::cur().bg_danger, theme::cur().text_danger)
-                };
-                egui::Frame::group(ui.style())
-                    .fill(bg)
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            let text_w = (ui.available_width() - ui.spacing().interact_size.y).max(80.0);
-                            let resp = ui.add_sized(
-                                [text_w, 0.0],
-                                egui::Label::new(RichText::new(shown).color(fg)).wrap().halign(Align::Min),
-                            );
-                            if clipped {
-                                resp.on_hover_text(msg);
-                            }
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui.button("×").clicked() {
-                                    self.banner = None;
-                                }
-                            });
-                        });
-                    });
-                ui.add_space(8.0);
-            }
 
             if self.show_settings {
                 let mut open = self.show_settings;

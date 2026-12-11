@@ -243,11 +243,16 @@ fn run_asr(
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
         }
         if opts.is_cancelled() {
-            if suspended {
-                crate::proc::set_suspended(pid, false);
-            }
+            crate::proc::terminate_tree(pid);
             let _ = child.kill();
-            let _ = child.wait();
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            while std::time::Instant::now() < deadline {
+                match child.try_wait() {
+                    Ok(Some(_)) => break,
+                    Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+                    Err(_) => break,
+                }
+            }
             return Err(Error::Device("cancelled".into()));
         }
         let want_pause = opts.is_paused();
