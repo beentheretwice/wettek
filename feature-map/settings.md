@@ -1,8 +1,7 @@
 # Feature: settings
 
 ## User Path
-List view → "•••" menu → "Settings…" → modal window (547.2dp content
-width, 20dp left / 12dp right inner padding), scrollable, grouped in five
+List view → "•••" menu → "Settings…" → modal window centered relative to the main Notes viewport (windowed or maximized; scroll resets to App on open; 547.2dp content width, 28dp left / 20dp right inner padding), scrollable, grouped in five
 sections ordered most-general-first (App → You → Recording → Transcription
 → Summaries). Every section's fields sit inside an extra `ui.indent`
 under their unindented section heading. Sticky Save button persists

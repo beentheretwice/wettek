@@ -1,3 +1,5 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 
@@ -48,17 +50,45 @@ pub fn parse_roster_item(automation_id: &str, name: &str) -> Option<String> {
     if clean.is_empty() { None } else { Some(clean) }
 }
 
-pub fn spawn_observer(tx: Sender<MeetingEvent>) {
+pub const FAST_TICK_MS: u64 = 500;
+pub const RECORDING_TICK_MS: u64 = 1000;
+pub const UIA_EVERY_TICKS: u32 = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObserverAction {
+    SkipRecording,
+    TitlesOnly,
+    TitlesAndUia,
+}
+
+pub fn action_for_tick(recording: bool, tick: u32) -> ObserverAction {
+    if recording {
+        ObserverAction::SkipRecording
+    } else if tick.is_multiple_of(UIA_EVERY_TICKS) {
+        ObserverAction::TitlesAndUia
+    } else {
+        ObserverAction::TitlesOnly
+    }
+}
+
+pub fn should_report_call(action: ObserverAction, has_candidate: bool, uia_confirmed: bool) -> bool {
+    if !has_candidate {
+        return false;
+    }
+    uia_confirmed || action == ObserverAction::TitlesOnly
+}
+
+pub fn spawn_observer(tx: Sender<MeetingEvent>, recording_active: Arc<AtomicBool>) {
     #[cfg(windows)]
     {
         std::thread::Builder::new()
             .name("meeting-observer".into())
-            .spawn(move || windows_impl::run(tx))
+            .spawn(move || windows_impl::run(tx, recording_active))
             .ok();
     }
     #[cfg(not(windows))]
     {
-        let _ = tx;
+        let _ = (tx, recording_active);
     }
 }
 
@@ -66,6 +96,9 @@ pub fn spawn_observer(tx: Sender<MeetingEvent>) {
 mod windows_impl {
     use super::*;
     use std::collections::HashSet;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
     use std::sync::mpsc::Sender;
     use windows::Win32::Foundation::{HWND, LPARAM};
     use windows::Win32::System::Com::{
@@ -144,7 +177,29 @@ mod windows_impl {
         None
     }
 
-    pub fn run(tx: Sender<MeetingEvent>) {
+    fn read_roster(
+        el: &IUIAutomationElement,
+        cond: &IUIAutomationCondition,
+    ) -> HashSet<String> {
+        let mut names = HashSet::new();
+        unsafe {
+            if let Ok(items) = el.FindAll(TreeScope_Descendants, cond) {
+                let n = items.Length().unwrap_or(0);
+                for i in 0..n {
+                    if let Ok(item) = items.GetElement(i)
+                        && let Ok(id) = item.CurrentAutomationId()
+                        && let Ok(nm) = item.CurrentName()
+                        && let Some(clean) = parse_roster_item(&id.to_string(), &nm.to_string())
+                    {
+                        names.insert(clean);
+                    }
+                }
+            }
+        }
+        names
+    }
+
+    pub fn run(tx: Sender<MeetingEvent>, recording_active: Arc<AtomicBool>) {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             let Ok(uia): windows::core::Result<IUIAutomation> =
@@ -170,28 +225,48 @@ mod windows_impl {
 
             let mut active_app: Option<MeetingApp> = None;
             let mut last_roster: HashSet<String> = HashSet::new();
+            let mut proc_cache: HashMap<u32, Option<String>> = HashMap::new();
+            let mut tick = 0u32;
             let mut elapsed_s = 0.0f64;
 
             loop {
-                std::thread::sleep(Duration::from_millis(2000));
-                elapsed_s += 2.0;
+                std::thread::sleep(Duration::from_millis(FAST_TICK_MS));
+                tick = tick.wrapping_add(1);
+                elapsed_s += FAST_TICK_MS as f64 / 1000.0;
+                let action = action_for_tick(recording_active.load(Ordering::Relaxed), tick);
+                if action == ObserverAction::SkipRecording {
+                    active_app = None;
+                    last_roster.clear();
+                    std::thread::sleep(Duration::from_millis(RECORDING_TICK_MS - FAST_TICK_MS));
+                    continue;
+                }
+
                 let mut windows: Vec<WindowInfo> = Vec::new();
                 let _ = EnumWindows(Some(enum_cb), LPARAM(&mut windows as *mut _ as isize));
+                if proc_cache.len() > 512 {
+                    proc_cache.clear();
+                }
 
                 let mut found_call: Option<(MeetingApp, Option<String>, Option<IUIAutomationElement>)> = None;
                 for w in &windows {
-                    let Some(proc) = process_name(w.pid) else { continue };
-                    let Some(app) = classify_window(&proc, &w.title) else { continue };
+                    let proc = proc_cache
+                        .entry(w.pid)
+                        .or_insert_with(|| process_name(w.pid));
+                    let Some(proc) = proc.as_deref() else { continue };
+                    let Some(app) = classify_window(proc, &w.title) else { continue };
                     let title = extract_meeting_title(&app, &w.title);
-                    if app == MeetingApp::Meet || app == MeetingApp::Zoom {
-                        if app == MeetingApp::Meet {
-                            found_call = Some((app, title, None));
+                    if app == MeetingApp::Meet {
+                        found_call = Some((app, title, None));
+                        break;
+                    }
+                    if action == ObserverAction::TitlesAndUia {
+                        let Ok(root) = uia.ElementFromHandle(w.hwnd) else { continue };
+                        if let Ok(el) = root.FindFirst(TreeScope_Descendants, &hangup_cond) {
+                            found_call = Some((app, title, Some(el)));
                             break;
                         }
-                    }
-                    let Ok(root) = uia.ElementFromHandle(w.hwnd) else { continue };
-                    if let Ok(el) = root.FindFirst(TreeScope_Descendants, &hangup_cond) {
-                        found_call = Some((app, title, Some(el)));
+                    } else if should_report_call(action, active_app == Some(app.clone()), false) {
+                        found_call = Some((app, title, None));
                         break;
                     }
                 }
@@ -201,20 +276,8 @@ mod windows_impl {
                         if tx.send(MeetingEvent::Started { app: app.clone(), title, at_s: elapsed_s }).is_err() {
                             return;
                         }
-                        if let Some(el) = &maybe_el
-                            && let Ok(items) = el.FindAll(TreeScope_Descendants, &roster_cond) {
-                            let mut names = HashSet::new();
-                            let n = items.Length().unwrap_or(0);
-                            for i in 0..n {
-                                if let Ok(item) = items.GetElement(i)
-                                    && let Ok(id) = item.CurrentAutomationId()
-                                    && let Ok(nm) = item.CurrentName()
-                                {
-                                    if let Some(clean) = parse_roster_item(&id.to_string(), &nm.to_string()) {
-                                        names.insert(clean);
-                                    }
-                                }
-                            }
+                        if let Some(el) = &maybe_el {
+                            let names = read_roster(el, &roster_cond);
                             if !names.is_empty() {
                                 last_roster = names.clone();
                                 let mut list: Vec<String> = names.into_iter().collect();
@@ -225,20 +288,8 @@ mod windows_impl {
                         active_app = Some(app);
                     }
                     (Some(app), Some((_, _, maybe_el))) => {
-                        if let Some(el) = &maybe_el
-                            && let Ok(items) = el.FindAll(TreeScope_Descendants, &roster_cond) {
-                            let mut names = HashSet::new();
-                            let n = items.Length().unwrap_or(0);
-                            for i in 0..n {
-                                if let Ok(item) = items.GetElement(i)
-                                    && let Ok(id) = item.CurrentAutomationId()
-                                    && let Ok(nm) = item.CurrentName()
-                                {
-                                    if let Some(clean) = parse_roster_item(&id.to_string(), &nm.to_string()) {
-                                        names.insert(clean);
-                                    }
-                                }
-                            }
+                        if let Some(el) = &maybe_el {
+                            let names = read_roster(el, &roster_cond);
                             if !names.is_empty() && names != last_roster {
                                 last_roster = names.clone();
                                 let mut list: Vec<String> = names.into_iter().collect();
@@ -264,6 +315,24 @@ mod windows_impl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recording_skips_all_scans() {
+        for tick in 0..6 {
+            assert_eq!(action_for_tick(true, tick), ObserverAction::SkipRecording);
+        }
+        assert_eq!(action_for_tick(false, 2), ObserverAction::TitlesAndUia);
+        assert_eq!(action_for_tick(false, 3), ObserverAction::TitlesOnly);
+        assert_eq!(action_for_tick(false, 4), ObserverAction::TitlesAndUia);
+    }
+
+    #[test]
+    fn teams_call_does_not_flap_between_uia_ticks() {
+        assert!(should_report_call(ObserverAction::TitlesAndUia, true, true));
+        assert!(!should_report_call(ObserverAction::TitlesAndUia, true, false));
+        assert!(should_report_call(ObserverAction::TitlesOnly, true, false));
+        assert!(!should_report_call(ObserverAction::TitlesOnly, false, false));
+    }
 
     #[test]
     fn classifies_native_teams_and_zoom() {

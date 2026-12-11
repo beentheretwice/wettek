@@ -97,6 +97,8 @@ pub struct WettekApp {
     meeting_auto_recorded: bool,
     pending_meeting: Option<(Option<String>, String)>,
     last_tray_sync: Option<(State, bool, bool, crate::i18n::Lang)>,
+    recording_active: Arc<AtomicBool>,
+    settings_just_opened: bool,
 
     jobs: HashMap<PathBuf, Job>,
     job_queue: Vec<PathBuf>,
@@ -170,6 +172,7 @@ impl WettekApp {
                 }
             });
         }
+        let recording_active = Arc::new(AtomicBool::new(false));
         let recorder = Recorder::new();
         recorder.scan_devices_async();
         settings.launch_at_startup = crate::autostart::is_enabled();
@@ -234,10 +237,12 @@ impl WettekApp {
             meeting_rx: {
                 let (mtx, mrx) = std::sync::mpsc::channel();
                 if settings.detect_meetings {
-                    crate::observers::spawn_observer(mtx);
+                    crate::observers::spawn_observer(mtx, recording_active.clone());
                 }
                 mrx
             },
+            recording_active,
+            settings_just_opened: false,
             active_meeting: None,
             meeting_roster: Vec::new(),
             meeting_ended: false,
@@ -2733,6 +2738,8 @@ fn install_status_now() -> crate::install::Status {
 impl WettekApp {
     fn tick(&mut self, ctx: &egui::Context) {
         crate::native_ui::poll(ctx);
+        self.recording_active
+            .store(self.recorder.state() != State::Idle, Ordering::Relaxed);
         self.handle_events();
         self.handle_tray(ctx);
         if ctx.input(|i| i.viewport().close_requested()) && !self.really_quit {
@@ -2845,6 +2852,7 @@ impl eframe::App for WettekApp {
                         ui.separator();
                         if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::MenuSettings)).clicked() {
                             self.show_settings = true;
+                            self.settings_just_opened = true;
                             ui.close();
                         }
                         ui.separator();
@@ -2873,15 +2881,22 @@ impl eframe::App for WettekApp {
                     .open(&mut open)
                     .collapsible(false)
                     .resizable(false)
-                    .frame(egui::Frame::window(ui.style()).inner_margin(egui::Margin { left: 20, right: 12, top: 12, bottom: 12 }))
+                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    .constrain_to(ui.ctx().content_rect())
+                    .frame(egui::Frame::window(ui.style()).inner_margin(egui::Margin { left: 28, right: 20, top: 14, bottom: 12 }))
                     .show(ui.ctx(), |ui| {
                         ui.set_width(547.2);
                         let lang = self.lang;
-                        egui::ScrollArea::vertical()
+                        let mut scroll = egui::ScrollArea::vertical()
                             .max_height((ui.ctx().content_rect().height() - 220.0).max(280.0))
                             .auto_shrink([false, true])
-                            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
-                            .show(ui, |ui| {
+                            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded);
+                        if self.settings_just_opened {
+                            scroll = scroll.vertical_scroll_offset(0.0);
+                            self.settings_just_opened = false;
+                            ui.ctx().memory_mut(|m| m.stop_text_input());
+                        }
+                        scroll.show(ui, |ui| {
                                 ui.set_width(547.2);
                                 settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionApp));
                                 ui.indent("settings-sec-app", |ui| {
