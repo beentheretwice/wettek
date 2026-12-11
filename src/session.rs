@@ -300,7 +300,7 @@ mod tests {
             stopped_at: "2026-12-04T14:10:00+01:00".into(),
             paused_s: 3.5,
             title: Some("Weekly sync".into()),
-            meeting_app: None,
+            meeting_app: Some("Teams".into()),
             tracks: vec![
                 (TrackKind::Mic, TrackMeta {
                     file: "mic.opus".into(),
@@ -319,6 +319,11 @@ mod tests {
         assert_eq!(back.duration_s(), 600.0);
         assert_eq!(back.track(TrackKind::Mic).unwrap().bytes, 2_400_000);
         assert!(back.track(TrackKind::System).is_none());
+        assert_eq!(back.meeting_app.as_deref(), Some("Teams"));
+        let mut legacy: serde_json::Value = serde_json::from_str(&json).unwrap();
+        legacy.as_object_mut().unwrap().remove("meeting_app");
+        let old: SessionMeta = serde_json::from_value(legacy).unwrap();
+        assert_eq!(old.meeting_app, None);
     }
 
     #[test]

@@ -328,8 +328,9 @@ impl WettekApp {
                     .collect::<Vec<_>>()
                     .join(" · ");
                 format!(
-                    "{} · {}{}",
+                    "{}{} · {}{}",
                     crate::humantime::relative_title(self.lang, &m.started_at, crate::humantime::now_local()),
+                    m.meeting_app.as_ref().map(|a| format!(" · {a}")).unwrap_or_default(),
                     crate::humantime::human_duration(m.duration_s()),
                     if devices.is_empty() { String::new() } else { format!(" · {devices}") }
                 )
