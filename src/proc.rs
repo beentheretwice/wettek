@@ -17,6 +17,8 @@ pub fn is_notes_window(title: &str, process_name: &str) -> bool {
     title == "Notes" && process_name.eq_ignore_ascii_case("WettekNotes.exe")
 }
 
+static GUI_MUTEX_HANDLE: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
 pub fn ensure_single_gui_instance() -> bool {
     #[cfg(windows)]
     {
@@ -36,7 +38,7 @@ pub fn ensure_single_gui_instance() -> bool {
                 focus_existing_gui();
                 return false;
             }
-            std::mem::forget(h);
+            GUI_MUTEX_HANDLE.store(h as isize, std::sync::atomic::Ordering::Relaxed);
         }
         true
     }
@@ -114,45 +116,6 @@ fn process_exe_name(pid: u32) -> Option<String> {
         found
     }
 }
-
-/// Single-instance enforcement: terminate other processes with the same
-/// image name (GUI launches only; CLI invocations never call this).
-#[cfg(windows)]
-pub fn kill_other_instances(image_name: &str) {
-    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
-    use windows_sys::Win32::System::Threading::*;
-    let own = std::process::id();
-    // SAFETY: handles checked before use and always closed; PROCESSENTRY32W zeroed with dwSize set per API.
-    unsafe {
-        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if snap == 0 || snap == INVALID_HANDLE_VALUE {
-            return;
-        }
-        let mut pe: PROCESSENTRY32W = std::mem::zeroed();
-        pe.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-        if Process32FirstW(snap, &mut pe) != 0 {
-            loop {
-                let len = pe.szExeFile.iter().position(|c| *c == 0).unwrap_or(pe.szExeFile.len());
-                let name = String::from_utf16_lossy(&pe.szExeFile[..len]);
-                if name.eq_ignore_ascii_case(image_name) && pe.th32ProcessID != own {
-                    let h = OpenProcess(PROCESS_TERMINATE, 0, pe.th32ProcessID);
-                    if h != 0 && h != INVALID_HANDLE_VALUE {
-                        TerminateProcess(h, 0);
-                        CloseHandle(h);
-                    }
-                }
-                if Process32NextW(snap, &mut pe) == 0 {
-                    break;
-                }
-            }
-        }
-        CloseHandle(snap);
-    }
-}
-
-#[cfg(not(windows))]
-pub fn kill_other_instances(_image_name: &str) {}
 
 #[cfg(test)]
 mod tests {
