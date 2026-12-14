@@ -523,6 +523,15 @@ pub fn transcribe_session(
 mod tests {
     use super::*;
     #[test]
+    fn vocab_comments_stripped_before_hotwords() {
+        let raw = "# comment line\nIPX, PoP\n  # another\nOWI";
+        assert_eq!(strip_vocab_comments(raw), "IPX, PoP\nOWI");
+        let bias = load_vocab_bias("Acme", "Mehdi", "Me-dee").unwrap_or_default();
+        assert!(!bias.contains('#'));
+        assert!(!bias.contains("transcribe.py"));
+    }
+
+    #[test]
     fn vocab_merge_combinations() {
         assert_eq!(merge_vocab_text(None, "", ""), None);
         assert_eq!(merge_vocab_text(Some("  "), "", ""), None);
