@@ -270,15 +270,9 @@ pub fn summarize_session(dir: &Path, settings: &Settings, log: &mut dyn FnMut(St
             .collect();
         crate::citations::numbered_transcript(&triples)
     };
-    let user = build_user_prompt(&title, &truncate_transcript(&numbered, settings.max_transcript_chars));
-    log(format!("summarizing with {} …", settings.llm_model));
-    let raw = call_llm(settings, &api_key, &user)?;
-    let (title, summary) = split_title_summary(&raw);
     let max_line = turns.len() as u32;
-    let (summary, citations) = crate::citations::strip_summary(&summary, max_line);
-    if summary.trim().is_empty() {
-        return Err(Error::Device("model returned an empty summary".into()));
-    }
+    let (title, summary, citations) =
+        summarize_numbered(&title, &numbered, max_line, settings, &api_key, log)?;
     let out = dir.join("summary.md");
     fs::write(&out, &summary)?;
     crate::citations::save(dir, &citations).ok();
@@ -288,6 +282,70 @@ pub fn summarize_session(dir: &Path, settings: &Settings, log: &mut dyn FnMut(St
             Err(e) => log(format!("title not saved: {e}")),
         }
     }
+    log(format!("wrote {}", out.display()));
+    Ok(out)
+}
+
+fn summarize_numbered(
+    title: &str,
+    numbered: &str,
+    max_line: u32,
+    settings: &Settings,
+    api_key: &str,
+    log: &mut dyn FnMut(String),
+) -> Result<(Option<String>, String, std::collections::HashMap<usize, Vec<u32>>)> {
+    let user = build_user_prompt(title, &truncate_transcript(numbered, settings.max_transcript_chars));
+    log(format!("summarizing with {} …", settings.llm_model));
+    let raw = call_llm(settings, api_key, &user)?;
+    let (title, summary) = split_title_summary(&raw);
+    let (summary, citations) = crate::citations::strip_summary(&summary, max_line);
+    if summary.trim().is_empty() {
+        return Err(Error::Device("model returned an empty summary".into()));
+    }
+    Ok((title, summary, citations))
+}
+
+pub fn combined_prompt_text(
+    parts: &[(String, Vec<crate::transcript::Utterance>)],
+) -> Result<(String, u32)> {
+    if parts.is_empty() || parts.iter().any(|(_, u)| u.is_empty()) {
+        return Err(Error::Device(
+            "all parts must be transcribed before summarizing the full meeting".into(),
+        ));
+    }
+    let mut triples = Vec::new();
+    let mut out = String::new();
+    for (label, utts) in parts {
+        out.push_str(&format!("\n=== {label} ===\n"));
+        let turns = crate::transcript::merge_turns(utts, 2.0);
+        for t in turns {
+            triples.push((t.speaker, t.text, t.start));
+        }
+    }
+    let numbered = crate::citations::numbered_transcript(&triples);
+    out.push_str(&numbered);
+    Ok((out, triples.len() as u32))
+}
+
+pub fn summarize_combined(
+    latest_dir: &Path,
+    parts: &[(String, Vec<crate::transcript::Utterance>)],
+    settings: &Settings,
+    log: &mut dyn FnMut(String),
+) -> Result<PathBuf> {
+    let api_key = settings
+        .resolve_api_key()
+        .ok_or_else(|| Error::Device("no LLM API key (see Settings)".into()))?;
+    let title = latest_dir
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let (numbered, max_line) = combined_prompt_text(parts)?;
+    let (_, summary, citations) =
+        summarize_numbered(&title, &numbered, max_line, settings, &api_key, log)?;
+    let out = latest_dir.join("summary.combined.md");
+    fs::write(&out, &summary)?;
+    crate::citations::save_named(latest_dir, "citations.combined.json", &citations).ok();
     log(format!("wrote {}", out.display()));
     Ok(out)
 }

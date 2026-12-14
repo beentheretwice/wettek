@@ -21,6 +21,11 @@ caption "Name · mm:ss" above each)
 playback, `Play this message`/`Écouter ce message` plays the single turn).
 Right-click transcript line → copy menu.
 
+## Linked parts viewer
+- When a session belongs to a chain (), a  /  segmented toggle appears under the subtitle (defaults to ).
+-  plays all parts on one gap-skipped timeline ( with per-part ), draws white part-boundary ticks on the scrubber, shifts Part N utterances/word timestamps by , and inserts a  divider before each new part.
+-  runs  on a background thread (enabled once every part has a transcript) and writes  +  in the latest part's folder only.  citations resolve against the combined turns;  of individual parts is never overwritten.
+
 ## Recording player and synced transcript
 - When a transcribed session has audio tracks, a pinned bottom transport bar
   (`player_bar`) appears below the transcript scroll area: full-width

@@ -58,6 +58,14 @@ enum View {
     Detail(Box<DetailData>),
 }
 
+struct DetailPart {
+    dir: PathBuf,
+    meta: crate::session::SessionMeta,
+    utterances: Vec<Utterance>,
+    offset_s: f64,
+    gap_before_s: f64,
+}
+
 struct DetailData {
     dir: PathBuf,
     title: String,
@@ -67,6 +75,12 @@ struct DetailData {
     tasks: Vec<crate::tasks::TaskItem>,
     has_transcript: bool,
     citations: std::collections::HashMap<usize, Vec<u32>>,
+    parts: Vec<DetailPart>,
+    part_summary: Option<String>,
+    part_citations: std::collections::HashMap<usize, Vec<u32>>,
+    combined_summary: Option<String>,
+    combined_citations: std::collections::HashMap<usize, Vec<u32>>,
+    combined_utterances: Vec<Utterance>,
 }
 
 pub struct WettekApp {
@@ -100,7 +114,11 @@ pub struct WettekApp {
     recording_active: Arc<AtomicBool>,
     settings_just_opened: bool,
     player: Option<crate::player::Player>,
-    player_dir: Option<PathBuf>,
+    player_dir: Option<String>,
+    rejoin_offer: Option<crate::linked::RejoinMatch>,
+    expanded_chains: std::collections::HashSet<String>,
+    view_full_meeting: bool,
+    combined_sum_rx: Option<std::sync::mpsc::Receiver<(PathBuf, std::result::Result<PathBuf, String>)>>,
     player_failed: bool,
     is_scrubbing: bool,
     scrub_pos_s: f64,
@@ -253,6 +271,10 @@ impl WettekApp {
             settings_just_opened: false,
             player: None,
             player_dir: None,
+            rejoin_offer: None,
+            expanded_chains: std::collections::HashSet::new(),
+            view_full_meeting: false,
+            combined_sum_rx: None,
             player_failed: false,
             is_scrubbing: false,
             scrub_pos_s: 0.0,
@@ -368,10 +390,65 @@ impl WettekApp {
             })
             .unwrap_or_default();
         self.copy_dialog = false;
+        self.view_full_meeting = false;
         self.turns_shown = 60;
         let tasks = crate::tasks::for_session(&dir);
         let has_transcript = dir.join("transcript.md").is_file();
         let citations = crate::citations::load(&dir);
+        let chains = crate::linked::build_chains(&self.sessions);
+        let mut parts: Vec<DetailPart> = Vec::new();
+        if let Some(chain) = self
+            .sessions
+            .iter()
+            .position(|x| x.dir == dir)
+            .and_then(|idx| chains.iter().find(|c| c.part_indices.contains(&idx)))
+        {
+            let mut prev_stopped: Option<chrono::DateTime<chrono::Local>> = None;
+            for &pi in &chain.part_indices {
+                let ps = &self.sessions[pi];
+                let Some(pm) = ps.meta.clone() else { continue };
+                let gap_before_s = prev_stopped
+                    .as_ref()
+                    .and_then(|prev| chrono::DateTime::parse_from_rfc3339(&pm.started_at).ok().map(|st| (st.with_timezone(&chrono::Local) - *prev).num_milliseconds() as f64 / 1000.0))
+                    .unwrap_or(0.0)
+                    .max(0.0);
+                if let Ok(st) = chrono::DateTime::parse_from_rfc3339(&pm.stopped_at) {
+                    prev_stopped = Some(st.with_timezone(&chrono::Local));
+                }
+                let p_utts = std::fs::read_to_string(ps.dir.join("transcript.json"))
+                    .ok()
+                    .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                    .and_then(|v| serde_json::from_value::<Vec<Utterance>>(v.get("utterances")?.clone()).ok())
+                    .unwrap_or_default();
+                parts.push(DetailPart {
+                    dir: ps.dir.clone(),
+                    meta: pm,
+                    utterances: p_utts,
+                    offset_s: 0.0,
+                    gap_before_s,
+                });
+            }
+        }
+        let durs: Vec<f64> = parts.iter().map(|p| p.meta.duration_s()).collect();
+        let offsets = crate::linked::part_offsets(&durs);
+        let mut combined_utterances = Vec::new();
+        for (p, off) in parts.iter_mut().zip(offsets) {
+            p.offset_s = off;
+            combined_utterances.extend(crate::linked::shift_utterances(&p.utterances, off));
+        }
+        let combined_summary = if parts.len() > 1 {
+            parts.last().and_then(|p| std::fs::read_to_string(p.dir.join("summary.combined.md")).ok())
+        } else {
+            None
+        };
+        let combined_citations = if parts.len() > 1 {
+            parts.last().map(|p| crate::citations::load_named(&p.dir, "citations.combined.json")).unwrap_or_default()
+        } else {
+            std::collections::HashMap::new()
+        };
+        let part_summary = summary.clone();
+        let part_citations = citations.clone();
+        let part_utterances = utterances.clone();
         self.view = View::Detail(Box::new(DetailData {
             dir,
             title,
@@ -381,7 +458,14 @@ impl WettekApp {
             tasks,
             has_transcript,
             citations,
+            parts,
+            part_summary,
+            part_citations,
+            combined_summary,
+            combined_citations,
+            combined_utterances,
         }));
+        let _ = part_utterances;
     }
 
     fn start_setup_install(&mut self) {
@@ -744,9 +828,13 @@ impl WettekApp {
             use crate::meeting::MeetingEvent;
             match ev {
                 MeetingEvent::Started { app, title, .. } => {
-                    let meeting_ctx = crate::recorder::SessionContext {
-                        title: title.filter(|t| !t.trim().is_empty()),
-                        meeting_app: Some(crate::meeting::meeting_app_key(&app).to_string()),
+                    let app_key = crate::meeting::meeting_app_key(&app);
+                    let rejoin = title
+                        .as_deref()
+                        .and_then(|t| crate::linked::find_rejoin_parent(&self.sessions, app_key, t, chrono::Local::now()));
+                    let mut meeting_ctx = crate::recorder::SessionContext {
+                        title: title.clone().filter(|t| !t.trim().is_empty()),
+                        meeting_app: Some(app_key.to_string()),
                         continues_from: None,
                     };
                     let auto = crate::meeting::should_auto_record(
@@ -755,14 +843,26 @@ impl WettekApp {
                         self.meeting_auto_recorded,
                         self.recorder.state() == State::Idle,
                     );
-                    self.pending_ctx = Some(meeting_ctx);
                     if auto {
                         self.meeting_auto_recorded = true;
                         let app_name = crate::meeting::meeting_app_name(&app);
+                        if let Some(m) = &rejoin {
+                            meeting_ctx.continues_from = Some(m.parent_name.clone());
+                        }
+                        self.pending_ctx = Some(meeting_ctx);
                         self.start_recording();
-                        let msg = crate::i18n::tr(self.lang, crate::i18n::T::AutoRecordedFmt)
-                            .replace("{app}", &app_name);
+                        let msg = if let Some(m) = &rejoin {
+                            crate::i18n::tr(self.lang, crate::i18n::T::LinkedAsPartBanner)
+                                .replace("{n}", &m.part_number.to_string())
+                                .replace("{title}", title.as_deref().unwrap_or(""))
+                        } else {
+                            crate::i18n::tr(self.lang, crate::i18n::T::AutoRecordedFmt)
+                                .replace("{app}", &app_name)
+                        };
                         self.set_banner(msg, true);
+                    } else {
+                        self.pending_ctx = Some(meeting_ctx);
+                        self.rejoin_offer = rejoin;
                     }
                     self.active_meeting = Some(app);
                     self.meeting_ended = false;
@@ -1127,16 +1227,45 @@ impl WettekApp {
                         crate::meeting::MeetingApp::Slack => "Slack".to_string(),
                         crate::meeting::MeetingApp::Other(n) => n,
                     };
-                    let prompt = crate::i18n::tr(self.lang, crate::i18n::T::MeetingStartPrompt)
-                        .replace("{app}", &app_name);
+                    let offer = self.rejoin_offer.clone();
+                    let prompt = if let Some(m) = &offer {
+                        crate::i18n::tr(self.lang, crate::i18n::T::RejoinPromptFmt)
+                            .replace("{title}", self.pending_ctx.as_ref().and_then(|c| c.title.as_deref()).unwrap_or(&app_name))
+                            .replace("{gap}", &crate::linked::format_gap(m.gap_s))
+                            .replace("{n}", &m.part_number.to_string())
+                    } else {
+                        crate::i18n::tr(self.lang, crate::i18n::T::MeetingStartPrompt)
+                            .replace("{app}", &app_name)
+                    };
                     ui.label(prompt);
-                    ui.horizontal(|ui| {
-                        if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::MeetingStartBtn)).clicked() {
+                    ui.horizontal_wrapped(|ui| {
+                        let primary_label = if let Some(m) = &offer {
+                            crate::i18n::tr(self.lang, crate::i18n::T::LinkAsPartBtn)
+                                .replace("{n}", &m.part_number.to_string())
+                        } else {
+                            crate::i18n::tr(self.lang, crate::i18n::T::MeetingStartBtn).to_string()
+                        };
+                        if ui.button(primary_label).clicked() {
                             self.meeting_prompt_dismissed = true;
+                            if let (Some(m), Some(ctx)) = (&offer, &mut self.pending_ctx) {
+                                ctx.continues_from = Some(m.parent_name.clone());
+                            }
+                            self.rejoin_offer = None;
                             self.start_recording();
+                        }
+                        if offer.is_some() {
+                            if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::RecordSeparatelyBtn)).clicked() {
+                                self.meeting_prompt_dismissed = true;
+                                if let Some(ctx) = &mut self.pending_ctx {
+                                    ctx.continues_from = None;
+                                }
+                                self.rejoin_offer = None;
+                                self.start_recording();
+                            }
                         }
                         if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::MeetingDismissBtn)).clicked() {
                             self.meeting_prompt_dismissed = true;
+                            self.rejoin_offer = None;
                             self.pending_ctx = None;
                         }
                     });
@@ -1538,6 +1667,20 @@ impl WettekApp {
     /// Session detail: summary + transcript, in-app (returns true on back).
     fn detail_view(&mut self, ui: &mut egui::Ui, data: &mut DetailData) -> bool {
         let mut back = false;
+        if data.parts.len() > 1 {
+            if self.view_full_meeting {
+                data.summary = data.combined_summary.clone();
+                data.citations = data.combined_citations.clone();
+                if let Some(sum) = &data.combined_summary {
+                    data.tasks = crate::tasks::sync(crate::tasks::parse_action_items(sum), &data.tasks);
+                } else {
+                    data.tasks = Vec::new();
+                }
+            } else {
+                data.summary = data.part_summary.clone();
+                data.citations = data.part_citations.clone();
+            }
+        }
         self.ensure_player_for(data);
         if self.player_dir.is_some() {
             egui::Panel::bottom("detail-player")
@@ -1671,9 +1814,50 @@ impl WettekApp {
         if !data.subtitle.is_empty() {
             ui.label(RichText::new(&data.subtitle).color(theme::cur().label_secondary));
         }
+        if data.parts.len() > 1 {
+            ui.horizontal(|ui| {
+                let full_label = crate::i18n::tr(self.lang, crate::i18n::T::FullMeetingTab)
+                    .replace("{n}", &data.parts.len().to_string());
+                for (target, label) in [
+                    (false, crate::i18n::tr(self.lang, crate::i18n::T::ThisPartTab).to_string()),
+                    (true, full_label),
+                ] {
+                    let selected = self.view_full_meeting == target;
+                    let btn = egui::Button::new(
+                        RichText::new(label).small().color(if selected { egui::Color32::WHITE } else { theme::cur().accent_text }),
+                    )
+                    .fill(if selected { theme::cur().accent } else { theme::cur().bg_card })
+                    .stroke(egui::Stroke::new(1.0, theme::cur().separator));
+                    if ui.add(btn).clicked() && !selected {
+                        self.view_full_meeting = target;
+                        self.last_active_turn = None;
+                        self.scroll_anim = None;
+                        self.cite_dialog = None;
+                    }
+                }
+            });
+        }
         ui.add_space(8.0);
 
-        let turns = crate::transcript::merge_turns(&data.utterances, 2.0);
+        let turns = {
+            let active_utts: &[Utterance] = if self.view_full_meeting && data.parts.len() > 1 {
+                &data.combined_utterances
+            } else {
+                &data.utterances
+            };
+            crate::transcript::merge_turns(active_utts, 2.0)
+        };
+        let mut part_dividers: std::collections::HashMap<usize, String> = std::collections::HashMap::new();
+        if self.view_full_meeting && data.parts.len() > 1 {
+            for (pi, part) in data.parts.iter().enumerate().skip(1) {
+                if let Some(ti) = turns.iter().position(|t| t.start >= part.offset_s - 0.01) {
+                    let label = crate::i18n::tr(self.lang, crate::i18n::T::PartDivider)
+                        .replace("{n}", &(pi + 1).to_string())
+                        .replace("{gap}", &crate::linked::format_gap(part.gap_before_s));
+                    part_dividers.entry(ti).or_insert(label);
+                }
+            }
+        }
 
         let find_terms = crate::search::split_terms(&self.find_query);
         let lines: Vec<(String, String)> = turns
@@ -2039,7 +2223,7 @@ impl WettekApp {
                 if enhance_clicked {
                     self.start_summarize(data.dir.clone());
                 }
-                if tasks_changed {
+                if tasks_changed && !self.view_full_meeting {
                     crate::tasks::save(&data.dir, &data.tasks).ok();
                     let counts = crate::tasks::counts(&data.tasks);
                     if let Some(sess) = self.sessions.iter_mut().find(|x| x.dir == data.dir) {
@@ -2048,7 +2232,45 @@ impl WettekApp {
                 }
                 ui.add_space(12.0);
             }
-            if data.utterances.is_empty() {
+            if data.summary.is_none()
+                && self.view_full_meeting
+                && data.parts.len() > 1
+                && !self.sum_status.contains_key(&data.dir)
+            {
+                let all_ready = data.parts.iter().all(|p| !p.utterances.is_empty());
+                let label = crate::i18n::tr(self.lang, crate::i18n::T::SummarizeFullMeeting)
+                    .replace("{n}", &data.parts.len().to_string());
+                if ui
+                    .add_enabled(all_ready, egui::Button::new(label))
+                    .clicked()
+                {
+                    let parts_payload: Vec<(String, Vec<Utterance>)> = data
+                        .parts
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| (format!("Part {}", i + 1), p.utterances.clone()))
+                        .collect();
+                    let latest = data.parts.last().map(|p| p.dir.clone()).unwrap_or_else(|| data.dir.clone());
+                    let st = self.settings.clone();
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    self.combined_sum_rx = Some(rx);
+                    std::thread::spawn(move || {
+                        let mut log = |_l: String| {};
+                        let res = crate::summarize::summarize_combined(&latest, &parts_payload, &st, &mut log)
+                            .map_err(|e| e.to_string());
+                        let _ = tx.send((latest, res));
+                    });
+                }
+                if !all_ready {
+                    ui.label(
+                        RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::TranscribeAllPartsFirst))
+                            .small()
+                            .color(theme::cur().label_secondary),
+                    );
+                }
+                ui.add_space(8.0);
+            }
+            if turns.is_empty() {
                 if self.jobs.contains_key(&data.dir) {
                     self.render_live_partial(ui, data);
                 } else {
@@ -2091,6 +2313,18 @@ impl WettekApp {
                 } else {
                     u.speaker.clone()
                 };
+                if let Some(divider) = part_dividers.get(&i) {
+                    ui.horizontal(|ui| {
+                        let w = ui.available_width();
+                        ui.add_space(w * 0.12);
+                        ui.label(
+                            RichText::new(format!("── {divider} ──"))
+                                .small()
+                                .color(theme::cur().label_secondary),
+                        );
+                    });
+                    ui.add_space(4.0);
+                }
                 let is_active = Some(i) == active_turn;
                 let bubble_w = (ui.available_width() * 0.618).max(200.0);
                 let has_player = self.player.is_some();
@@ -2241,25 +2475,43 @@ impl WettekApp {
     }
 
     fn ensure_player_for(&mut self, data: &DetailData) {
-        if data.utterances.is_empty() || self.player_dir.as_deref() == Some(data.dir.as_path()) {
+        let full = self.view_full_meeting && data.parts.len() > 1;
+        let key = if full {
+            format!("full:{}", data.dir.display())
+        } else {
+            format!("part:{}", data.dir.display())
+        };
+        if data.utterances.is_empty() || self.player_dir.as_deref() == Some(key.as_str()) {
             return;
         }
         self.stop_player();
-        let Some(meta) = self
-            .sessions
-            .iter()
-            .find(|s| s.dir == data.dir)
-            .and_then(|s| s.meta.as_ref())
-        else {
-            return;
+        let loaded = if full {
+            let mut files = Vec::new();
+            for part in &data.parts {
+                let base_ms = (part.offset_s * 1000.0).round() as u64;
+                for (_, t) in &part.meta.tracks {
+                    files.push((part.dir.join(&t.file), base_ms + t.start_offset_ms));
+                }
+            }
+            crate::player::Player::load_files(files, self.settings.player_volume)
+        } else {
+            let Some(meta) = self
+                .sessions
+                .iter()
+                .find(|s| s.dir == data.dir)
+                .and_then(|s| s.meta.as_ref())
+            else {
+                return;
+            };
+            if meta.tracks.is_empty() {
+                return;
+            }
+            crate::player::Player::load_session(&data.dir, &meta.tracks, self.settings.player_volume)
         };
-        if meta.tracks.is_empty() {
-            return;
-        }
-        match crate::player::Player::load_session(&data.dir, &meta.tracks, self.settings.player_volume) {
+        match loaded {
             Ok(p) => {
                 self.player = Some(p);
-                self.player_dir = Some(data.dir.clone());
+                self.player_dir = Some(key);
             }
             Err(_) => self.player_failed = true,
         }
@@ -2298,6 +2550,20 @@ impl WettekApp {
                 }
             }
         }
+        let part_ticks: Vec<f32> = if self.view_full_meeting {
+            if let View::Detail(d) = &self.view {
+                if d.parts.len() > 1 {
+                    let durs: Vec<f64> = d.parts.iter().map(|p| p.meta.duration_s()).collect();
+                    crate::linked::scrubber_ticks(&durs)
+                } else {
+                    Vec::new()
+                }
+            } else {
+                Vec::new()
+            }
+        } else {
+            Vec::new()
+        };
         let Some(p) = self.player.as_mut() else { return };
         let ready = p.duration_s > 0.0;
         let playing = p.is_playing();
@@ -2327,6 +2593,13 @@ impl WettekApp {
                     egui::pos2(rect.right(), cy + 2.0),
                 );
                 ui.painter().rect_filled(track, 2.0, theme::cur().separator);
+                for tick in &part_ticks {
+                    let tx = rect.left() + rect.width() * tick;
+                    ui.painter().line_segment(
+                        [egui::pos2(tx, cy - 4.0), egui::pos2(tx, cy + 4.0)],
+                        egui::Stroke::new(2.0, theme::cur().bg_window),
+                    );
+                }
                 let played_x = rect.left() + rect.width() * pos_frac;
                 let played = egui::Rect::from_min_max(
                     egui::pos2(rect.left(), cy - 2.0),
@@ -2735,21 +3008,188 @@ impl WettekApp {
                 }
             });
         }
+        #[derive(Clone, Copy)]
+        enum ListRow {
+            Single(usize),
+            Parent(usize, usize),
+            Child(usize, usize),
+        }
+        let chains = crate::linked::build_chains(&visible);
+        let mut rows: Vec<ListRow> = Vec::new();
+        for chain in &chains {
+            if chain.part_indices.len() == 1 {
+                rows.push(ListRow::Single(chain.part_indices[0]));
+            } else {
+                let latest = *chain.part_indices.last().unwrap_or(&chain.part_indices[0]);
+                rows.push(ListRow::Parent(chain.part_indices.len(), latest));
+                if self.expanded_chains.contains(&chain.root_name) {
+                    for (pi, &idx) in chain.part_indices.iter().enumerate() {
+                        rows.push(ListRow::Child(idx, pi + 1));
+                    }
+                }
+            }
+        }
         let stride = self.row_stride;
+        let mut toggle_chain: Option<String> = None;
         ScrollArea::vertical()
             .auto_shrink([false, true])
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
-            .show_rows(ui, stride, visible.len(), |ui, range| {
+            .show_rows(ui, stride, rows.len(), |ui, range| {
                 let now = crate::humantime::now_local();
-                for i in range {
-                    if let Some(session) = visible.get(i) {
-                        self.session_row(ui, session, now);
+                for r in rows.iter().take(range.end).skip(range.start) {
+                    match *r {
+                        ListRow::Single(idx) => {
+                            if let Some(s) = visible.get(idx) {
+                                self.session_row(ui, s, now, None, &mut toggle_chain);
+                            }
+                        }
+                        ListRow::Child(idx, part_no) => {
+                            if let Some(s) = visible.get(idx) {
+                                ui.indent(("chain-child", idx), |ui| {
+                                    self.session_row(ui, s, now, Some(part_no), &mut toggle_chain);
+                                });
+                            }
+                        }
+                        ListRow::Parent(part_count, latest_idx) => {
+                            if let Some(s) = visible.get(latest_idx) {
+                                let root_name = chains
+                                    .iter()
+                                    .find(|c| c.part_indices.contains(&latest_idx))
+                                    .map(|c| c.root_name.clone())
+                                    .unwrap_or_default();
+                                let mut total_s = 0.0;
+                                let mut total_bytes = 0u64;
+                                let mut tasks = (0usize, 0usize);
+                                if let Some(c) = chains.iter().find(|c| c.root_name == root_name) {
+                                    for &pi in &c.part_indices {
+                                        if let Some(ps) = visible.get(pi) {
+                                            if let Some(m) = &ps.meta {
+                                                total_s += m.duration_s();
+                                                total_bytes += m.total_bytes();
+                                            }
+                                            tasks.0 += ps.tasks.0;
+                                            tasks.1 += ps.tasks.1;
+                                        }
+                                    }
+                                }
+                                self.chain_parent_row(
+                                    ui, s, part_count, now, &mut toggle_chain, root_name,
+                                    (total_s, total_bytes, tasks),
+                                );
+                            }
+                        }
                     }
                 }
             });
+        if let Some(root) = toggle_chain {
+            if !self.expanded_chains.remove(&root) {
+                self.expanded_chains.insert(root);
+            }
+        }
     }
 
-    fn session_row(&mut self, ui: &mut egui::Ui, session: &Session, now: crate::humantime::Now) {
+    fn chain_parent_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        latest: &Session,
+        part_count: usize,
+        now: crate::humantime::Now,
+        toggle_chain: &mut Option<String>,
+        root_name: String,
+        (total_s, total_bytes, tasks): (f64, u64, (usize, usize)),
+    ) {
+        let title = latest
+            .meta
+            .as_ref()
+            .and_then(|m| m.title.clone())
+            .unwrap_or_else(|| pretty_name(&latest.name));
+        let card = egui::Frame::group(ui.style())
+            .fill(theme::cur().bg_card)
+            .inner_margin(egui::Margin::symmetric(12, 10))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(truncate(&title, 28))
+                                    .text_style(egui::TextStyle::Heading)
+                                    .color(theme::cur().label)
+                                    .strong(),
+                            );
+                            let expanded = self.expanded_chains.contains(&root_name);
+                            let pill = crate::i18n::tr(self.lang, crate::i18n::T::PartsBadge)
+                                .replace("{n}", &part_count.to_string());
+                            let pill_resp = ui.add(
+                                egui::Button::new(
+                                    RichText::new(format!("  {pill}")).small().color(theme::cur().accent_text),
+                                )
+                                .fill(crate::ui_theme::tint_over(theme::cur().accent, theme::cur().bg_card, 20)),
+                            );
+                            let tri_c = egui::pos2(
+                                pill_resp.rect.left() + pill_resp.rect.height() * 0.35,
+                                pill_resp.rect.center().y,
+                            );
+                            let r = pill_resp.rect.height() * 0.16;
+                            let pts = if expanded {
+                                vec![
+                                    egui::pos2(tri_c.x - r, tri_c.y - r * 0.5),
+                                    egui::pos2(tri_c.x + r, tri_c.y - r * 0.5),
+                                    egui::pos2(tri_c.x, tri_c.y + r),
+                                ]
+                            } else {
+                                vec![
+                                    egui::pos2(tri_c.x - r * 0.5, tri_c.y - r),
+                                    egui::pos2(tri_c.x - r * 0.5, tri_c.y + r),
+                                    egui::pos2(tri_c.x + r, tri_c.y),
+                                ]
+                            };
+                            ui.painter().add(egui::Shape::convex_polygon(
+                                pts,
+                                theme::cur().accent_text,
+                                egui::Stroke::NONE,
+                            ));
+                            if pill_resp.clicked() {
+                                *toggle_chain = Some(root_name.clone());
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            if let Some(app) = latest.meta.as_ref().and_then(|m| m.meeting_app.as_ref()) {
+                                ui.label(RichText::new(format!("{app} ·")).small().color(theme::cur().accent_text));
+                            }
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} {}",
+                                    crate::humantime::human_duration(total_s),
+                                    fmt_bytes(total_bytes)
+                                ))
+                                .small()
+                                .color(theme::cur().label_secondary),
+                            );
+                        });
+                    });
+                    if tasks.1 > 0 {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(
+                                RichText::new(format!("{}/{}", tasks.0, tasks.1))
+                                    .small()
+                                    .color(theme::cur().accent_text)
+                                    .strong(),
+                            );
+                        });
+                    }
+                });
+            });
+        if pointer_in_visible(ui, card.response.rect)
+            && click_on_top_layer(ui)
+            && ui.input(|i| i.pointer.primary_clicked())
+        {
+            self.open_detail(latest.dir.clone());
+        }
+        ui.add_space(4.0);
+    }
+
+    fn session_row(&mut self, ui: &mut egui::Ui, session: &Session, now: crate::humantime::Now, part_no: Option<usize>, toggle_chain: &mut Option<String>) {
+        let _ = toggle_chain;
         let (title, duration, complete) = match &session.meta {
             Some(m) => {
                 let t = m.title.clone().unwrap_or_else(|| pretty_name(&session.name));
@@ -2772,8 +3212,12 @@ impl WettekApp {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
+                            let display_title = match part_no {
+                                Some(n) => format!("Part {n} · {title}"),
+                                None => title.clone(),
+                            };
                             ui.label(
-                                RichText::new(truncate(&title, 30))
+                                RichText::new(truncate(&display_title, 30))
                                     .text_style(egui::TextStyle::Heading)
                                     .color(theme::cur().label)
                                     .strong(),
@@ -2876,6 +3320,13 @@ impl WettekApp {
                     && click_on_top_layer(ui)
                     && ui.input(|i| i.pointer.secondary_clicked());
                 container_context_menu(&card.response, secondary, |ui| {
+            if session.meta.as_ref().and_then(|m| m.continues_from.as_ref()).is_some()
+                && ui.button(crate::i18n::tr(self.lang, crate::i18n::T::UnlinkPart)).clicked()
+            {
+                let _ = crate::session::set_continues_from(&dir, None);
+                self.sessions = scan_sessions(&self.root);
+                ui.close();
+            }
             if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::OpenFolder)).clicked() {
                 open_path(&dir);
                 ui.close();
@@ -3127,6 +3578,22 @@ impl WettekApp {
         self.recording_active
             .store(self.recorder.state() != State::Idle, Ordering::Relaxed);
         self.handle_events();
+        if let Some(rx) = &self.combined_sum_rx {
+            if let Ok((dir, res)) = rx.try_recv() {
+                self.combined_sum_rx = None;
+                if let View::Detail(d) = &mut self.view {
+                    if d.dir == dir {
+                        match res {
+                            Ok(_) => {
+                                d.combined_summary = std::fs::read_to_string(d.parts.last().map(|p| p.dir.join("summary.combined.md")).unwrap_or_default()).ok();
+                                d.combined_citations = d.parts.last().map(|p| crate::citations::load_named(&p.dir, "citations.combined.json")).unwrap_or_default();
+                            }
+                            Err(e) => self.set_banner(e, false),
+                        }
+                    }
+                }
+            }
+        }
         if let Some(p) = &mut self.player {
             p.poll_ready();
             if p.is_playing() {

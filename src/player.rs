@@ -142,11 +142,14 @@ unsafe impl Send for Player {}
 
 impl Player {
     pub fn load_session(dir: &Path, tracks: &[(crate::session::TrackKind, crate::session::TrackMeta)], volume: f32) -> Result<Self> {
-        let dir = dir.to_path_buf();
-        let tracks: Vec<(std::path::PathBuf, u64)> = tracks
+        let files: Vec<(std::path::PathBuf, u64)> = tracks
             .iter()
             .map(|(_, t)| (dir.join(&t.file), t.start_offset_ms))
             .collect();
+        Self::load_files(files, volume)
+    }
+
+    pub fn load_files(tracks: Vec<(std::path::PathBuf, u64)>, volume: f32) -> Result<Self> {
         let (tx, rx) = mpsc::channel();
         std::thread::Builder::new()
             .name("player-decode".into())

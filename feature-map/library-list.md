@@ -38,6 +38,11 @@ bottom, find-navigation force-extends to its target).
   (accent = open items, green = all done)
 - UIA name: `transcribe` — visible only when no transcript and no job
 
+## Linked parts (rejoined meetings)
+- When a detected call starts within 60 minutes () with the same  and normalized title as a finished recording, Notes offers  (primary) /  /  in the meeting prompt card. With auto-record on, Part N links automatically ( in the new part's  only) and shows a top banner; Part 1's folder is never modified.
+- Linked chains render as one parent row with summed duration/bytes/tasks and a  painter-triangle pill. Clicking the pill expands indented  /  child rows inline (virtualized with the same ); clicking a child opens that exact part ( default), clicking the parent opens the latest part.
+- Right-clicking a linked part offers  (), restoring separate rows without touching other parts.
+
 ## What Proves It Works
 Empty state shows "No recordings yet" + Start/Import actions; chip `transcribed`
 hides rows whose `transcript.md` is missing; search "roaming" lists content-hit

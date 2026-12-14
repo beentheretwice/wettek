@@ -212,7 +212,6 @@ impl HangupDebounce {
     pub fn observe(&mut self, hangup_present: bool) -> bool {
         if hangup_present {
             self.missed_checks = 0;
-            let was_ended = self.ended;
             self.ended = false;
             return false;
         }

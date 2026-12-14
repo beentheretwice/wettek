@@ -100,7 +100,16 @@ pub fn save(dir: &Path, map: &HashMap<usize, Vec<u32>>) -> std::io::Result<()> {
 }
 
 pub fn load(dir: &Path) -> HashMap<usize, Vec<u32>> {
-    std::fs::read_to_string(dir.join("citations.json"))
+    load_named(dir, "citations.json")
+}
+
+pub fn save_named(dir: &Path, file_name: &str, map: &HashMap<usize, Vec<u32>>) -> std::io::Result<()> {
+    let json = serde_json::to_string_pretty(map).unwrap_or_else(|_| "{}".into());
+    std::fs::write(dir.join(file_name), json)
+}
+
+pub fn load_named(dir: &Path, file_name: &str) -> HashMap<usize, Vec<u32>> {
+    std::fs::read_to_string(dir.join(file_name))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()
