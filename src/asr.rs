@@ -53,21 +53,74 @@ fn load_handle_with_threads(threads: usize) -> Result<NemotronHandle> {
         .map_err(|e| Error::Device(format!("load nemotron: {e}")))
 }
 
+pub const MAX_HOTWORDS: usize = 32;
+pub const HOTWORD_ALPHA: f32 = 1.0;
+
 pub fn parse_hotwords(bias: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for raw in bias.split(['\n', ',']) {
-        let phrase = raw.trim();
-        if phrase.is_empty() {
+    for line in bias.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        if !out.iter().any(|p| p.eq_ignore_ascii_case(phrase)) {
-            out.push(phrase.to_string());
-        }
-        if out.len() >= 100 {
-            break;
+        for raw in line.split(',') {
+            let phrase = raw.trim();
+            if phrase.is_empty() {
+                continue;
+            }
+            if phrase.chars().count() <= 2 && phrase.chars().all(|c| c.is_alphabetic()) {
+                continue;
+            }
+            if !out.iter().any(|p| p.eq_ignore_ascii_case(phrase)) {
+                out.push(phrase.to_string());
+            }
+            if out.len() >= MAX_HOTWORDS {
+                return out;
+            }
         }
     }
     out
+}
+
+fn is_closing_punct(p: &str) -> bool {
+    matches!(p, "," | "." | "!" | "?" | ";" | ":" | "%" | ")" | "]" | "}" | "…")
+}
+
+fn is_opening_punct(p: &str) -> bool {
+    matches!(p, "(" | "[" | "{" | "«" | "“" | "\"")
+}
+
+fn append_detokenized(text: &mut String, no_space_after: &mut bool, piece: &str) {
+    if piece.is_empty() {
+        return;
+    }
+    if is_closing_punct(piece) {
+        text.push_str(piece);
+        *no_space_after = false;
+        return;
+    }
+    if piece == "'" || piece == "’" {
+        let at_word_start = text.is_empty()
+            || text.ends_with(char::is_whitespace)
+            || text.ends_with('\'')
+            || text.ends_with('“')
+            || text.ends_with('(');
+        if at_word_start {
+            if !text.ends_with('\'') && !text.ends_with('’') {
+                text.push('\'');
+            }
+            *no_space_after = true;
+        } else {
+            text.push('\'');
+            *no_space_after = false;
+        }
+        return;
+    }
+    if !text.is_empty() && !*no_space_after && !text.ends_with(char::is_whitespace) {
+        text.push(' ');
+    }
+    text.push_str(piece);
+    *no_space_after = is_opening_punct(piece);
 }
 
 pub fn target_lang(language: Option<&str>) -> &'static str {
@@ -95,27 +148,31 @@ pub fn words_to_segments(tokens: &[(String, f32, f32)]) -> Vec<Segment> {
         }
     };
 
+    let mut no_space_after = false;
     for (piece, start, end) in tokens {
         let (start, end) = (f64::from(*start), f64::from(*end));
         let piece = piece.replace('\u{2581}', " ");
+        let clean = piece.trim();
+        if clean.is_empty() {
+            continue;
+        }
         if let Some(prev) = current.last()
             && start - prev.end > 1.2
         {
             flush(&mut segments, &mut current, &mut text);
+            no_space_after = false;
         }
-        if !piece.starts_with(' ') && !text.is_empty() {
-            text.push(' ');
-        }
-        text.push_str(&piece);
-        let sentence_end = piece.ends_with('.') || piece.ends_with('?') || piece.ends_with('!');
+        append_detokenized(&mut text, &mut no_space_after, clean);
+        let sentence_end = clean.ends_with('.') || clean.ends_with('?') || clean.ends_with('!');
         current.push(Word {
             start,
             end,
-            word: piece,
+            word: clean.to_string(),
             prob: 1.0,
         });
         if current.len() >= 12 || sentence_end {
             flush(&mut segments, &mut current, &mut text);
+            no_space_after = false;
         }
     }
     flush(&mut segments, &mut current, &mut text);
@@ -139,7 +196,7 @@ pub fn transcribe_track(
         let phrases = parse_hotwords(b);
         let refs: Vec<&str> = phrases.iter().map(String::as_str).collect();
         if !refs.is_empty() {
-            nemotron.set_hotwords(&refs, 1.5);
+            nemotron.set_hotwords(&refs, HOTWORD_ALPHA);
         }
     }
 
@@ -219,7 +276,7 @@ impl LiveAsr {
             let phrases = parse_hotwords(b);
             let refs: Vec<&str> = phrases.iter().map(String::as_str).collect();
             if !refs.is_empty() {
-                nemotron.set_hotwords(&refs, 1.5);
+                nemotron.set_hotwords(&refs, HOTWORD_ALPHA);
             }
         }
         let diarizer = crate::diarize::find_models_dir()
@@ -381,7 +438,7 @@ fn write_spans_partial(dir: &Path, file: &str, spans: &[(f64, f64, u32)]) -> Res
 
 #[cfg(test)]
 mod tests {
-    use super::{Resampler3To1, parse_hotwords, target_lang, words_to_segments};
+    use super::{MAX_HOTWORDS, Resampler3To1, parse_hotwords, target_lang, words_to_segments};
 
     #[test]
     fn resampler_3to1_preserves_dc_and_length() {
@@ -412,6 +469,37 @@ mod tests {
         assert_eq!(target_lang(Some("en")), "en-US");
         assert_eq!(target_lang(None), "auto");
         assert_eq!(target_lang(Some("de")), "auto");
+    }
+
+    #[test]
+    fn hotwords_strip_comments_short_fragments_and_cap() {
+        let raw = "# Whisper initial_prompt bias list\n# '#' lines are stripped by tools/transcribe.py\nE, SA, IPX, PoP, ipx, 5G, Mehdi";
+        let hw = parse_hotwords(raw);
+        assert_eq!(hw, vec!["IPX", "PoP", "5G", "Mehdi"]);
+        let many: String = (0..50).map(|i| format!("term{i},")).collect();
+        assert_eq!(parse_hotwords(&many).len(), MAX_HOTWORDS);
+    }
+
+    #[test]
+    fn detokenizes_punctuation_and_quotes_without_stray_spaces() {
+        let cases: Vec<(Vec<&str>, &str)> = vec![
+            (vec!["Yeah", ",", "usage"], "Yeah, usage"),
+            (vec!["via", "E", "."], "via E."),
+            (vec!["'", "'", "'", "Lines", "Are"], "'Lines Are"),
+            (vec!["we", "'", "happy"], "we' happy"),
+            (vec!["hello", "(", "world", ")"], "hello (world)"),
+            (vec!["▁Bonjour", "▁monde", ",", "▁ça", "va", "!"], "Bonjour monde, ça va!"),
+        ];
+        for (pieces, expected) in cases {
+            let toks: Vec<(String, f32, f32)> = pieces
+                .iter()
+                .enumerate()
+                .map(|(i, p)| ((*p).into(), i as f32 * 0.2, i as f32 * 0.2 + 0.15))
+                .collect();
+            let segs = words_to_segments(&toks);
+            assert_eq!(segs.len(), 1, "{pieces:?}");
+            assert_eq!(segs[0].text, expected, "{pieces:?}");
+        }
     }
 
     #[test]

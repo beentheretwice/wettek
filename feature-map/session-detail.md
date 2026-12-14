@@ -77,6 +77,8 @@ the no-transcript hint
 
 During recording with the Nemotron engine, live chat bubbles update every ~900 ms from mic/system.partial.jsonl; when the Sortformer model is present, each track bubble shows the current active speaker (Speaker 1, Speaker 2) from mic/system.spans.partial.jsonl, replaced by the authoritative word-attributed offline pass at stop.
 
+Each transcription run appends  in the session folder (engine, ASR mode, language target, worker stderr, timings; sanitized hotwords from  +  + Settings prompt + name,  comments stripped, max 32 phrases at alpha 1.0).
+
 ## What Proves It Works
 Title + transcript lines render (merged turns); `copy transcript` shows a
 green `copied` hint; context menu copies `[mm:ss] Speaker: text` to clipboard.

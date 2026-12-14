@@ -506,8 +506,8 @@ impl WettekApp {
             Ok(g) => g.clone(),
             Err(e) => e.into_inner().clone(),
         }?;
-        let bias = crate::transcribe::merge_vocab_text(
-            Some(self.settings.vocab_prompt.as_str()),
+        let bias = crate::transcribe::load_vocab_bias(
+            self.settings.vocab_prompt.as_str(),
             &self.settings.user_name,
             &self.settings.user_name_pronunciation,
         );

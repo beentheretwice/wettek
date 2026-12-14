@@ -123,6 +123,40 @@ pub fn merge_vocab_text(base: Option<&str>, user_name: &str, pronunciation: &str
 
 /// ASR bias list: cwd (dev), next to the exe, or %APPDATA%\wettek.
 /// transcribe.py auto-appends vocab.local.txt found beside the returned file.
+pub fn strip_vocab_comments(raw: &str) -> String {
+    raw.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn load_vocab_bias(vocab_prompt: &str, user_name: &str, pron: &str) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    let custom = strip_vocab_comments(vocab_prompt);
+    if !custom.is_empty() {
+        parts.push(custom);
+    }
+    if let Some(path) = find_vocab() {
+        if let Ok(raw) = fs::read_to_string(&path) {
+            let clean = strip_vocab_comments(&raw);
+            if !clean.is_empty() {
+                parts.push(clean);
+            }
+        }
+        if let Some(parent) = path.parent() {
+            if let Ok(raw) = fs::read_to_string(parent.join("vocab.local.txt")) {
+                let clean = strip_vocab_comments(&raw);
+                if !clean.is_empty() {
+                    parts.push(clean);
+                }
+            }
+        }
+    }
+    let joined = parts.join("\n");
+    merge_vocab_text(Some(&joined), user_name, pron)
+}
+
 pub(crate) fn find_vocab() -> Option<PathBuf> {
     let mut candidates = vec![PathBuf::from("vocab.txt")];
     if let Ok(exe) = std::env::current_exe() {
@@ -282,6 +316,34 @@ pub fn transcribe_session_auto(
     diarize_enabled: bool,
     log: &mut dyn FnMut(String),
 ) -> Result<(PathBuf, PathBuf)> {
+    let log_path = dir.join("transcribe.log");
+    let log_file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+        .ok();
+    let mut log_file = log_file;
+    let engine_label = if opts.asr_engine == "nemotron" && crate::asr::models_present() {
+        crate::asr::ENGINE_NAME
+    } else {
+        "faster-whisper"
+    };
+    let ts = chrono::Local::now().to_rfc3339();
+    let outer_log = log;
+    let mut log = move |l: String| {
+        if let Some(f) = log_file.as_mut() {
+            use std::io::Write;
+            let _ = writeln!(f, "[{ts}] [{engine_label}] {l}");
+        }
+        outer_log(l);
+    };
+    log(format!(
+        "session={} engine={} asr_engine={} language={:?}",
+        dir.display(),
+        engine_label,
+        opts.asr_engine,
+        opts.language
+    ));
     let spans = if diarize_enabled {
         match diarize::find_models_dir() {
             Some(models) => {
@@ -294,7 +356,7 @@ pub fn transcribe_session_auto(
                     let mut d = Diarizer::load(&models)?;
                     let voices = crate::voices::VoiceStore::load();
                     let voices = if voices.voices.is_empty() { None } else { Some(voices) };
-                    let outcome = d.diarize(&samples, None, voices.as_ref(), log)?;
+                    let outcome = d.diarize(&samples, None, voices.as_ref(), &mut log)?;
                     log(format!("diarization: {} spans", outcome.spans.len()));
                     let spans_file = dir.join("spans.json");
                     let json = serde_json::json!({ "spans": outcome.spans, "clusters": outcome.names });
@@ -314,7 +376,7 @@ pub fn transcribe_session_auto(
     } else {
         None
     };
-    transcribe_session(dir, opts, spans, log)
+    transcribe_session(dir, opts, spans, &mut log)
 }
 
 /// Decode any audio file to 16 kHz mono f32 via ffmpeg (pre-installed app)
@@ -396,17 +458,12 @@ pub fn transcribe_session(
         ));
         let partial = dir.join(format!("{}.partial.jsonl", kind.label()));
         if let Some(handle) = &nemotron_handle {
-            let bias = match opts.vocab_text.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-                Some(custom) => Some(custom.to_string()),
-                None => find_vocab()
-                    .and_then(|p| fs::read_to_string(p).ok())
-                    .and_then(|v| merge_vocab_text(Some(&v), "", "")),
-            };
-            let bias = match (bias, &opts.user_name) {
-                (Some(b), Some((name, pron))) => merge_vocab_text(Some(&b), name, pron),
-                (b, Some((name, pron))) => merge_vocab_text(None, name, pron),
-                (b, None) => b,
-            };
+            let (name, pron) = opts
+                .user_name
+                .as_ref()
+                .map(|(n, p)| (n.as_str(), p.as_str()))
+                .unwrap_or(("", ""));
+            let bias = load_vocab_bias(opts.vocab_text.as_deref().unwrap_or(""), name, pron);
             let tt = crate::asr::transcribe_track(
                 handle,
                 &decode_to_16k(&audio, &work)?,
