@@ -14,7 +14,7 @@ partial JSONL); on retranscription the old transcript stays visible below a
 regenerating summary dims likewise (research: keep stale content visible,
 marked, replace atomically). Old summaries without citations show an
 "Add citations & tasks" chip that re-summarizes in place. Transcript turns as chat
-bubbles (user's "Me" turns right-aligned in accent bubbles labeled with the
+bubbles (user's "Me" turns flush-right in white-on-deep-accent bubbles (`user_bubble_bg`/`user_bubble_fg`/`user_bubble_hit`, AA >= 4.5) labeled with the
 settings name when set, others left in card bubbles, max 0.618 width,
 caption "Name · mm:ss" above each)
 (timestamp, colored speaker, text; caption timestamp seeks full-session

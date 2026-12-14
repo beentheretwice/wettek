@@ -46,6 +46,9 @@ pub struct Palette {
     pub bg_info: Color32,
     pub border_info: Color32,
     pub text_info: Color32,
+    pub user_bubble_bg: Color32,
+    pub user_bubble_fg: Color32,
+    pub user_bubble_hit: Color32,
 }
 
 const FALLBACK: Palette = Palette {
@@ -66,6 +69,9 @@ const FALLBACK: Palette = Palette {
     bg_info: Color32::from_rgb(0xE5, 0xF1, 0xFB),
     border_info: Color32::from_rgb(0x0A, 0x84, 0xFF),
     text_info: Color32::from_rgb(0x2B, 0x2B, 0x2B),
+    user_bubble_bg: Color32::from_rgb(0x0A, 0x6E, 0xD1),
+    user_bubble_fg: Color32::WHITE,
+    user_bubble_hit: Color32::from_rgb(0xFF, 0xE5, 0x8F),
 };
 
 static CURRENT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(UiTheme::Default as u8);
@@ -97,6 +103,21 @@ pub fn cur() -> Palette {
         Ok(g) => *g,
         Err(e) => *e.into_inner(),
     }
+}
+
+pub fn accent_surface_for_white(accent: Color32) -> Color32 {
+    if contrast_ratio(Color32::WHITE, accent) >= 6.0 {
+        return accent;
+    }
+    for step in 1..=20 {
+        let a = (step as f32 * 0.04).min(0.8) as f32;
+        let shade = |v: u8| (v as f32 * (1.0 - a)).round() as u8;
+        let cand = Color32::from_rgb(shade(accent.r()), shade(accent.g()), shade(accent.b()));
+        if contrast_ratio(Color32::WHITE, cand) >= 6.0 {
+            return cand;
+        }
+    }
+    Color32::from_rgb(0x08, 0x4E, 0xA8)
 }
 
 pub fn ensure_contrast(fg: Color32, bg: Color32, min_ratio: f64) -> Color32 {
@@ -171,6 +192,18 @@ mod tests {
     fn speaker_color_is_stable() {
         assert_eq!(speaker_color("Speaker 1"), speaker_color("Speaker 1"));
         assert_eq!(speaker_color("Me"), speaker_color("Me"));
+    }
+
+    #[test]
+    fn accent_surface_for_white_passes_aa() {
+        for accent in [
+            Color32::from_rgb(0x0A, 0x84, 0xFF),
+            Color32::from_rgb(0x4C, 0xC2, 0xFF),
+            Color32::from_rgb(0x30, 0xD1, 0x58),
+        ] {
+            let bg = accent_surface_for_white(accent);
+            assert!(contrast_ratio(Color32::WHITE, bg) >= 4.5, "{bg:?}");
+        }
     }
 
     #[test]

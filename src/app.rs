@@ -618,13 +618,21 @@ impl WettekApp {
                 .small()
                 .color(theme::cur().label_secondary),
                     );
-                    egui::Frame::default()
-                        .fill(if is_user { theme::cur().accent } else { theme::cur().bg_card })
-                        .inner_margin(egui::Margin::symmetric(10, 8))
-                        .show(ui, |ui| {
-                ui.set_max_width((bubble_w - 2.0 * BUBBLE_PAD).max(80.0));
-                ui.label(RichText::new(text));
-                        });
+                    let live_bubble = |ui: &mut egui::Ui| {
+                        egui::Frame::default()
+                            .fill(if is_user { theme::cur().user_bubble_bg } else { theme::cur().bg_card })
+                            .inner_margin(egui::Margin::symmetric(10, 8))
+                            .show(ui, |ui| {
+                                ui.set_max_width((bubble_w - 2.0 * BUBBLE_PAD).max(80.0));
+                                let col = if is_user { theme::cur().user_bubble_fg } else { theme::cur().label };
+                                ui.label(RichText::new(text).color(col));
+                            });
+                    };
+                    if is_user {
+                        ui.with_layout(Layout::right_to_left(Align::Min), live_bubble);
+                    } else {
+                        live_bubble(ui);
+                    }
                 });
             });
             if is_user {
@@ -2376,7 +2384,7 @@ impl WettekApp {
                                     }
                                 });
                                 let fill = if is_user {
-                                    theme::cur().accent
+                                    theme::cur().user_bubble_bg
                                 } else if is_active {
                                     crate::ui_theme::tint_over(theme::cur().accent, theme::cur().bg_card, 28)
                                 } else {
@@ -2387,14 +2395,37 @@ impl WettekApp {
                                 } else {
                                     egui::Stroke::NONE
                                 };
-                                egui::Frame::default()
-                                    .fill(fill)
-                                    .stroke(stroke)
-                                    .inner_margin(egui::Margin::symmetric(10, 8))
-                                    .show(ui, |ui| {
-                                        ui.set_max_width((bubble_w - 2.0 * BUBBLE_PAD).max(80.0));
-                                        highlighted_text(ui, &u.text, &find_terms);
-                                    });
+                                let render_bubble = |ui: &mut egui::Ui| {
+                                    egui::Frame::default()
+                                        .fill(fill)
+                                        .stroke(stroke)
+                                        .inner_margin(egui::Margin::symmetric(10, 8))
+                                        .show(ui, |ui| {
+                                            ui.set_max_width((bubble_w - 2.0 * BUBBLE_PAD).max(80.0));
+                                            if is_user {
+                                                highlighted_text(
+                                                    ui,
+                                                    &u.text,
+                                                    &find_terms,
+                                                    theme::cur().user_bubble_fg,
+                                                    theme::cur().user_bubble_hit,
+                                                );
+                                            } else {
+                                                highlighted_text(
+                                                    ui,
+                                                    &u.text,
+                                                    &find_terms,
+                                                    theme::cur().label,
+                                                    theme::cur().accent_text,
+                                                );
+                                            }
+                                        });
+                                };
+                                if is_user {
+                                    ui.with_layout(Layout::right_to_left(Align::Min), render_bubble);
+                                } else {
+                                    render_bubble(ui);
+                                }
                             });
                         });
                     })
@@ -4149,10 +4180,10 @@ fn render_light_markdown(ui: &mut egui::Ui, md: &str) {
 }
 
 /// Render text with search terms highlighted in the accent color.
-fn highlighted_text(ui: &mut egui::Ui, text: &str, terms: &[String]) {
+fn highlighted_text(ui: &mut egui::Ui, text: &str, terms: &[String], base_color: egui::Color32, hit_color: egui::Color32) {
     use eframe::egui::text::LayoutJob;
     if terms.is_empty() {
-        ui.label(RichText::new(text));
+        ui.label(RichText::new(text).color(base_color));
         return;
     }
     let lower = text.to_lowercase();
@@ -4169,7 +4200,7 @@ fn highlighted_text(ui: &mut egui::Ui, text: &str, terms: &[String]) {
             })
             .max();
         let (chunk, color) = match hit {
-            Some(n) => (&text[i..i + n], theme::cur().accent_text),
+            Some(n) => (&text[i..i + n], hit_color),
             None => {
 
                 let mut j = i + 1;
@@ -4183,7 +4214,7 @@ fn highlighted_text(ui: &mut egui::Ui, text: &str, terms: &[String]) {
                     }
                     j += 1;
                 }
-                (&text[i..j], theme::cur().label)
+                (&text[i..j], base_color)
             }
         };
         job.append(

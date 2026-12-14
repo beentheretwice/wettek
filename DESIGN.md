@@ -37,6 +37,7 @@ border/divider #E0D58A; accent/selection/link/caret/status stay native.
 | Numerals | live numbers Monospace (`fmt_duration` always `.monospace()`) |
 | Linked parts | 60-min rejoin match () →  on new part only; library parent row +  painter-triangle pill + indented child rows (same ); detail / toggle (default This part), gap-skipped timeline + scrubber ticks + part dividers; combined summary in  +  (originals untouched) |
 | Player bar | pinned bottom of session detail · full-width painter scrubber (`accent` fill + 4–5.5dp thumb, `separator` track, `is_scrubbing` guard) · Play/Pause + −5 s/+15 s + tabular `elapsed / total` + right-aligned mute/slider (popover <130dp free width) · volume persisted in `settings.player_volume` |
+| User chat bubbles | flush-right of the 0.618 bubble column in detail + live preview;  (accent darkened to >=6:1 vs white),  (white),  (#FFE58F search hits) |
 | Synced transcript | active turn = `tint_over(accent, bg_card, 28)` + 1dp `accent` stroke · turn change smooth-scrolls bubble to 25% viewport height over 280 ms `ease_out_cubic` · wheel pauses follow + `Follow playback` chip · per-message clip play (+150 ms tail) via `cpal` + `opus_pure` |
 | Motion | view transition 220 ms ease-out · REC pulse 1.6 s; gated on `SPI_GETCLIENTAREAANIMATION` |
 | Scrollbars | `VisibleWhenNeeded` on every `ScrollArea` |

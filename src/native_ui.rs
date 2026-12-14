@@ -152,6 +152,9 @@ fn convert(r: &native_theme::ResolvedTheme) -> Palette {
                 .foreground
                 .unwrap_or_else(|| native_theme::Color::rgb(0.0, 0.0, 0.0)),
         ),
+        user_bubble_bg: ui_theme::accent_surface_for_white(accent),
+        user_bubble_fg: eframe::egui::Color32::WHITE,
+        user_bubble_hit: eframe::egui::Color32::from_rgb(0xFF, 0xE5, 0x8F),
     }
 }
 
@@ -226,6 +229,8 @@ mod tests {
             let rs = ui_theme::contrast_ratio(p.text_success, p.bg_success);
             assert!(rs >= 4.5, "{mode:?} success {rs:.2} ({:?} on {:?})", p.text_success, p.bg_success);
             assert!(ui_theme::contrast_ratio(p.text_info, p.bg_info) >= 4.5);
+            assert!(ui_theme::contrast_ratio(p.user_bubble_fg, p.user_bubble_bg) >= 4.5);
+            assert!(ui_theme::contrast_ratio(p.user_bubble_hit, p.user_bubble_bg) >= 4.5);
             let [r, g, b, _] = p.bg_info.to_array();
             assert!(b > r, "{mode:?} bg_info should be blue-tinted, got {r},{g},{b}");
         }
