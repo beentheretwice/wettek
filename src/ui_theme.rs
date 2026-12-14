@@ -68,7 +68,7 @@ const FALLBACK: Palette = Palette {
 
 static PALETTE: std::sync::RwLock<Palette> = std::sync::RwLock::new(FALLBACK);
 
-pub fn set_current(mode: UiTheme, palette: Palette) {
+pub fn set_current(_mode: UiTheme, palette: Palette) {
     match PALETTE.write() {
         Ok(mut g) => *g = palette,
         Err(e) => *e.into_inner() = palette,

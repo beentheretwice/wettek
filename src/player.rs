@@ -89,6 +89,7 @@ pub fn active_index_at(starts: &[f64], pos_s: f64) -> Option<usize> {
     Some(lo - 1)
 }
 
+#[cfg(test)]
 pub fn volume_step(current: f32, delta: f32) -> f32 {
     ((current + delta) * 100.0).round().clamp(0.0, 100.0) / 100.0
 }
