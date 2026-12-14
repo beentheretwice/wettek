@@ -38,7 +38,7 @@ struct Job {
 
 enum JobState {
     Queued,
-    Running { base_s: f64, cur_s: f64, total_s: f64, paused: bool },
+    Running { base_s: f64, cur_s: f64, total_s: f64, paused: bool, stage: Option<String> },
 }
 
 impl Job {
@@ -1015,14 +1015,15 @@ impl WettekApp {
         }
         while let Ok((dir, msg)) = self.job_progress_rx.try_recv() {
             if let Some(job) = self.jobs.get_mut(&dir) {
-                if let JobState::Running { base_s, cur_s, .. } = &mut job.state {
+                if let JobState::Running { base_s, cur_s, stage, .. } = &mut job.state {
                     match msg {
                         TranscribeProgress::TrackStart { .. } => {
                             *base_s += *cur_s;
                             *cur_s = 0.0;
+                            *stage = None;
                         }
                         TranscribeProgress::AsrProgress { secs } => *cur_s = secs,
-                        TranscribeProgress::Stage(_) => {}
+                        TranscribeProgress::Stage(s) => *stage = Some(s.clone()),
                     }
                 }
             }
@@ -1146,7 +1147,7 @@ impl WettekApp {
             .map(|m| m.tracks.iter().map(|(_, t)| t.duration_s).sum::<f64>())
             .unwrap_or(0.0);
         let Some(job) = self.jobs.get_mut(&dir) else { return };
-        job.state = JobState::Running { base_s: 0.0, cur_s: 0.0, total_s, paused: false };
+        job.state = JobState::Running { base_s: 0.0, cur_s: 0.0, total_s, paused: false, stage: None };
         let cancel = job.cancel.clone();
         let pause = job.pause.clone();
         let tx = self.transcribe_done_tx.clone();
@@ -1168,6 +1169,11 @@ impl WettekApp {
             if p.is_empty() { None } else { Some(p) }
         };
         let asr_engine = self.settings.asr_engine.clone();
+        let language = if self.settings.language_target == "auto" {
+            None
+        } else {
+            Some(self.settings.language_target.clone())
+        };
         std::thread::spawn(move || {
             let opts = crate::transcribe::TranscribeOptions {
                 cancel: Some(cancel),
@@ -1177,6 +1183,7 @@ impl WettekApp {
                 user_name,
                 python,
                 asr_engine,
+                language,
                 ..Default::default()
             };
             let mut log = |_line: String| {};
@@ -2465,7 +2472,7 @@ impl WettekApp {
                 ui.add_space(viewport_h * 0.5);
             }
         });
-        let cur_y = t_out.state.offset().y;
+        let cur_y = t_out.state.clamped_offset().y;
         let pointer_in_scroll = ui
             .input(|i| i.pointer.hover_pos())
             .map(|p| t_out.inner_rect.contains(p))
@@ -2844,9 +2851,9 @@ impl WettekApp {
                         });
                     let name: String = name.chars().take(36).collect();
                     let Some(job) = self.jobs.get(&dir) else { continue };
-                    let (frac, paused, queued) = match &job.state {
-                        JobState::Queued => (None, false, true),
-                        JobState::Running { paused, .. } => (job.fraction(), *paused, false),
+                    let (frac, paused, queued, stage) = match &job.state {
+                        JobState::Queued => (None, false, true, None),
+                        JobState::Running { paused, stage, .. } => (job.fraction(), *paused, false, stage.clone()),
                     };
                     let cancel = job.cancel.clone();
                     let pause = job.pause.clone();
@@ -2871,8 +2878,13 @@ impl WettekApp {
                                         .desired_height(8.0)
                                         .fill(theme::cur().green),
                                 ));
+                                let pct_label = if f < 0.005 {
+                                    stage.as_deref().unwrap_or("0%").replace('-', " ")
+                                } else {
+                                    format!("{}%", (f * 100.0) as u32)
+                                };
                                 ui.label(
-                                    RichText::new(format!("{}%", (f * 100.0) as u32))
+                                    RichText::new(pct_label)
                                         .small()
                                         .color(theme::cur().label_secondary),
                                 );
@@ -3124,7 +3136,7 @@ impl WettekApp {
         ui: &mut egui::Ui,
         latest: &Session,
         part_count: usize,
-        now: crate::humantime::Now,
+        _now: crate::humantime::Now,
         toggle_chain: &mut Option<String>,
         root_name: String,
         (total_s, total_bytes, tasks): (f64, u64, (usize, usize)),

@@ -22,6 +22,17 @@ pub enum TranscribeProgress {
     AsrProgress { secs: f64 },
 }
 
+pub fn parse_worker_line(l: &str) -> Option<TranscribeProgress> {
+    let l = l.trim();
+    if let Some(secs) = l.strip_prefix("progress ").and_then(|s| s.trim().parse::<f64>().ok()) {
+        Some(TranscribeProgress::AsrProgress { secs })
+    } else if let Some(stage) = l.strip_prefix("stage ").map(str::trim).filter(|s| !s.is_empty()) {
+        Some(TranscribeProgress::Stage(stage.to_string()))
+    } else {
+        None
+    }
+}
+
 pub type ProgressTx = std::sync::mpsc::Sender<(PathBuf, TranscribeProgress)>;
 
 #[derive(Debug, Clone)]
@@ -268,8 +279,8 @@ fn run_asr(
     loop {
         match line_rx.recv_timeout(Duration::from_millis(100)) {
             Ok(l) => {
-                if let Some(secs) = l.strip_prefix("progress ").and_then(|s| s.trim().parse::<f64>().ok()) {
-                    opts.emit(input.parent().unwrap_or(input), TranscribeProgress::AsrProgress { secs });
+                if let Some(prog) = parse_worker_line(&l) {
+                    opts.emit(input.parent().unwrap_or(input), prog);
                 }
                 log(l);
             }
@@ -328,11 +339,11 @@ pub fn transcribe_session_auto(
     } else {
         "faster-whisper"
     };
-    let ts = chrono::Local::now().to_rfc3339();
     let outer_log = log;
     let mut log = move |l: String| {
         if let Some(f) = log_file.as_mut() {
             use std::io::Write;
+            let ts = chrono::Local::now().to_rfc3339();
             let _ = writeln!(f, "[{ts}] [{engine_label}] {l}");
         }
         outer_log(l);
@@ -357,6 +368,7 @@ pub fn transcribe_session_auto(
                     let voices = crate::voices::VoiceStore::load();
                     let voices = if voices.voices.is_empty() { None } else { Some(voices) };
                     let outcome = d.diarize(&samples, None, voices.as_ref(), &mut log)?;
+                    let _ = fs::remove_dir(&work);
                     log(format!("diarization: {} spans", outcome.spans.len()));
                     let spans_file = dir.join("spans.json");
                     let json = serde_json::json!({ "spans": outcome.spans, "clusters": outcome.names });
@@ -464,6 +476,12 @@ pub fn transcribe_session(
                 .map(|(n, p)| (n.as_str(), p.as_str()))
                 .unwrap_or(("", ""));
             let bias = load_vocab_bias(opts.vocab_text.as_deref().unwrap_or(""), name, pron);
+            let hw_count = bias.as_deref().map(|b| crate::asr::parse_hotwords(b).len()).unwrap_or(0);
+            log(format!(
+                "track={} lang={} hotwords={hw_count}",
+                kind.label(),
+                opts.language.as_deref().unwrap_or("auto")
+            ));
             let tt = crate::asr::transcribe_track(
                 handle,
                 &decode_to_16k(&audio, &work)?,
@@ -475,6 +493,7 @@ pub fn transcribe_session(
             if opts.is_cancelled() {
                 return Err(Error::Device("cancelled".into()));
             }
+            fs::remove_file(&partial).ok();
             parsed.insert(*kind, tt);
         } else {
             let script = script.as_ref().expect("whisper script checked above");
@@ -485,6 +504,7 @@ pub fn transcribe_session(
             parsed.insert(*kind, transcript::parse_track_json(&json)?);
         }
     }
+    let _ = fs::remove_dir(&work);
     if parsed.is_empty() {
         return Err(Error::Device("no audio tracks to transcribe".into()));
     }
@@ -522,6 +542,19 @@ pub fn transcribe_session(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn worker_stage_and_progress_lines_parse() {
+        assert!(matches!(
+            parse_worker_line("progress 300.0"),
+            Some(TranscribeProgress::AsrProgress { secs }) if (secs - 300.0).abs() < 1e-6
+        ));
+        assert!(matches!(
+            parse_worker_line("stage loading-model"),
+            Some(TranscribeProgress::Stage(s)) if s == "loading-model"
+        ));
+        assert!(parse_worker_line("done segments=12").is_none());
+    }
+
     #[test]
     fn vocab_comments_stripped_before_hotwords() {
         let raw = "# comment line\nIPX, PoP\n  # another\nOWI";

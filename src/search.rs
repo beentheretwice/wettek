@@ -20,7 +20,7 @@ impl Filters {
 
 /// Does a session pass the filter chips? Empty filters pass everything.
 pub fn matches_filters(
-    meta: Option<&SessionMeta>,
+    _meta: Option<&SessionMeta>,
     has_transcript: bool,
     has_summary: bool,
     tasks: (usize, usize),

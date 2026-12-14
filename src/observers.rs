@@ -127,6 +127,8 @@ mod windows_impl {
     }
 
     unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
+        // SAFETY: lparam is the &mut Vec<WindowInfo> pointer passed to EnumWindows below.
+        unsafe {
         let list = &mut *(lparam.0 as *mut Vec<WindowInfo>);
         if !IsWindowVisible(hwnd).as_bool() {
             return windows::core::BOOL(1);
@@ -148,6 +150,7 @@ mod windows_impl {
             title: String::from_utf16_lossy(&buf[..n as usize]),
         });
         windows::core::BOOL(1)
+        }
     }
 
     fn process_name(pid: u32) -> Option<String> {

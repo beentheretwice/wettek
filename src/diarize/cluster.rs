@@ -139,7 +139,7 @@ pub fn cluster_constrained(
     }
     let mut members: Vec<Vec<usize>> = (0..n).map(|i| vec![i]).collect();
     let mut alive: Vec<bool> = vec![true; n];
-    let mut is_mixed: Vec<bool> = (0..n).map(|i| keys[i].mixed || keys[i].short).collect();
+    let is_mixed: Vec<bool> = (0..n).map(|i| keys[i].mixed || keys[i].short).collect();
 
     loop {
         if let Some(k) = num_speakers {

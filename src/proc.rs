@@ -55,6 +55,8 @@ fn focus_existing_gui() {
     };
     let title: Vec<u16> = "Notes".encode_utf16().chain(std::iter::once(0)).collect();
     unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        // SAFETY: lparam is the &Vec<u16> pointer passed to EnumWindows below; HWNDs are validated by IsWindow/ShowWindow.
+        unsafe {
         let expected = &*(lparam as *const Vec<u16>);
         let mut buf = [0u16; 64];
         let n = windows_sys::Win32::UI::WindowsAndMessaging::GetWindowTextW(hwnd, buf.as_mut_ptr(), 64);
@@ -74,6 +76,7 @@ fn focus_existing_gui() {
             }
         }
         1
+        }
     }
     unsafe {
         if FindWindowW(std::ptr::null(), title.as_ptr()) == 0 {

@@ -299,7 +299,7 @@ pub fn assign_names(
             let presence = if total > 0.0 { overlap / total } else { 0.0 };
             let active_share = if active > 0.0 { overlap / active } else { 0.0 };
             let mut voice_bonus = 0.0f32;
-            if let Some(&(vi, sim)) = voice_sims[ci]
+            if let Some(&(_, sim)) = voice_sims[ci]
                 .iter()
                 .find(|&&(vi, _)| voices.voices[vi].name == r.name)
                 && sim >= cfg.min_voice_sim - 0.15
