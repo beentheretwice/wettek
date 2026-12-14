@@ -355,6 +355,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn combined_prompt_numbers_across_parts_and_rejects_untranscribed() {
+        use crate::transcript::Utterance;
+        let u = |t: &str| Utterance {
+            start: 1.0,
+            end: 2.0,
+            speaker: "Speaker 1".into(),
+            text: t.into(),
+            words: vec![],
+        };
+        let parts = vec![
+            ("Part 1".into(), vec![u("first")]),
+            ("Part 2".into(), vec![u("second")]),
+        ];
+        let (txt, n) = combined_prompt_text(&parts).unwrap();
+        assert_eq!(n, 2);
+        assert!(txt.contains("=== Part 1 ===") && txt.contains("=== Part 2 ==="));
+        assert!(txt.contains("[1]") && txt.contains("[2]"));
+        let missing = vec![("Part 1".into(), vec![u("first")]), ("Part 2".into(), vec![])];
+        assert!(combined_prompt_text(&missing).is_err());
+    }
+
+    #[test]
     fn truncation_keeps_head_and_tail() {
         let text: String = ("a".repeat(100) + &"b".repeat(100) + &"c".repeat(100)).repeat(10);
         let t = truncate_transcript(&text, 900);
