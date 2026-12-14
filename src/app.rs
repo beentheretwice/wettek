@@ -3107,6 +3107,7 @@ impl WettekApp {
             .fill(theme::cur().bg_card)
             .inner_margin(egui::Margin::symmetric(12, 10))
             .show(ui, |ui| {
+                ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
