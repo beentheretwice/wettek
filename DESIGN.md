@@ -43,7 +43,7 @@ border/divider #E0D58A; accent/selection/link/caret/status stay native.
 | Window state | eframe `persistence` restores size+position |
 | Density | `egui::Grid` for key/value rows; one overflow menu ("•••") |
 | Manual hit tests | any click outside egui's own `Response` system must pass `click_on_top_layer` (layer-stack guard) before firing |
-| Tray & background | `tray-icon` 0.26 on GUI main thread + dedicated `MenuEvent` pump thread → `TrayCommand` channel + `ctx.request_repaint()`; X hides to tray only when `launch_at_startup` is true (`CancelClose` + `Visible(false)`); restore via `Visible(true)`/`Focus` + Win32 `SW_RESTORE`; autostart = HKCU Run `"<exe>" --autostart` (zero admin); single GUI instance via `Local\WettekNotes.GUI.SingleInstance` mutex + focus handoff |
+| Tray & background | `tray-icon` 0.26 on GUI main thread + dedicated `MenuEvent` pump thread → `TrayCommand` channel + `ctx.request_repaint()`; X hides to tray only when `launch_at_startup` is true (`CancelClose` + `Visible(false)`); restore via `Visible(true)`/`Focus` + Win32 `SW_RESTORE`; call-end watch during recording = 1 s targeted HWND check (HangupDebounce 2 misses) → 15 s silence + 15 s warn (30 s grace), rejoin cancels; autostart = HKCU Run `"<exe>" --autostart` (zero admin); single GUI instance via `Local\WettekNotes.GUI.SingleInstance` mutex + focus handoff |
 | Verification | any UI change runs desktop-ui-verify verify-cli + 10-point checklist; artifacts under `.pi/artifacts/` |
 
 ## Phi exceptions (stated per proportional-layout-system §4 UX-first override)

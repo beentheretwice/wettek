@@ -198,9 +198,41 @@ pub fn should_auto_record(
     auto_record && detect_meetings && !already_recorded_this_call && is_idle
 }
 
+pub const CALL_END_GRACE_SECS: u64 = 30;
+pub const CALL_END_WARN_SECS: u64 = 15;
+pub const HANGUP_REQUIRED_MISSES: u32 = 2;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HangupDebounce {
+    pub missed_checks: u32,
+    pub ended: bool,
+}
+
+impl HangupDebounce {
+    pub fn observe(&mut self, hangup_present: bool) -> bool {
+        if hangup_present {
+            self.missed_checks = 0;
+            let was_ended = self.ended;
+            self.ended = false;
+            return false;
+        }
+        if self.ended {
+            return false;
+        }
+        self.missed_checks += 1;
+        if self.missed_checks >= HANGUP_REQUIRED_MISSES {
+            self.ended = true;
+            return true;
+        }
+        false
+    }
+}
+
 pub fn tightened_timeout(base: Duration, meeting_ended: bool) -> Duration {
     if meeting_ended {
-        base.min(Duration::from_secs(10))
+        base.min(Duration::from_secs(
+            CALL_END_GRACE_SECS - CALL_END_WARN_SECS,
+        ))
     } else {
         base
     }
@@ -473,18 +505,43 @@ mod tests {
     }
 
     #[test]
-    fn meeting_ended_tightens_but_does_not_instant_stop() {
+    fn hangup_debounce_requires_two_misses_and_rejoin_resets() {
+        let mut d = HangupDebounce::default();
+        assert!(!d.observe(true));
+        assert!(!d.observe(false));
+        assert_eq!(d.missed_checks, 1);
+        assert!(!d.observe(true));
+        assert_eq!(d.missed_checks, 0);
+        assert!(!d.observe(false));
+        assert!(d.observe(false));
+        assert!(d.ended);
+        assert!(!d.observe(false));
+        assert!(!d.observe(true));
+        assert!(!d.ended);
+        assert_eq!(d.missed_checks, 0);
+    }
+
+    #[test]
+    fn meeting_ended_grace_is_thirty_seconds_total() {
         let base = Duration::from_secs(300);
         assert_eq!(tightened_timeout(base, false), Duration::from_secs(300));
-        assert_eq!(tightened_timeout(base, true), Duration::from_secs(10));
+        assert_eq!(tightened_timeout(base, true), Duration::from_secs(15));
+        assert_eq!(
+            tightened_timeout(base, true) + Duration::from_secs(CALL_END_WARN_SECS),
+            Duration::from_secs(30)
+        );
         let t0 = std::time::Instant::now();
         let mut m = crate::silence::SilenceMonitor::new(0.01);
         m.reset(t0);
         let mut a = crate::silence::AutoStop::default();
         let timeout = tightened_timeout(base, true);
         assert!(matches!(
-            a.update(&m, t0 + Duration::from_secs(12), timeout, 15),
+            a.update(&m, t0 + Duration::from_secs(16), timeout, CALL_END_WARN_SECS),
             crate::silence::AutoStopState::Warning { .. }
+        ));
+        assert!(matches!(
+            a.update(&m, t0 + Duration::from_secs(31), timeout, CALL_END_WARN_SECS),
+            crate::silence::AutoStopState::Expired
         ));
     }
 }

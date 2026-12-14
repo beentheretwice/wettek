@@ -3,7 +3,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 
-use crate::meeting::{MeetingApp, MeetingEvent, extract_meeting_title};
+use crate::meeting::{
+    HANGUP_REQUIRED_MISSES, HangupDebounce, MeetingApp, MeetingEvent, extract_meeting_title,
+};
 
 pub fn classify_window(process: &str, title: &str) -> Option<MeetingApp> {
     let proc = process.to_ascii_lowercase();
@@ -110,7 +112,8 @@ mod windows_impl {
         TreeScope_Descendants, UIA_AutomationIdPropertyId, UIA_ClassNamePropertyId,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
+        EnumWindows, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsWindow,
+        IsWindowVisible,
     };
 
     fn make_bstr_variant(s: &str) -> VARIANT {
@@ -224,6 +227,8 @@ mod windows_impl {
             };
 
             let mut active_app: Option<MeetingApp> = None;
+            let mut active_hwnd: Option<HWND> = None;
+            let mut hangup_watch = HangupDebounce::default();
             let mut last_roster: HashSet<String> = HashSet::new();
             let mut proc_cache: HashMap<u32, Option<String>> = HashMap::new();
             let mut tick = 0u32;
@@ -235,8 +240,53 @@ mod windows_impl {
                 elapsed_s += FAST_TICK_MS as f64 / 1000.0;
                 let action = action_for_tick(recording_active.load(Ordering::Relaxed), tick);
                 if action == ObserverAction::SkipRecording {
-                    active_app = None;
-                    last_roster.clear();
+                    if tick % UIA_EVERY_TICKS == 0 {
+                        if let (Some(app), Some(hwnd)) = (active_app.clone(), active_hwnd) {
+                            if IsWindow(Some(hwnd)).as_bool() {
+                                let mut buf = [0u16; 256];
+                                let n = GetWindowTextW(hwnd, &mut buf);
+                                let title = if n > 0 {
+                                    String::from_utf16_lossy(&buf[..n as usize])
+                                } else {
+                                    String::new()
+                                };
+                                let present = if app == MeetingApp::Meet {
+                                    classify_window("msedge.exe", &title) == Some(MeetingApp::Meet)
+                                } else {
+                                    uia.ElementFromHandle(hwnd)
+                                        .ok()
+                                        .and_then(|root| {
+                                            root.FindFirst(TreeScope_Descendants, &hangup_cond).ok()
+                                        })
+                                        .is_some()
+                                };
+                                let was_ended = hangup_watch.ended;
+                                if hangup_watch.observe(present) {
+                                    if tx.send(MeetingEvent::Ended { app: app.clone(), at_s: elapsed_s }).is_err() {
+                                        return;
+                                    }
+                                } else if was_ended && present {
+                                    if tx.send(MeetingEvent::Started {
+                                        app: app.clone(),
+                                        title: extract_meeting_title(&app, &title),
+                                        at_s: elapsed_s,
+                                    }).is_err() {
+                                        return;
+                                    }
+                                }
+                            } else {
+                                active_hwnd = None;
+                                if !hangup_watch.ended {
+                                    hangup_watch.missed_checks = HANGUP_REQUIRED_MISSES - 1;
+                                }
+                                if hangup_watch.observe(false) {
+                                    if tx.send(MeetingEvent::Ended { app: app.clone(), at_s: elapsed_s }).is_err() {
+                                        return;
+                                    }
+                                }
+                            }
+                        }
+                    }
                     std::thread::sleep(Duration::from_millis(RECORDING_TICK_MS - FAST_TICK_MS));
                     continue;
                 }
@@ -256,12 +306,14 @@ mod windows_impl {
                     let Some(app) = classify_window(proc, &w.title) else { continue };
                     let title = extract_meeting_title(&app, &w.title);
                     if app == MeetingApp::Meet {
+                        active_hwnd = Some(w.hwnd);
                         found_call = Some((app, title, None));
                         break;
                     }
                     if action == ObserverAction::TitlesAndUia {
                         let Ok(root) = uia.ElementFromHandle(w.hwnd) else { continue };
                         if let Ok(el) = root.FindFirst(TreeScope_Descendants, &hangup_cond) {
+                            active_hwnd = Some(w.hwnd);
                             found_call = Some((app, title, Some(el)));
                             break;
                         }
@@ -271,6 +323,9 @@ mod windows_impl {
                     }
                 }
 
+                if found_call.is_some() {
+                    hangup_watch = HangupDebounce::default();
+                }
                 match (active_app.clone(), found_call) {
                     (None, Some((app, title, maybe_el))) => {
                         if tx.send(MeetingEvent::Started { app: app.clone(), title, at_s: elapsed_s }).is_err() {
@@ -299,6 +354,7 @@ mod windows_impl {
                         }
                     }
                     (Some(app), None) => {
+                        active_hwnd = None;
                         last_roster.clear();
                         if tx.send(MeetingEvent::Ended { app, at_s: elapsed_s }).is_err() {
                             return;

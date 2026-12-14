@@ -765,6 +765,12 @@ impl WettekApp {
                     }
                     self.active_meeting = Some(app);
                     self.meeting_ended = false;
+                    if self.recorder.state() != State::Idle {
+                        self.auto_stop.warned_at = None;
+                        self.silence_warning = None;
+                        let msg = crate::i18n::tr(self.lang, crate::i18n::T::MeetingRejoined).to_string();
+                        self.set_banner(msg, true);
+                    }
                     self.meeting_prompt_dismissed = false;
                     self.meeting_roster.clear();
                     self.ctx.request_repaint();
@@ -1309,7 +1315,7 @@ impl WettekApp {
                 std::time::Duration::from_secs(u64::from(self.settings.silence_minutes) * 60),
                 self.meeting_ended,
             ),
-            if self.meeting_ended { 15 } else { 60 },
+            if self.meeting_ended { crate::meeting::CALL_END_WARN_SECS } else { 60 },
         ) {
             crate::silence::AutoStopState::Active => self.silence_warning = None,
             crate::silence::AutoStopState::Warning { remaining } => {
@@ -1359,9 +1365,14 @@ impl WettekApp {
                                             .color(theme::cur().text_info)
                                             .strong(),
                                     );
+                                    let warn_key = if self.meeting_ended {
+                                        crate::i18n::T::SilenceWarningEnded
+                                    } else {
+                                        crate::i18n::T::SilenceWarning
+                                    };
                                     ui.label(
                                         RichText::new(
-                                            crate::i18n::tr(self.lang, crate::i18n::T::SilenceWarning)
+                                            crate::i18n::tr(self.lang, warn_key)
                                                 .replace("{s}", &secs.to_string()),
                                         )
                                         .color(theme::cur().text_info),
