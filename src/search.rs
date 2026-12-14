@@ -148,6 +148,7 @@ mod tests {
             tracks: vec![],
             title: None,
             meeting_app: None,
+            continues_from: None,
         };
 
         assert!(!matches_filters(Some(&meta), false, false, (0, 0), &Filters { transcribed: true, ..Default::default() }));

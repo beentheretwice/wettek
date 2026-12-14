@@ -95,7 +95,7 @@ pub struct WettekApp {
     really_quit: bool,
     quit_when_stopped: bool,
     meeting_auto_recorded: bool,
-    pending_meeting: Option<(Option<String>, String)>,
+    pending_ctx: Option<crate::recorder::SessionContext>,
     last_tray_sync: Option<(State, bool, bool, crate::i18n::Lang)>,
     recording_active: Arc<AtomicBool>,
     settings_just_opened: bool,
@@ -229,7 +229,7 @@ impl WettekApp {
             really_quit: false,
             quit_when_stopped: false,
             meeting_auto_recorded: false,
-            pending_meeting: None,
+            pending_ctx: None,
             last_tray_sync: None,
             jobs: HashMap::new(),
             job_queue: Vec::new(),
@@ -744,17 +744,18 @@ impl WettekApp {
             use crate::meeting::MeetingEvent;
             match ev {
                 MeetingEvent::Started { app, title, .. } => {
-                    let meeting_ctx = Some((
-                        title.filter(|t| !t.trim().is_empty()),
-                        crate::meeting::meeting_app_key(&app).to_string(),
-                    ));
+                    let meeting_ctx = crate::recorder::SessionContext {
+                        title: title.filter(|t| !t.trim().is_empty()),
+                        meeting_app: Some(crate::meeting::meeting_app_key(&app).to_string()),
+                        continues_from: None,
+                    };
                     let auto = crate::meeting::should_auto_record(
                         self.settings.auto_record_meetings,
                         self.settings.detect_meetings,
                         self.meeting_auto_recorded,
                         self.recorder.state() == State::Idle,
                     );
-                    self.pending_meeting = meeting_ctx;
+                    self.pending_ctx = Some(meeting_ctx);
                     if auto {
                         self.meeting_auto_recorded = true;
                         let app_name = crate::meeting::meeting_app_name(&app);
@@ -1101,7 +1102,7 @@ impl WettekApp {
                 self.sel_mic.clone(),
                 self.sel_sys.clone(),
                 self.live_asr_setup(),
-                self.pending_meeting.take(),
+                self.pending_ctx.take(),
             )
         {
             self.banner = Some((format!("could not start recording: {e}"), false));
@@ -1136,7 +1137,7 @@ impl WettekApp {
                         }
                         if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::MeetingDismissBtn)).clicked() {
                             self.meeting_prompt_dismissed = true;
-                            self.pending_meeting = None;
+                            self.pending_ctx = None;
                         }
                     });
                     ui.add_space(4.0);

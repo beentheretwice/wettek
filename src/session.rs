@@ -62,6 +62,8 @@ pub struct SessionMeta {
     pub title: Option<String>,
     #[serde(default)]
     pub meeting_app: Option<String>,
+    #[serde(default)]
+    pub continues_from: Option<String>,
 }
 
 impl SessionMeta {
@@ -194,6 +196,13 @@ pub fn write_meta(dir: &Path, meta: &SessionMeta) -> Result<()> {
     Ok(())
 }
 
+pub fn set_continues_from(dir: &Path, parent: Option<String>) -> Result<()> {
+    let raw = fs::read_to_string(dir.join("meta.json"))?;
+    let mut meta: SessionMeta = serde_json::from_str(&raw).map_err(|e| crate::error::Error::Device(format!("meta parse: {e}")))?;
+    meta.continues_from = parent;
+    write_meta(dir, &meta)
+}
+
 /// Scan the recordings root, newest first. Never fails: unreadable entries are
 /// skipped so one bad folder can't hide the rest.
 pub fn scan_sessions(root: &Path) -> Vec<Session> {
@@ -301,6 +310,7 @@ mod tests {
             paused_s: 3.5,
             title: Some("Weekly sync".into()),
             meeting_app: Some("Teams".into()),
+            continues_from: None,
             tracks: vec![
                 (TrackKind::Mic, TrackMeta {
                     file: "mic.opus".into(),

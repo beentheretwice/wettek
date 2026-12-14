@@ -39,6 +39,13 @@ pub enum State {
     Stopping,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct SessionContext {
+    pub title: Option<String>,
+    pub meeting_app: Option<String>,
+    pub continues_from: Option<String>,
+}
+
 pub struct Recorder {
     events_tx: Sender<Event>,
     events_rx: Receiver<Event>,
@@ -57,7 +64,7 @@ pub struct Recorder {
     started: HashMap<TrackKind, String>,
     failed: HashMap<TrackKind, String>,
     finished: Vec<(TrackKind, TrackMeta)>,
-    meeting: Option<(Option<String>, String)>,
+    meeting: Option<SessionContext>,
 }
 
 impl Recorder {
@@ -101,13 +108,24 @@ impl Recorder {
 
     /// Start recording both tracks. Cheap and non-blocking: heavy init happens
     /// inside the spawned threads and reports back via events.
+    pub fn set_continues_from(&mut self, parent: Option<String>) {
+        if let Some(ctx) = &mut self.meeting {
+            ctx.continues_from = parent;
+        } else {
+            self.meeting = Some(SessionContext {
+                continues_from: parent,
+                ..Default::default()
+            });
+        }
+    }
+
     pub fn start(
         &mut self,
         root: &PathBuf,
         mic_id: Option<String>,
         sys_id: Option<String>,
         live_asr: Option<crate::asr::LiveAsrSetup>,
-        meeting: Option<(Option<String>, String)>,
+        meeting: Option<SessionContext>,
     ) -> Result<()> {
         self.meeting = meeting;
         if self.state != State::Idle {
@@ -300,8 +318,9 @@ impl Recorder {
                 stopped_at: chrono::Local::now().to_rfc3339(),
                 paused_s: self.paused_total.as_secs_f64(),
                 tracks,
-                title: self.meeting.as_ref().and_then(|(t, _)| t.clone()).filter(|t| !t.trim().is_empty()),
-                meeting_app: self.meeting.as_ref().map(|(_, a)| a.clone()),
+                title: self.meeting.as_ref().and_then(|c| c.title.clone()).filter(|t| !t.trim().is_empty()),
+                meeting_app: self.meeting.as_ref().and_then(|c| c.meeting_app.clone()),
+                continues_from: self.meeting.as_ref().and_then(|c| c.continues_from.clone()),
             };
             if let Err(e) = session::write_meta(&dir, &meta) {
                 let _ = self.events_tx.send(Event::Error(format!("writing meta.json: {e}")));
