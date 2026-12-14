@@ -290,6 +290,45 @@ mod windows_impl {
                             }
                         }
                     }
+                    if active_hwnd.is_none() && tick % UIA_EVERY_TICKS == 0 {
+                        if let Some(want_app) = active_app.clone() {
+                            let mut wins: Vec<WindowInfo> = Vec::new();
+                            let _ = EnumWindows(Some(enum_cb), LPARAM(&mut wins as *mut _ as isize));
+                            for w in &wins {
+                                let len = GetWindowTextLengthW(w.hwnd);
+                                if len <= 0 {
+                                    continue;
+                                }
+                                let mut buf = vec![0u16; (len + 1) as usize];
+                                let n = GetWindowTextW(w.hwnd, &mut buf);
+                                if n <= 0 {
+                                    continue;
+                                }
+                                let title = String::from_utf16_lossy(&buf[..n as usize]);
+                                let is_match = match want_app {
+                                    MeetingApp::Teams => title.contains("| Microsoft Teams")
+                                        && uia.ElementFromHandle(w.hwnd)
+                                            .ok()
+                                            .and_then(|root| root.FindFirst(TreeScope_Descendants, &hangup_cond).ok())
+                                            .is_some(),
+                                    MeetingApp::Meet => classify_window("msedge.exe", &title) == Some(MeetingApp::Meet),
+                                    _ => false,
+                                };
+                                if is_match {
+                                    active_hwnd = Some(w.hwnd);
+                                    hangup_watch = HangupDebounce::default();
+                                    if tx.send(MeetingEvent::Started {
+                                        app: want_app.clone(),
+                                        title: extract_meeting_title(&want_app, &title),
+                                        at_s: elapsed_s,
+                                    }).is_err() {
+                                        return;
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                    }
                     std::thread::sleep(Duration::from_millis(RECORDING_TICK_MS - FAST_TICK_MS));
                     continue;
                 }

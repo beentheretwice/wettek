@@ -18,7 +18,7 @@ use crate::transcript::{self, SpeakerSpan, Utterance};
 #[derive(Debug, Clone)]
 pub enum TranscribeProgress {
     Stage(String),
-    TrackStart { kind: TrackKind, duration_s: f64 },
+    TrackStart,
     AsrProgress { secs: f64 },
 }
 
@@ -460,7 +460,7 @@ pub fn transcribe_session(
             log(format!("skipping {kind:?}: {} missing", tmeta.file));
             continue;
         }
-        opts.emit(dir, TranscribeProgress::TrackStart { kind: *kind, duration_s: tmeta.duration_s });
+        opts.emit(dir, TranscribeProgress::TrackStart);
         let out = work.join(format!("{}.json", kind.label()));
         log(format!(
             "transcribing {} ({:.0}s, model {})…",

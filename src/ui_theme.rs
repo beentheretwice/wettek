@@ -17,14 +17,6 @@ impl UiTheme {
             _ => UiTheme::System,
         }
     }
-    pub fn name(self) -> &'static str {
-        match self {
-            UiTheme::System => "system",
-            UiTheme::Default => "default",
-            UiTheme::Dark => "dark",
-            UiTheme::Win11Light => "win11",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -74,27 +66,12 @@ const FALLBACK: Palette = Palette {
     user_bubble_hit: Color32::from_rgb(0xFF, 0xE5, 0x8F),
 };
 
-static CURRENT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(UiTheme::Default as u8);
 static PALETTE: std::sync::RwLock<Palette> = std::sync::RwLock::new(FALLBACK);
 
 pub fn set_current(mode: UiTheme, palette: Palette) {
-    CURRENT.store(mode as u8, std::sync::atomic::Ordering::Relaxed);
     match PALETTE.write() {
         Ok(mut g) => *g = palette,
         Err(e) => *e.into_inner() = palette,
-    }
-}
-
-pub fn current_name() -> &'static str {
-    cur_theme().name()
-}
-
-pub fn cur_theme() -> UiTheme {
-    match CURRENT.load(std::sync::atomic::Ordering::Relaxed) {
-        2 => UiTheme::Dark,
-        1 => UiTheme::Default,
-        3 => UiTheme::Win11Light,
-        _ => UiTheme::System,
     }
 }
 
@@ -168,31 +145,10 @@ pub fn blend_over(fg: Color32, bg: Color32) -> Color32 {
     Color32::from_rgb(ch(fg.r(), bg.r()), ch(fg.g(), bg.g()), ch(fg.b(), bg.b()))
 }
 
-pub const SPEAKER_PALETTE: [Color32; 6] = [
-    Color32::from_rgb(0x0A, 0x84, 0xFF),
-    Color32::from_rgb(0x30, 0xD1, 0x58),
-    Color32::from_rgb(0xFF, 0x9F, 0x0A),
-    Color32::from_rgb(0xBF, 0x5A, 0xF2),
-    Color32::from_rgb(0xFF, 0x37, 0x5F),
-    Color32::from_rgb(0x64, 0xD2, 0xFF),
-];
-
-pub fn speaker_color(name: &str) -> Color32 {
-    let h = name
-        .bytes()
-        .fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
-    SPEAKER_PALETTE[(h as usize) % SPEAKER_PALETTE.len()]
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn speaker_color_is_stable() {
-        assert_eq!(speaker_color("Speaker 1"), speaker_color("Speaker 1"));
-        assert_eq!(speaker_color("Me"), speaker_color("Me"));
-    }
 
     #[test]
     fn accent_surface_for_white_passes_aa() {
@@ -237,6 +193,5 @@ mod tests {
         assert_eq!(UiTheme::from_name("dark"), UiTheme::Dark);
         assert_eq!(UiTheme::from_name("default"), UiTheme::Default);
         assert_eq!(UiTheme::from_name("win11"), UiTheme::Win11Light);
-        assert_eq!(UiTheme::from_name("win11").name(), "win11");
     }
 }

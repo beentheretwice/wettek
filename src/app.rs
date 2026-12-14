@@ -1017,7 +1017,7 @@ impl WettekApp {
             if let Some(job) = self.jobs.get_mut(&dir) {
                 if let JobState::Running { base_s, cur_s, stage, .. } = &mut job.state {
                     match msg {
-                        TranscribeProgress::TrackStart { .. } => {
+                        TranscribeProgress::TrackStart => {
                             *base_s += *cur_s;
                             *cur_s = 0.0;
                             *stage = None;
@@ -2603,6 +2603,16 @@ impl WettekApp {
             Vec::new()
         };
         let Some(p) = self.player.as_mut() else { return };
+        if let Some(err) = p.error.clone() {
+            ui.add_space(4.0);
+            ui.separator();
+            ui.label(
+                RichText::new(format!("{}: {err}", crate::i18n::tr(lang, crate::i18n::T::PlayerLoadFailed)))
+                    .small()
+                    .color(theme::cur().text_danger),
+            );
+            return;
+        }
         let ready = p.duration_s > 0.0;
         let playing = p.is_playing();
         let duration = p.duration_s.max(0.01);
@@ -4169,27 +4179,7 @@ fn track_row(
 
 /// Intentionally minimal markdown: headings + bullets, `**` stripped
 /// (egui has no bold face in LayoutJob; full markdown is out of scope).
-fn render_light_markdown(ui: &mut egui::Ui, md: &str) {
-    for line in md.lines() {
-        let t = line.trim_end();
-        if t.is_empty() {
-            ui.add_space(4.0);
-            continue;
-        }
-        let plain = |s: &str| s.replace("**", "").replace('`', "");
-        if let Some(h) = t.strip_prefix("### ").or_else(|| t.strip_prefix("## ")).or_else(|| t.strip_prefix("# ")) {
-            ui.add_space(4.0);
-            ui.label(RichText::new(plain(h)).text_style(egui::TextStyle::Heading).color(theme::cur().label).strong());
-        } else if let Some(b) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("•").color(theme::cur().label_secondary));
-                ui.label(RichText::new(plain(b)));
-            });
-        } else {
-            ui.label(RichText::new(plain(t)));
-        }
-    }
-}
+
 
 /// Render text with search terms highlighted in the accent color.
 fn highlighted_text(ui: &mut egui::Ui, text: &str, terms: &[String], base_color: egui::Color32, hit_color: egui::Color32) {

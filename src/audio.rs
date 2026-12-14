@@ -330,38 +330,7 @@ impl MonoResampler {
         Ok(())
     }
 
-    /// Bulk-process a whole buffer in one call (O(n); used by imports —
-    /// `process_complete` is for small realtime chunks only).
-    pub(crate) fn process_all(&mut self, input: &[f32]) -> Result<Vec<f32>> {
-        let Some(rs) = &mut self.inner else {
-            return Ok(input.to_vec());
-        };
-        let mut out = Vec::with_capacity(input.len() * 3 + 4096);
-        let mut pos = 0;
-        while input.len() - pos >= self.chunk {
-            let bufs = [input[pos..pos + self.chunk].to_vec()];
-            let adapter = SequentialSliceOfVecs::new(&bufs, 1, self.chunk)
-                .map_err(|e| Error::Resample(e.to_string()))?;
-            let resampled = rs.process(&adapter, None)?;
-            out.extend_from_slice(&resampled.take_data());
-            pos += self.chunk;
-        }
-        if pos < input.len() {
-            let frames = input.len() - pos;
-            let bufs = [input[pos..].to_vec()];
-            let adapter = SequentialSliceOfVecs::new(&bufs, 1, frames)
-                .map_err(|e| Error::Resample(e.to_string()))?;
-            let indexing = Indexing {
-                input_offset: 0,
-                output_offset: 0,
-                partial_len: Some(frames),
-                active_channels_mask: None,
-            };
-            let resampled = rs.process(&adapter, Some(&indexing))?;
-            out.extend_from_slice(&resampled.take_data());
-        }
-        Ok(out)
-    }
+
 
     /// Push whatever is left through the resampler (end of stream).
     pub(crate) fn flush(&mut self, pending: &mut Vec<f32>, out: &mut Vec<f32>) -> Result<()> {

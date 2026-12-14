@@ -322,12 +322,12 @@ pub fn assign_names(
         }
         let runner_up_cluster = pairs
             .iter()
-            .filter(|&&(s, c, _)| c == ci && s < score - 1e-6)
+            .filter(|&&(_, c, r)| c == ci && !(c == ci && r == ri))
             .map(|&(s, _, _)| s)
             .fold(0.0f32, f32::max);
         let runner_up_roster = pairs
             .iter()
-            .filter(|&&(s, _, r)| r == ri && s < score - 1e-6)
+            .filter(|&&(_, c, r)| r == ri && !(c == ci && r == ri))
             .map(|&(s, _, _)| s)
             .fold(0.0f32, f32::max);
         let margin = (score - runner_up_cluster).min(score - runner_up_roster);
@@ -492,6 +492,18 @@ mod tests {
             extract_meeting_title(&MeetingApp::Zoom, "OWI Weekly Sync - Zoom"),
             Some("OWI Weekly Sync".into())
         );
+    }
+
+    #[test]
+    fn exact_roster_tie_abstains() {
+        let voices = store(vec![]);
+        let clusters = [
+            cluster(0, &[1.0, 0.0, 0.0], &[(10.0, 20.0)]),
+            cluster(1, &[1.0, 0.0, 0.0], &[(10.0, 20.0)]),
+        ];
+        let roster = [hint("Sara", &[(10.0, 20.0)], &[])];
+        let out = assign_names(&clusters, &roster, &voices, &AssignConfig::default());
+        assert!(out.iter().all(|a| a.name.is_none()), "{out:?}");
     }
 
     #[test]

@@ -135,6 +135,31 @@ pub struct Player {
     pub mode: PlayMode,
     pub volume: f32,
     pub muted: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct CallbackState {
+    ramp: f32,
+    last_range: (u64, u64),
+    exact_src: f64,
+    synced_pos: u64,
+}
+
+impl Default for CallbackState {
+    fn default() -> Self {
+        Self {
+            ramp: 0.0,
+            last_range: (u64::MAX, u64::MAX),
+            exact_src: 0.0,
+            synced_pos: u64::MAX,
+        }
+    }
+}
+
+pub fn advance_cursor(exact_src: &mut f64, frames: usize, ratio: f64) -> u64 {
+    *exact_src += frames as f64 * ratio;
+    exact_src.round() as u64
 }
 
 unsafe impl Send for Player {}
@@ -193,6 +218,7 @@ impl Player {
             mode: PlayMode::Session,
             volume,
             muted: false,
+            error: None,
         })
     }
 
@@ -211,7 +237,11 @@ impl Player {
                     );
                     changed = true;
                 }
-                PlayerEvent::Failed(_) => {}
+                PlayerEvent::Failed(msg) => {
+                    self.shared.playing.store(false, Ordering::Relaxed);
+                    self.error = Some(msg);
+                    changed = true;
+                }
             }
         }
         changed
@@ -287,6 +317,7 @@ impl Player {
         self.apply_gain();
     }
 
+    #[cfg(test)]
     pub fn current_gain(&self) -> f32 {
         f32::from_bits(self.shared.gain_bits.load(Ordering::Relaxed))
     }
@@ -314,6 +345,7 @@ impl Player {
             mode: PlayMode::Session,
             volume,
             muted: false,
+            error: None,
         }
     }
 }
@@ -343,34 +375,31 @@ fn build_output_stream() -> Result<(cpal::Stream, u32)> {
     let config: cpal::StreamConfig = supported.clone().into();
     let stream = match supported.sample_format() {
         cpal::SampleFormat::F32 => {
-            let mut ramp = 0.0f32;
-            let mut last_range = (u64::MAX, u64::MAX);
+            let mut cb_state = CallbackState::default();
             device.build_output_stream(
                 config,
-                move |data: &mut [f32], _| render_into(data, channels, out_rate, &mut ramp, &mut last_range, |s| s),
+                move |data: &mut [f32], _| render_into(data, channels, out_rate, &mut cb_state, |s| s),
                 |_| {},
                 None,
             )
         }
         cpal::SampleFormat::I16 => {
-            let mut ramp = 0.0f32;
-            let mut last_range = (u64::MAX, u64::MAX);
+            let mut cb_state = CallbackState::default();
             device.build_output_stream(
                 config,
                 move |data: &mut [i16], _| {
-                    render_into(data, channels, out_rate, &mut ramp, &mut last_range, |s| (s.clamp(-1.0, 1.0) * i16::MAX as f32) as i16)
+                    render_into(data, channels, out_rate, &mut cb_state, |s| (s.clamp(-1.0, 1.0) * i16::MAX as f32) as i16)
                 },
                 |_| {},
                 None,
             )
         }
         cpal::SampleFormat::U16 => {
-            let mut ramp = 0.0f32;
-            let mut last_range = (u64::MAX, u64::MAX);
+            let mut cb_state = CallbackState::default();
             device.build_output_stream(
                 config,
                 move |data: &mut [u16], _| {
-                    render_into(data, channels, out_rate, &mut ramp, &mut last_range, |s| ((s.clamp(-1.0, 1.0) * 0.5 + 0.5) * u16::MAX as f32) as u16)
+                    render_into(data, channels, out_rate, &mut cb_state, |s| ((s.clamp(-1.0, 1.0) * 0.5 + 0.5) * u16::MAX as f32) as u16)
                 },
                 |_| {},
                 None,
@@ -400,8 +429,7 @@ fn render_into<T: Copy>(
     data: &mut [T],
     channels: usize,
     out_rate: u32,
-    ramp: &mut f32,
-    last_range: &mut (u64, u64),
+    state: &mut CallbackState,
     convert: impl Fn(f32) -> T,
 ) {
     let channels = channels.max(1);
@@ -423,7 +451,7 @@ fn render_into<T: Copy>(
         return;
     };
     let playing = shared.playing.load(Ordering::Relaxed);
-    if !playing && *ramp <= 0.0 {
+    if !playing && state.ramp <= 0.0 {
         write_silence(data);
         return;
     }
@@ -440,21 +468,26 @@ fn render_into<T: Copy>(
     };
     let start = shared.start_samples.load(Ordering::Relaxed);
     let end = shared.end_samples.load(Ordering::Relaxed);
-    if playing && *last_range != (start, end) {
-        if last_range.0 != u64::MAX {
-            *ramp = 0.0;
+    if playing && state.last_range != (start, end) {
+        if state.last_range.0 != u64::MAX {
+            state.ramp = 0.0;
         }
-        *last_range = (start, end);
+        state.last_range = (start, end);
     }
     let fade_s = if start > 0 { CLIP_FADE_S } else { SESSION_FADE_S };
     let fade = (fade_s * SAMPLE_RATE as f64).round() as u64;
     let gain = f32::from_bits(shared.gain_bits.load(Ordering::Relaxed));
     let ratio = SAMPLE_RATE as f64 / out_rate.max(1) as f64;
-    let mut src = shared.pos_samples.load(Ordering::Relaxed) as f64;
+    let stored_pos = shared.pos_samples.load(Ordering::Relaxed);
+    if stored_pos != state.synced_pos {
+        state.exact_src = stored_pos as f64;
+        state.synced_pos = stored_pos;
+    }
+    let mut src = state.exact_src;
     let mut hit_end = false;
     for frame in data.chunks_mut(channels) {
         let target = if playing && !hit_end { 1.0 } else { 0.0 };
-        *ramp = slew_step(*ramp, target);
+        state.ramp = slew_step(state.ramp, target);
         let idx = src as u64;
         let s = if idx < end && (idx as usize) < buf.len() {
             let i = idx as usize;
@@ -462,7 +495,7 @@ fn render_into<T: Copy>(
             let a = buf[i];
             let b = buf.get(i + 1).copied().unwrap_or(a);
             let interp = a + (b - a) * frac;
-            interp * gain * edge_envelope(idx, start, end, fade) * *ramp
+            interp * gain * edge_envelope(idx, start, end, fade) * state.ramp
         } else {
             hit_end = true;
             0.0
@@ -475,8 +508,13 @@ fn render_into<T: Copy>(
             src += ratio;
         }
     }
-    shared.pos_samples.store(src.round() as u64, Ordering::Relaxed);
-    if hit_end && *ramp <= 0.0 {
+    if !hit_end {
+        let frames = data.len() / channels;
+        let new_pos = advance_cursor(&mut state.exact_src, frames, ratio);
+        state.synced_pos = new_pos;
+        shared.pos_samples.store(new_pos, Ordering::Relaxed);
+    }
+    if hit_end && state.ramp <= 0.0 {
         shared.playing.store(false, Ordering::Relaxed);
     }
 }
@@ -568,6 +606,29 @@ mod tests {
         }
         assert_eq!(g, 0.0);
         assert!(slew_step(0.0, 1.0) > 0.0 && slew_step(0.0, 1.0) < 0.02);
+    }
+
+    #[test]
+    fn resample_cursor_has_no_per_callback_drift() {
+        let ratio = 48_000.0 / 44_100.0;
+        let mut exact = 0.0f64;
+        let mut last = 0u64;
+        for _ in 0..100 {
+            last = advance_cursor(&mut exact, 441, ratio);
+        }
+        assert!((exact - 48_000.0).abs() < 0.5);
+        assert!((last as f64 - 48_000.0).abs() <= 1.0);
+    }
+
+    #[test]
+    fn background_decode_failure_sets_error() {
+        let (tx, rx) = mpsc::channel();
+        let mut p = Player::for_test(0.5);
+        p.rx = rx;
+        tx.send(PlayerEvent::Failed("bad ogg".into())).unwrap();
+        assert!(p.poll_ready());
+        assert_eq!(p.error.as_deref(), Some("bad ogg"));
+        assert!(!p.is_playing());
     }
 
     #[test]

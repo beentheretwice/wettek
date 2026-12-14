@@ -77,37 +77,6 @@ pub fn for_session(dir: &Path) -> Vec<TaskItem> {
     synced
 }
 
-/// Summary split around the Action Items section so the UI can render the
-/// items as checkboxes between the surrounding markdown.
-pub fn split_around_action_items(summary: &str) -> (String, String) {
-    let mut before = String::new();
-    let mut after = String::new();
-    let mut in_section = false;
-    let mut seen = false;
-    for line in summary.lines() {
-        let t = line.trim_start();
-        if t.starts_with('#') {
-            if t.trim_start_matches('#').trim().eq_ignore_ascii_case("action items") {
-                in_section = true;
-                seen = true;
-                continue;
-            }
-            in_section = false;
-        }
-        if in_section {
-            continue;
-        }
-        if seen {
-            after.push_str(line);
-            after.push('\n');
-        } else {
-            before.push_str(line);
-            before.push('\n');
-        }
-    }
-    (before, after)
-}
-
 pub fn counts(tasks: &[TaskItem]) -> (usize, usize) {
     (tasks.iter().filter(|t| t.done).count(), tasks.len())
 }
@@ -153,20 +122,6 @@ mod tests {
         ];
         assert_eq!(counts(&t), (1, 2));
         assert_eq!(counts(&[]), (0, 0));
-    }
-
-    #[test]
-    fn split_excludes_action_items_keeps_rest() {
-        let (before, after) = split_around_action_items(SUMMARY);
-        assert!(before.contains("## Overview"));
-        assert!(!before.contains("Action Items"));
-        assert!(!before.contains("Ahmed"));
-        assert!(after.contains("## Decisions"));
-        assert!(!after.contains("Ahmed"));
-        let (b2, a2) = split_around_action_items("## Overview
-only");
-        assert!(b2.contains("only"));
-        assert!(a2.is_empty());
     }
 
     #[test]
