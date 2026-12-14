@@ -502,6 +502,7 @@ pub fn transcribe_session(
             result?;
             let json = fs::read_to_string(&out)?;
             parsed.insert(*kind, transcript::parse_track_json(&json)?);
+            fs::remove_file(&out).ok();
         }
     }
     let _ = fs::remove_dir(&work);

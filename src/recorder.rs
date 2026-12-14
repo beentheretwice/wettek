@@ -108,17 +108,6 @@ impl Recorder {
 
     /// Start recording both tracks. Cheap and non-blocking: heavy init happens
     /// inside the spawned threads and reports back via events.
-    pub fn set_continues_from(&mut self, parent: Option<String>) {
-        if let Some(ctx) = &mut self.meeting {
-            ctx.continues_from = parent;
-        } else {
-            self.meeting = Some(SessionContext {
-                continues_from: parent,
-                ..Default::default()
-            });
-        }
-    }
-
     pub fn start(
         &mut self,
         root: &PathBuf,

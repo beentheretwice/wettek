@@ -125,7 +125,6 @@ struct Shared {
     end_samples: AtomicU64,
     playing: AtomicBool,
     gain_bits: AtomicU32,
-    out_rate: u32,
 }
 
 pub struct Player {
@@ -176,7 +175,7 @@ impl Player {
             })
             .map_err(|e| Error::Device(format!("player thread: {e}")))?;
 
-        let (stream, out_rate) = build_output_stream()?;
+        let (stream, _out_rate) = build_output_stream()?;
         let shared = Arc::new(Shared {
             buffer: RwLock::new(None),
             pos_samples: AtomicU64::new(0),
@@ -184,7 +183,6 @@ impl Player {
             end_samples: AtomicU64::new(0),
             playing: AtomicBool::new(false),
             gain_bits: AtomicU32::new(volume.to_bits()),
-            out_rate,
         });
         attach_stream(&stream, &shared)?;
         Ok(Self {
@@ -309,7 +307,6 @@ impl Player {
                 end_samples: AtomicU64::new(0),
                 playing: AtomicBool::new(false),
                 gain_bits: AtomicU32::new(volume.to_bits()),
-                out_rate: SAMPLE_RATE,
             }),
             rx,
             _stream: None,
