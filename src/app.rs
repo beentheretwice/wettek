@@ -4231,7 +4231,6 @@ fn highlighted_text(ui: &mut egui::Ui, text: &str, terms: &[String], base_color:
         );
         i += chunk.len();
     }
-    job.wrap_width = ui.available_width();
     ui.label(job);
 }
 
