@@ -14,8 +14,13 @@ fn input_scoped<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R
     ui.native_scope(native_theme_egui::Role::Input, Default::default(), add).inner
 }
 
-fn check_scoped<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    ui.native_scope(native_theme_egui::Role::Checkbox, Default::default(), add).inner
+fn check_scoped<R>(ui: &mut egui::Ui, checked: bool, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let variant = if checked {
+        native_theme_egui::RoleVariant::Selected
+    } else {
+        native_theme_egui::RoleVariant::Normal
+    };
+    ui.native_scope(native_theme_egui::Role::Checkbox, variant, add).inner
 }
 
 const BUBBLE_PAD: f32 = 10.0;
@@ -662,7 +667,7 @@ impl WettekApp {
                 ui.label(RichText::new(middle_truncate(&pretty_name(
                     &dir.file_name().unwrap_or_default().to_string_lossy(),
                 ), 48)).color(theme::cur().label_secondary));
-                check_scoped(ui, |ui| {
+                check_scoped(ui, false, |ui| {
                     ui.radio_value(&mut self.delete_choice, DeleteChoice::Summary, crate::i18n::tr(lang, T::DeleteChoiceSummary));
                     ui.radio_value(&mut self.delete_choice, DeleteChoice::SummaryTranscript, crate::i18n::tr(lang, T::DeleteChoiceSummaryTranscript));
                     ui.radio_value(&mut self.delete_choice, DeleteChoice::All, crate::i18n::tr(lang, T::DeleteChoiceAll));
@@ -1335,7 +1340,7 @@ impl WettekApp {
             "record-panel-open",
             crate::i18n::tr(self.lang, crate::i18n::T::RecordingSection),
             crate::i18n::tr(self.lang, crate::i18n::T::TipCollapse),
-            |ui| {},
+            |_| {},
         );
         if open {
             egui::Grid::new("devices").num_columns(2).spacing([8.0, 8.0]).show(ui, |ui| {
@@ -1492,7 +1497,7 @@ impl WettekApp {
                                     });
                                     ui.add_space(6.0);
                                     let mut autostart_val = self.settings.launch_at_startup;
-                                    let changed = check_scoped(ui, |ui| {
+                                    let changed = check_scoped(ui, autostart_val, |ui| {
                                         ui.checkbox(
                                             &mut autostart_val,
                                             crate::i18n::tr(lang, crate::i18n::T::LaunchAtStartupLabel),
@@ -1526,17 +1531,17 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionYou));
                             });
 settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::RecordingSection));
                             ui.indent("settings-sec-recording", |ui| {
-                                    check_scoped(ui, |ui| ui.checkbox(
+                                    check_scoped(ui, self.settings.auto_stop_silence, |ui| ui.checkbox(
                                         &mut self.settings.auto_stop_silence,
                                         crate::i18n::tr(lang, crate::i18n::T::AutoStopLabel),
                                     ));
-                                    check_scoped(ui, |ui| ui.checkbox(
+                                    check_scoped(ui, self.settings.detect_meetings, |ui| ui.checkbox(
                                         &mut self.settings.detect_meetings,
                                         crate::i18n::tr(lang, crate::i18n::T::DetectMeetingsLabel),
                                     ));
                                     if self.settings.detect_meetings {
                                         ui.indent("autorec-indent", |ui| {
-                                            check_scoped(ui, |ui| ui.checkbox(
+                                            check_scoped(ui, self.settings.auto_record_meetings, |ui| ui.checkbox(
                                                 &mut self.settings.auto_record_meetings,
                                                 crate::i18n::tr(lang, crate::i18n::T::AutoRecordMeetingsLabel),
                                             ));
@@ -1655,7 +1660,7 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                             .desired_width(f32::INFINITY)
                                             .hint_text(crate::i18n::tr(lang, crate::i18n::T::SummaryExtraPlaceholder)),
                                     ));
-                                    check_scoped(ui, |ui| ui.checkbox(
+                                    check_scoped(ui, self.settings.auto_notes, |ui| ui.checkbox(
                                         &mut self.settings.auto_notes,
                                         crate::i18n::tr(lang, crate::i18n::T::SettingsAutoSummarize),
                                     ));
@@ -2567,7 +2572,7 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                             egui::vec2(text_w, 0.0),
                                             egui::Layout::left_to_right(Align::Min),
                                             |ui| {
-                                                if check_scoped(ui, |ui| ui.checkbox(&mut done, text)).changed() {
+                                                if check_scoped(ui, done, |ui| ui.checkbox(&mut done, text)).changed() {
                                                     task.done = done;
                                                     tasks_changed = true;
                                                 }

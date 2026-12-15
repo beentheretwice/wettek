@@ -172,6 +172,26 @@ mod tests {
     }
 
     #[test]
+    fn checked_checkbox_cell_has_distinct_fill_and_legible_mark() {
+        use native_theme_egui::NativeThemeUiExt;
+        for mode in [UiTheme::System, UiTheme::Win11Light, UiTheme::Default, UiTheme::Dark] {
+            let atlas = build_atlas(mode).expect("atlas");
+            eframe::egui::__run_test_ui(|ui| {
+                atlas.install(ui.ctx());
+                let ufill = ui.native_scope(native_theme_egui::Role::Checkbox, native_theme_egui::RoleVariant::Normal, |ui| {
+                    ui.style().visuals.widgets.inactive.bg_fill
+                }).inner;
+                let (cfill, mark) = ui.native_scope(native_theme_egui::Role::Checkbox, native_theme_egui::RoleVariant::Selected, |ui| {
+                    (ui.style().visuals.widgets.inactive.bg_fill, ui.style().visuals.widgets.inactive.fg_stroke.color)
+                }).inner;
+                assert_ne!(cfill, ufill, "{mode:?}: checked fill must differ from unchecked");
+                let ratio = ui_theme::contrast_ratio(mark, cfill);
+                assert!(ratio >= 3.0, "{mode:?}: checkmark vs checked fill contrast {ratio}");
+            });
+        }
+    }
+
+    #[test]
     fn logo_tip_is_readable_on_card_across_themes() {
         for mode in [UiTheme::System, UiTheme::Win11Light, UiTheme::Default, UiTheme::Dark] {
             let p = palette_of(mode);
