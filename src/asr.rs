@@ -457,8 +457,8 @@ mod tests {
 
     #[test]
     fn hotwords_split_trim_and_dedup() {
-        let phrases = parse_hotwords(" Acme Corp, Projet Falcon\nacme corp, , IPX ");
-        assert_eq!(phrases, vec!["Acme Corp", "Projet Falcon", "IPX"]);
+        let phrases = parse_hotwords(" Acme Corp, Projet Falcon\nacme corp, , VoLTE ");
+        assert_eq!(phrases, vec!["Acme Corp", "Projet Falcon", "VoLTE"]);
         assert!(parse_hotwords("  ,\n ").is_empty());
     }
 
@@ -473,9 +473,9 @@ mod tests {
 
     #[test]
     fn hotwords_strip_comments_short_fragments_and_cap() {
-        let raw = "# Whisper initial_prompt bias list\n# '#' lines are stripped by tools/transcribe.py\nE, SA, IPX, PoP, ipx, 5G, Mehdi";
+        let raw = "# Whisper initial_prompt bias list\n# '#' lines are stripped by tools/transcribe.py\nE, SA, VoLTE, PoP, volte, 5G, Sara";
         let hw = parse_hotwords(raw);
-        assert_eq!(hw, vec!["IPX", "PoP", "5G", "Mehdi"]);
+        assert_eq!(hw, vec!["VoLTE", "PoP", "5G", "Sara"]);
         let many: String = (0..50).map(|i| format!("term{i},")).collect();
         assert_eq!(parse_hotwords(&many).len(), MAX_HOTWORDS);
     }

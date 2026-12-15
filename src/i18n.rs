@@ -535,18 +535,18 @@ pub fn tr(lang: Lang, key: T) -> &'static str {
         (Fr, TipEnhance) => "Re-résumer pour ajouter citations et tâches à cocher",
         (En, SearchPlaceholder) => "Search…",
         (Fr, SearchPlaceholder) => "Rechercher…",
-        (En, NamePlaceholder) => "e.g. Mehdi Ben Ali",
-        (Fr, NamePlaceholder) => "ex. : Mehdi Ben Ali",
+        (En, NamePlaceholder) => "e.g. Alex Martin",
+        (Fr, NamePlaceholder) => "ex. : Alex Martin",
         (En, PronPlaceholder) => "e.g. meh-DEE",
         (Fr, PronPlaceholder) => "ex. : meh-DEE",
         (En, SummaryLangPlaceholder) => "e.g. French, English",
         (Fr, SummaryLangPlaceholder) => "ex. : Français, English",
         (En, VocabPlaceholder) => "e.g.
 acme corp, Project Falcon
-SS7, Diameter, IPX, eSIM",
+Wi-Fi, USB-C, Cloud, eSIM",
         (Fr, VocabPlaceholder) => "ex. :
 acme corp, Projet Falcon
-SS7, Diameter, IPX, eSIM",
+Wi-Fi, USB-C, Cloud, eSIM",
         (En, SummaryExtraPlaceholder) => "e.g. Always list action items with owners and deadlines; keep names in English.",
         (Fr, SummaryExtraPlaceholder) => "ex. : Liste toujours les actions avec responsables et échéances ; garde les noms en anglais.",
         (En, RecordingSection) => "Note taking",

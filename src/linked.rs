@@ -247,16 +247,16 @@ mod tests {
         let sessions = vec![sess_with_raw(
             "p1",
             "Teams",
-            Some("IPX Backup Offer Pricing Discussion"),
-            Some("Manx Telecom IPX Commercials"),
+            Some("Quarterly Budget Review"),
+            Some("Acme Cloud Commercials"),
             "2026-12-14T15:52:00+00:00",
             None,
         )];
         let now = DateTime::parse_from_rfc3339("2026-12-14T16:20:00+00:00")
             .unwrap()
             .with_timezone(&Local);
-        assert!(find_rejoin_parent(&sessions, "Teams", "Manx Telecom IPX Commercials", now).is_some());
-        assert!(find_rejoin_parent(&sessions, "Teams", "IPX Backup Offer Pricing Discussion", now).is_none());
+        assert!(find_rejoin_parent(&sessions, "Teams", "Acme Cloud Commercials", now).is_some());
+        assert!(find_rejoin_parent(&sessions, "Teams", "Quarterly Budget Review", now).is_none());
     }
 
     #[test]

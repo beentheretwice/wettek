@@ -192,7 +192,7 @@ git commit -m "feat: NIST-style DER + EER metrics in bench core"
 
 ### Task 11 (optional, opt-in): Browser WebRTC active-speaker bridge
 **Decision gate:** Only if native UIA active-speaker coverage on Meet/browser-Teams proves too weak in Task 10 live tests AND the owner wants per-speaker `audioLevel` from browser calls.
-**Architecture:** Small browser extension (Chrome/Edge) reading `RTCPeerConnection.getStats()` `inbound-rtp.audioLevel` + DOM participant labels → `ws://127.0.0.1:<port>` → Rust observer (mirrors the existing Ultraprint Hub pattern). Default off (`meeting_bridge_enabled: false`).
+**Architecture:** Small browser extension (Chrome/Edge) reading `RTCPeerConnection.getStats()` `inbound-rtp.audioLevel` + DOM participant labels → `ws://127.0.0.1:<port>` → Rust observer (local websocket hub pattern). Default off (`meeting_bridge_enabled: false`).
 
 ---
 

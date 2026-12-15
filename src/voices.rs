@@ -156,8 +156,8 @@ mod tests {
     #[test]
     fn enroll_averages_and_normalizes() {
         let mut s = VoiceStore::default();
-        s.enroll("Ahmed", unit(&[1.0, 0.0, 0.0]));
-        s.enroll("Ahmed", unit(&[0.0, 1.0, 0.0]));
+        s.enroll("Alex", unit(&[1.0, 0.0, 0.0]));
+        s.enroll("Alex", unit(&[0.0, 1.0, 0.0]));
         let v = &s.voices[0];
         assert_eq!(v.samples, 2);
         let n = l2(&v.embedding);
@@ -168,9 +168,9 @@ mod tests {
     #[test]
     fn best_match_respects_threshold() {
         let mut s = VoiceStore::default();
-        s.enroll("Ahmed", unit(&[1.0, 0.0, 0.0]));
+        s.enroll("Alex", unit(&[1.0, 0.0, 0.0]));
         s.enroll("Sara", unit(&[0.0, 1.0, 0.0]));
-        assert_eq!(s.best_match(&unit(&[0.98, 0.02, 0.0])).as_deref(), Some("Ahmed"));
+        assert_eq!(s.best_match(&unit(&[0.98, 0.02, 0.0])).as_deref(), Some("Alex"));
         assert_eq!(s.best_match(&unit(&[0.0, 0.98, 0.02])).as_deref(), Some("Sara"));
         assert_eq!(s.best_match(&unit(&[0.4, 0.4, 0.83])), None, "below threshold for both");
         assert_eq!(s.best_match(&[0.0, 0.0, 0.0]), None, "zero vector");
@@ -179,9 +179,9 @@ mod tests {
     #[test]
     fn name_clusters_maps_only_confident_matches() {
         let mut s = VoiceStore::default();
-        s.enroll("Ahmed", unit(&[1.0, 0.0]));
+        s.enroll("Alex", unit(&[1.0, 0.0]));
         let named = s.name_clusters(&[(7, unit(&[1.0, 0.01])), (8, unit(&[0.0, 1.0]))]);
-        assert_eq!(named.get(&7).map(String::as_str), Some("Ahmed"));
+        assert_eq!(named.get(&7).map(String::as_str), Some("Alex"));
         assert!(!named.contains_key(&8));
     }
 
@@ -199,12 +199,12 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let p = dir.join("voices.json");
         let mut s = VoiceStore::default();
-        s.enroll("Ahmed", vec![1.0, 0.0]);
+        s.enroll("Alex", vec![1.0, 0.0]);
         fs::write(&p, serde_json::to_string(&s).unwrap()).unwrap();
         let mut back = VoiceStore::load_from(&p);
         assert_eq!(back.voices.len(), 1);
-        assert!(back.remove("Ahmed"));
-        assert!(!back.remove("Ahmed"));
+        assert!(back.remove("Alex"));
+        assert!(!back.remove("Alex"));
         fs::remove_dir_all(&dir).ok();
     }
 }

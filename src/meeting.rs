@@ -438,23 +438,23 @@ mod tests {
 
     #[test]
     fn voiceprint_beats_active_window_heuristic() {
-        let voices = store(vec![voice("Ahmed", &[1.0, 0.0, 0.0])]);
+        let voices = store(vec![voice("Alex", &[1.0, 0.0, 0.0])]);
         let clusters = [cluster(0, &[1.0, 0.0, 0.0], &[(0.0, 10.0)])];
         let roster = [hint("Sara", &[(0.0, 10.0)], &[])];
         let out = assign_names(&clusters, &roster, &voices, &AssignConfig::default());
-        assert_eq!(out[0].name.as_deref(), Some("Ahmed"));
+        assert_eq!(out[0].name.as_deref(), Some("Alex"));
         assert_eq!(out[0].source, Some(NameSource::Voiceprint));
     }
 
     #[test]
     fn active_windows_break_close_voice_tie() {
         let voices = store(vec![
-            voice("Ahmed", &[1.0, 0.0, 0.0]),
+            voice("Alex", &[1.0, 0.0, 0.0]),
             voice("Sara", &[0.99, 0.02, 0.0]),
         ]);
         let clusters = [cluster(0, &[1.0, 0.0, 0.0], &[(10.0, 20.0)])];
         let roster = [
-            hint("Ahmed", &[(10.0, 20.0)], &[(9.0, 25.0)]),
+            hint("Alex", &[(10.0, 20.0)], &[(9.0, 25.0)]),
             hint("Sara", &[(10.0, 20.0)], &[]),
         ];
         let cfg = AssignConfig { min_voice_margin: 0.2, ..Default::default() };
@@ -464,14 +464,14 @@ mod tests {
 
     #[test]
     fn guest_never_forced_into_last_roster_slot() {
-        let voices = store(vec![voice("Ahmed", &[1.0, 0.0, 0.0])]);
+        let voices = store(vec![voice("Alex", &[1.0, 0.0, 0.0])]);
         let clusters = [
             cluster(0, &[1.0, 0.0, 0.0], &[(0.0, 10.0)]),
             cluster(1, &[0.0, 0.0, 1.0], &[(0.0, 10.0)]),
         ];
-        let roster = [hint("Ahmed", &[(0.0, 10.0)], &[]), hint("Sara", &[(50.0, 60.0)], &[])];
+        let roster = [hint("Alex", &[(0.0, 10.0)], &[]), hint("Sara", &[(50.0, 60.0)], &[])];
         let out = assign_names(&clusters, &roster, &voices, &AssignConfig::default());
-        assert_eq!(out[0].name.as_deref(), Some("Ahmed"));
+        assert_eq!(out[0].name.as_deref(), Some("Alex"));
         assert_eq!(out[1].name, None);
     }
 

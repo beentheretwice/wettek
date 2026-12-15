@@ -85,12 +85,12 @@ pub fn counts(tasks: &[TaskItem]) -> (usize, usize) {
 mod tests {
     use super::*;
 
-    const SUMMARY: &str = "## Overview\nStuff happened.\n\n## Key Takeaways\n- fact one\n\n## Action Items\n- Ahmed: send the quote by Friday\n- [ ] Me: book the room\n- none\n\n## Decisions\n- go";
+    const SUMMARY: &str = "## Overview\nStuff happened.\n\n## Key Takeaways\n- fact one\n\n## Action Items\n- Alex: send the quote by Friday\n- [ ] Me: book the room\n- none\n\n## Decisions\n- go";
 
     #[test]
     fn parses_only_action_items() {
         let items = parse_action_items(SUMMARY);
-        assert_eq!(items, vec!["Ahmed: send the quote by Friday", "Me: book the room"]);
+        assert_eq!(items, vec!["Alex: send the quote by Friday", "Me: book the room"]);
     }
 
     #[test]
@@ -106,7 +106,7 @@ mod tests {
             TaskItem { text: "old task".into(), done: true },
         ];
         let synced = sync(
-            vec!["Ahmed: send the quote by Friday".into(), "Me: book the room".into()],
+            vec!["Alex: send the quote by Friday".into(), "Me: book the room".into()],
             &existing,
         );
         assert_eq!(synced.len(), 2);

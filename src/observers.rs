@@ -603,8 +603,8 @@ mod tests {
     #[test]
     fn parses_roster_item_names() {
         assert_eq!(
-            parse_roster_item("calling-roster-item-8:live:abc", "Mehdi, Microphone désactivé"),
-            Some("Mehdi".into())
+            parse_roster_item("calling-roster-item-8:live:abc", "Sara, Microphone désactivé"),
+            Some("Sara".into())
         );
         assert_eq!(parse_roster_item("hangup-button", "Leave"), None);
     }

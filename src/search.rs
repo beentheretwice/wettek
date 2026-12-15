@@ -38,7 +38,7 @@ pub fn matches_filters(
     true
 }
 
-/// Split a query into AND-terms ("roaming + IPX" -> ["roaming", "ipx"]).
+/// Split a query into AND-terms ("roaming + eSIM" -> ["roaming", "esim"]).
 pub fn split_terms(query: &str) -> Vec<String> {
     query
         .split('+')
@@ -125,15 +125,15 @@ mod tests {
 
     #[test]
     fn split_terms_handles_plus_and_case() {
-        assert_eq!(terms("Roaming + ipx"), vec!["roaming", "ipx"]);
+        assert_eq!(terms("Roaming + esim"), vec!["roaming", "esim"]);
         assert_eq!(terms("  single "), vec!["single"]);
         assert!(terms(" +  ").is_empty());
     }
 
     #[test]
     fn and_matching_requires_all_terms() {
-        let t = terms("roaming + ipx");
-        assert!(text_matches("we discussed roaming over ipx today", &t));
+        let t = terms("roaming + esim");
+        assert!(text_matches("we discussed roaming over esim today", &t));
         assert!(!text_matches("we discussed roaming only", &t));
         assert!(text_matches("anything", &[]));
     }
@@ -168,14 +168,14 @@ mod tests {
     #[test]
     fn content_search_counts_and_sorts() {
         let mut idx = ContentIndex::new();
-        idx.insert(PathBuf::from("a"), "roaming ipx roaming".into());
+        idx.insert(PathBuf::from("a"), "roaming esim roaming".into());
         idx.insert(PathBuf::from("b"), "roaming only".into());
         idx.insert(PathBuf::from("c"), "unrelated".into());
         let hits = search_content(&idx, &terms("roaming"));
         assert_eq!(hits.len(), 2);
         assert_eq!(hits[0].0, PathBuf::from("a"));
         assert_eq!(hits[0].1, 2);
-        let hits = search_content(&idx, &terms("roaming + ipx"));
+        let hits = search_content(&idx, &terms("roaming + esim"));
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].0, PathBuf::from("a"));
     }
@@ -185,11 +185,11 @@ mod tests {
         let lines: Vec<(String, String)> = vec![
             ("Me".into(), "Hello team".into()),
             ("Speaker 1".into(), "Let's talk about roaming".into()),
-            ("Me".into(), "Roaming over IPX".into()),
+            ("Me".into(), "Roaming over eSIM".into()),
         ];
         let m = find_utterance_matches(&lines, &terms("roaming"));
         assert_eq!(m, vec![1, 2]);
-        let m = find_utterance_matches(&lines, &terms("roaming + ipx"));
+        let m = find_utterance_matches(&lines, &terms("roaming + esim"));
         assert_eq!(m, vec![2]);
         assert!(find_utterance_matches(&lines, &[]).is_empty());
     }

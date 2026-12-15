@@ -15,7 +15,7 @@ exactly these sections:\n\
 ## Overview\n(2-3 sentences: what this meeting was about)\n\
 ## Key Takeaways\n(bullets)\n\
 ## Action Items\n(bullets, each starting with the owner's name or speaker \
-label, e.g. \"- Ahmed: send the quote by Friday\"; write \"none\" if there \
+label, e.g. \"- Alex: send the quote by Friday\"; write \"none\" if there \
 are none)\n\
 ## Decisions\n(bullets, or \"none\")\n\
 Rules: be factual, no filler, keep the language of the transcript, attribute \

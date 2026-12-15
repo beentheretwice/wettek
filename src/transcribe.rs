@@ -558,9 +558,9 @@ mod tests {
 
     #[test]
     fn vocab_comments_stripped_before_hotwords() {
-        let raw = "# comment line\nIPX, PoP\n  # another\nOWI";
-        assert_eq!(strip_vocab_comments(raw), "IPX, PoP\nOWI");
-        let bias = load_vocab_bias("Acme", "Mehdi", "Me-dee").unwrap_or_default();
+        let raw = "# comment line\nVoLTE, PoP\n  # another\nOWI";
+        assert_eq!(strip_vocab_comments(raw), "VoLTE, PoP\nOWI");
+        let bias = load_vocab_bias("Acme", "Sara", "Sah-rah").unwrap_or_default();
         assert!(!bias.contains('#'));
         assert!(!bias.contains("transcribe.py"));
     }
@@ -569,13 +569,13 @@ mod tests {
     fn vocab_merge_combinations() {
         assert_eq!(merge_vocab_text(None, "", ""), None);
         assert_eq!(merge_vocab_text(Some("  "), "", ""), None);
-        assert_eq!(merge_vocab_text(Some("SS7, LTE"), "", ""), Some("SS7, LTE".into()));
-        assert_eq!(merge_vocab_text(None, "Amina", ""), Some("Amina".into()));
-        assert_eq!(merge_vocab_text(None, "Amina", "ah-MEE-nah"), Some("Amina, ah-MEE-nah".into()));
+        assert_eq!(merge_vocab_text(Some("Wi-Fi, LTE"), "", ""), Some("Wi-Fi, LTE".into()));
+        assert_eq!(merge_vocab_text(None, "Sara", ""), Some("Sara".into()));
+        assert_eq!(merge_vocab_text(None, "Sara", "Sah-rah"), Some("Sara, Sah-rah".into()));
         assert_eq!(
-            merge_vocab_text(Some("SS7"), "Amina", "ah-MEE-nah"),
-            Some("SS7
-Amina, ah-MEE-nah".into())
+            merge_vocab_text(Some("Wi-Fi"), "Sara", "Sah-rah"),
+            Some("Wi-Fi
+Sara, Sah-rah".into())
         );
     }
     use super::*;

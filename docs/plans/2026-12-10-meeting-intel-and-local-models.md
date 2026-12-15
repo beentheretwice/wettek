@@ -17,7 +17,7 @@
 - **Diarization** (`src/diarize/`): `pyannote-segmentation-3-0.onnx` + **`3dspeaker_campplus_en.onnx`** (English CAM++ speaker embeddings — potential French/multilingual weakness) via `ort` + NuGet ONNX Runtime 1.31.1 (`tools/models/`, integrity via TOFU `checksums.json`). 16 kHz fbank features → windowed speech segmentation → chunk embeddings (≤10 s) → pure-Rust agglomerative clustering (cosine threshold, sherpa FastClustering port) → merged with ASR word timestamps (`transcript.rs`) → optional voice-enrollment naming (`voices.json`) → LLM summary + citations + tasks.
 - **Resilience today**: single-instance GUI guard, per-session `job.lock` (progress waterline, stale-lock recovery restart at startup), bounded audio channels (drop+count, never block), Ogg EOS + atomic `meta.json`, silence auto-stop with warn countdown.
 
-### Machine profile (LPBM7659, Win11, 1.25 DPI)
+### Machine profile (Windows 11, 1.25 DPI)
 - **CPU**: 11th Gen Intel Core **i5-1145G7** @ 2.60 GHz (Tiger Lake, 4 cores / 8 threads, AVX2 + AVX-VNNI; **no AVX-512**)
 - **RAM**: **31.7 GB** total, ~16 GB free at idle
 - **GPU**: **Intel Iris Xe (integrated only)** — CUDA/ROCm options are out; acceleration lanes to test are CPU (int8/VNNI), **OpenVINO** (Intel CPU/iGPU), **DirectML / Vulkan** (Iris Xe)
