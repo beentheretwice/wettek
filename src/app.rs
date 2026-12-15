@@ -601,7 +601,8 @@ impl WettekApp {
         });
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
         let user_name = self.settings.user_name.trim().to_string();
-        let bubble_w = (ui.available_width() * 0.618).max(200.0);
+        let row_w = ui.available_width();
+        let bubble_w = (row_w * 0.618).max(200.0).min(row_w);
         let items = self.live_partial.1.clone();
         let mut grouped: Vec<(String, String, f64)> = Vec::new();
         for (speaker, text, start) in items {
@@ -618,31 +619,32 @@ impl WettekApp {
             let display = if is_user && !user_name.is_empty() { user_name.clone() } else { speaker.clone() };
             ui.horizontal(|ui| {
                 if is_user {
-                    let pad = (ui.available_width() - bubble_w).max(0.0);
+                    let pad = (row_w - bubble_w).max(0.0);
                     ui.add_space(pad);
                 }
                 ui.vertical(|ui| {
-                    ui.set_max_width(bubble_w);
+                    ui.set_width(bubble_w);
                     ui.label(
                         RichText::new(format!("{} · {}", display, crate::session::fmt_duration(start)))
                 .small()
                 .color(theme::cur().label_secondary),
                     );
-                    let live_bubble = |ui: &mut egui::Ui| {
+                    let content_max = (bubble_w - 2.0 * BUBBLE_PAD).max(80.0);
+                    let text_w = text_width_px(ui, &text, &egui::TextStyle::Body.resolve(ui.style())).min(content_max);
+                    let frame_w = (text_w + 2.0 * BUBBLE_PAD).min(bubble_w);
+                    ui.horizontal(|ui| {
+                        if is_user {
+                            ui.add_space((bubble_w - frame_w).max(0.0));
+                        }
                         egui::Frame::default()
                             .fill(if is_user { theme::cur().user_bubble_bg } else { theme::cur().bg_card })
                             .inner_margin(egui::Margin::symmetric(10, 8))
                             .show(ui, |ui| {
-                                ui.set_max_width((bubble_w - 2.0 * BUBBLE_PAD).max(80.0));
+                                ui.set_width((frame_w - 2.0 * BUBBLE_PAD).max(1.0));
                                 let col = if is_user { theme::cur().user_bubble_fg } else { theme::cur().label };
                                 ui.label(RichText::new(text).color(col));
                             });
-                    };
-                    if is_user {
-                        ui.with_layout(Layout::top_down(Align::Max), live_bubble);
-                    } else {
-                        live_bubble(ui);
-                    }
+                    });
                 });
             });
             if is_user {
@@ -2364,6 +2366,7 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
             crate::player::active_index_at(&starts, p.position_s())
         });
         let mut t_scroll = ScrollArea::vertical()
+            .id_salt("detail-transcript-scroll")
             .auto_shrink([false, false])
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded);
         if let Some((from, to, t0)) = self.scroll_anim {
@@ -2739,17 +2742,18 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                     ui.add_space(4.0);
                 }
                 let is_active = Some(i) == active_turn;
-                let bubble_w = (ui.available_width() * 0.618).max(200.0);
+                let row_w = ui.available_width();
+                let bubble_w = (row_w * 0.618).max(200.0).min(row_w);
                 let has_player = self.player.is_some();
                 let row = ui
                     .scope(|ui| {
                         ui.horizontal(|ui| {
                             if is_user {
-                                let pad = (ui.available_width() - bubble_w).max(0.0);
+                                let pad = (row_w - bubble_w).max(0.0);
                                 ui.add_space(pad);
                             }
                             ui.vertical(|ui| {
-                                ui.set_max_width(bubble_w);
+                                ui.set_width(bubble_w);
                                 ui.horizontal(|ui| {
                                     let mut stamp_clicked = false;
                                     let mut clip_clicked = false;
@@ -2800,13 +2804,19 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                 } else {
                                     egui::Stroke::NONE
                                 };
-                                let render_bubble = |ui: &mut egui::Ui| {
+                                let content_max = (bubble_w - 2.0 * BUBBLE_PAD).max(80.0);
+                                let text_w = text_width_px(ui, &u.text, &egui::TextStyle::Body.resolve(ui.style())).min(content_max);
+                                let frame_w = (text_w + 2.0 * BUBBLE_PAD).min(bubble_w);
+                                ui.horizontal(|ui| {
+                                    if is_user {
+                                        ui.add_space((bubble_w - frame_w).max(0.0));
+                                    }
                                     egui::Frame::default()
                                         .fill(fill)
                                         .stroke(stroke)
                                         .inner_margin(egui::Margin::symmetric(10, 8))
                                         .show(ui, |ui| {
-                                            ui.set_max_width((bubble_w - 2.0 * BUBBLE_PAD).max(80.0));
+                                            ui.set_width((frame_w - 2.0 * BUBBLE_PAD).max(1.0));
                                             if is_user {
                                                 highlighted_text(
                                                     ui,
@@ -2825,12 +2835,7 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                                 );
                                             }
                                         });
-                                };
-                                if is_user {
-                                    ui.with_layout(Layout::top_down(Align::Max), render_bubble);
-                                } else {
-                                    render_bubble(ui);
-                                }
+                                });
                             });
                         });
                     })
@@ -3518,6 +3523,7 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
         let stride = self.row_stride;
         let mut toggle_chain: Option<String> = None;
         ScrollArea::vertical()
+            .id_salt("library-list-scroll")
             .auto_shrink([false, true])
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
             .show_rows(ui, stride, rows.len(), |ui, range| {
@@ -4251,12 +4257,14 @@ impl eframe::App for WettekApp {
                 let bottom = ui.ctx().content_rect().bottom();
                 let full_h = (bottom - top).max(0.0);
                 ui.horizontal_top(|ui| {
-                    ui.allocate_ui_with_layout(egui::vec2(left_w, full_h), eframe::egui::Layout::top_down(eframe::egui::Align::Min), |ui| {
-                        ui.set_width(left_w);
-                        self.record_card(ui);
-                        ui.add_space(12.0);
-                        self.tasks_card(ui);
-                        self.session_list(ui);
+                    ui.push_id("library-pane", |ui| {
+                        ui.allocate_ui_with_layout(egui::vec2(left_w, full_h), Layout::top_down(Align::Min), |ui| {
+                            ui.set_width(left_w);
+                            self.record_card(ui);
+                            ui.add_space(12.0);
+                            self.tasks_card(ui);
+                            self.session_list(ui);
+                        });
                     });
                     let gap = 12.0;
                     let sep_x = ui.cursor().min.x + gap * 0.5;
@@ -4267,7 +4275,8 @@ impl eframe::App for WettekApp {
                     );
                     ui.add_space(gap);
                     let right_w = ui.available_width().max(0.0);
-                    ui.allocate_ui_with_layout(egui::vec2(right_w, full_h), eframe::egui::Layout::top_down(eframe::egui::Align::Min), |ui| {
+                    ui.push_id("detail-pane", |ui| {
+                    ui.allocate_ui_with_layout(egui::vec2(right_w, full_h), Layout::top_down(Align::Min), |ui| {
                         ui.set_width(right_w);
                         match std::mem::replace(&mut self.view, View::List) {
                             View::Detail(mut data) => {
@@ -4293,6 +4302,7 @@ impl eframe::App for WettekApp {
                                 self.detail_placeholder(ui);
                             }
                         }
+                    });
                     });
                 });
             } else {
@@ -4570,6 +4580,7 @@ fn open_path(path: &std::path::Path) {
 
 #[cfg(test)]
 mod tests {
+
     #[test]
     fn middle_truncate_keeps_head_and_tail() {
         let s = "USB Audio Headset (External DAC) (Default)";
