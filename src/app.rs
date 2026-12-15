@@ -647,6 +647,7 @@ impl WettekApp {
         let lang = self.lang;
         let (mut confirm, mut cancel) = (false, false);
         egui::Window::new(crate::i18n::tr(lang, T::DeleteTitle))
+                    .order(egui::Order::Foreground)
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -718,6 +719,7 @@ impl WettekApp {
         let lang = self.lang;
         let (mut install, mut recheck, mut close, mut open_python) = (false, false, false, false);
         egui::Window::new(crate::i18n::tr(lang, T::SetupTitle))
+                    .order(egui::Order::Foreground)
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -1990,6 +1992,7 @@ impl WettekApp {
                 let lang = self.lang;
                 let mut close = false;
                 egui::Window::new(crate::i18n::tr(lang, T::TipCopy))
+                    .order(egui::Order::Foreground)
                     .collapsible(false)
                     .resizable(false)
                     .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -2086,6 +2089,7 @@ impl WettekApp {
                 let lang = self.lang;
                 let mut close = false;
                 egui::Window::new(crate::i18n::tr(lang, T::CitationsTitle))
+                    .order(egui::Order::Foreground)
                     .collapsible(false)
                     .resizable(false)
                     .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -3714,6 +3718,8 @@ impl eframe::App for WettekApp {
         }
 
         self.top_infobar(ui);
+        self.setup_dialog(ui);
+        self.delete_dialog(ui);
 
         let view = std::mem::replace(&mut self.view, View::List);
         if let View::Detail(mut data) = view {
@@ -3792,6 +3798,7 @@ impl eframe::App for WettekApp {
             if self.show_settings {
                 let mut open = self.show_settings;
                 egui::Window::new(crate::i18n::tr(self.lang, crate::i18n::T::SettingsTitle))
+                    .order(egui::Order::Foreground)
                     .open(&mut open)
                     .collapsible(false)
                     .resizable(false)
@@ -4067,8 +4074,6 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                 self.show_settings = open;
             }
 
-            self.setup_dialog(ui);
-            self.delete_dialog(ui);
             self.record_card(ui);
             ui.add_space(12.0);
             self.tasks_card(ui);

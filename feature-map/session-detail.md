@@ -50,6 +50,8 @@ Right-click transcript line → copy menu.
   time; clicking `Play this message`/`Écouter ce message` plays only that
   utterance's range (plus a 150 ms tail) and stops at the end of the clip.
 
+Delete (/) opens the foreground confirmation dialog (, above the viewer and player bar); confirming returns to the library and removes the selected artifacts.
+
 ## Keyboard Shortcuts
 - Esc → back to list
 - Space → play/pause recording (when not typing in a text field)
