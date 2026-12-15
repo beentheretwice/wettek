@@ -21,15 +21,17 @@ WCAG AA via `ui_theme::ensure_contrast`, and auto-dismiss after 4 s (or on
 clicking `×`).
 
 The record card is collapsible ("Note taking"/"Prise de note" header row with
-a painter-drawn triangle, whole row clickable, state persisted; collapsed by default on first run, persisted afterwards; while recording the controls always render).
+a painter-drawn triangle, whole row clickable, state persisted; collapsed by
+default on first run). Collapsing hides ALL controls (device pickers, Start,
+and refresh), leaving only the header row; while recording the timer, level
+meters, and 50/50 Pause/Stop row always render.
 
-The `Start`/`Démarrer` button (max 280dp) is always visible when idle,
-even while the device pickers are collapsed, so recording starts in one
-click. A painter-drawn circular-arrows refresh icon button sits immediately
-after `Start` (tooltip "Refresh devices"/"Actualiser les périphériques")
-and rescans mic/system device lists; it is hidden while recording. Expanding
-`Prise de note` reveals `Microphone` and `Audio system` combo boxes above
-the `Start` row.
+When expanded, the card shows `Microphone` and `Audio system` combos, then a
+50/50 button row below them: `Start`/`Démarrer` (left, 50% width, native
+height) and `Refresh devices`/`Actualiser les périphériques` (right, 50%
+width, native framed button with centered painter-drawn circular-arrows icon
+that brightens on hover; tooltip carries the full label). Refresh rescans
+mic/system device lists and is hidden while recording.
 
 ## User Path
 Launch `WettekNotes` → List view → expand "Note taking" → "Start" →

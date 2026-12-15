@@ -12,6 +12,10 @@ pub const COLLAPSE_TRIANGLE_W: f32 = 18.0;
 pub const LOGO_TILE_SIZE: f32 = 94.0;
 pub const LOGO_TILE_RADIUS: f32 = 20.0;
 pub const LOGO_TEXT_GAP: f32 = 68.0;
+pub const REFRESH_ARC_TOP_START: f32 = 2.8;
+pub const REFRESH_ARC_TOP_END: f32 = 4.4;
+pub const REFRESH_ARC_BOT_START: f32 = 5.9;
+pub const REFRESH_ARC_BOT_END: f32 = 7.5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UiTheme {

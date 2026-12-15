@@ -1332,7 +1332,7 @@ impl WettekApp {
 
         let open = collapse_header(
             ui,
-            "record-panel",
+            "record-panel-open",
             crate::i18n::tr(self.lang, crate::i18n::T::RecordingSection),
             crate::i18n::tr(self.lang, crate::i18n::T::TipCollapse),
             |ui| {},
@@ -1342,30 +1342,32 @@ impl WettekApp {
                 device_picker(ui, crate::i18n::tr(self.lang, crate::i18n::T::Microphone), &self.mics, &mut self.sel_mic, self.lang);
                 device_picker(ui, crate::i18n::tr(self.lang, crate::i18n::T::SystemAudio), &self.systems, &mut self.sel_sys, self.lang);
             });
-        }
-        ui.horizontal(|ui| {
-            let start_label = crate::i18n::tr(self.lang, crate::i18n::T::StartRecording);
-            if capped_button(
-                ui,
-                !no_devices,
-                egui::Button::new(
-                    RichText::new(start_label)
-                        .text_style(egui::TextStyle::Heading)
-                        .color(theme::cur().red),
-                ),
-                crate::ui_theme::START_BUTTON_MAX_WIDTH,
-            )
-            .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipStart))
-            .clicked()
-            {
-                self.start_recording();
+            let gap = ui.spacing().item_spacing.x;
+            let half = ((ui.available_width() - gap) / 2.0).max(1.0);
+            ui.horizontal(|ui| {
+                let start_label = crate::i18n::tr(self.lang, crate::i18n::T::StartRecording);
+                if capped_button(
+                    ui,
+                    !no_devices,
+                    egui::Button::new(
+                        RichText::new(start_label)
+                            .text_style(egui::TextStyle::Heading)
+                            .color(theme::cur().red),
+                    ),
+                    half,
+                )
+                .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipStart))
+                .clicked()
+                {
+                    self.start_recording();
+                }
+                if refresh_button(ui, half, crate::i18n::tr(self.lang, crate::i18n::T::MenuRefreshDevices).to_string()) {
+                    self.recorder.scan_devices_async();
+                }
+            });
+            if no_devices {
+                ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::LookingForDevices)).small().color(theme::cur().label_secondary));
             }
-            if refresh_icon_button(ui, crate::i18n::tr(self.lang, crate::i18n::T::MenuRefreshDevices).to_string()) {
-                self.recorder.scan_devices_async();
-            }
-        });
-        if no_devices {
-            ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::LookingForDevices)).small().color(theme::cur().label_secondary));
         }
     }
 
@@ -2036,7 +2038,7 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                 crate::i18n::tr(self.lang, crate::i18n::T::Pause)
             };
             let gap = ui.spacing().item_spacing.x;
-            let half = capped_width((ui.available_width() - gap) / 2.0, crate::ui_theme::START_BUTTON_MAX_WIDTH);
+            let half = ((ui.available_width() - gap) / 2.0).max(1.0);
             if capped_button(
                 ui,
                 true,
@@ -2057,7 +2059,7 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                         .text_style(egui::TextStyle::Heading)
                         .color(theme::cur().red),
                 ),
-                remaining.min(crate::ui_theme::START_BUTTON_MAX_WIDTH),
+                remaining,
             )
             .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipStop))
             .clicked()
@@ -4015,16 +4017,18 @@ fn setup_msg_text(lang: crate::i18n::Lang, msg: &crate::setup::SetupMsg) -> Stri
 
 /// Full-width collapsible section header: painter-drawn triangle (no font
 /// glyph) + label, whole row clickable, state persisted.
-fn refresh_icon_button(ui: &mut egui::Ui, tip: String) -> bool {
-    let h = ui.spacing().interact_size.y;
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(h, h), egui::Sense::click());
-    if ui.is_rect_visible(rect) {
-        let c = rect.center();
-        let r = h * 0.32;
-        let col = theme::cur().label_secondary;
-        let stroke = egui::Stroke::new((h * 0.075).max(1.4), col);
-        let a_top_end: f32 = 4.4;
-        let a_bot_end: f32 = 7.5;
+fn refresh_button(ui: &mut egui::Ui, width: f32, tip: String) -> bool {
+    let resp = capped_button(ui, true, egui::Button::new(""), width).on_hover_text(tip);
+    let col = if resp.hovered() || resp.is_pointer_button_down_on() {
+        theme::cur().label
+    } else {
+        theme::cur().label_secondary
+    };
+    if ui.is_rect_visible(resp.rect) {
+        let h = resp.rect.height();
+        let c = resp.rect.center();
+        let r = h * 0.28;
+        let stroke = egui::Stroke::new((h * 0.07).max(1.4), col);
         let arc = |a0: f32, a1: f32| -> Vec<egui::Pos2> {
             (0..=14)
                 .map(|i| {
@@ -4035,17 +4039,19 @@ fn refresh_icon_button(ui: &mut egui::Ui, tip: String) -> bool {
         };
         let arrow = |tip_at: egui::Pos2, angle: f32| {
             let back = angle + std::f32::consts::PI;
-            let wing = h * 0.11;
+            let wing = h * 0.10;
             let p1 = tip_at + egui::vec2((back - 0.55).cos(), (back - 0.55).sin()) * wing;
             let p2 = tip_at + egui::vec2((back + 0.55).cos(), (back + 0.55).sin()) * wing;
             ui.painter().add(egui::Shape::line(vec![p1, tip_at, p2], stroke));
         };
-        ui.painter().add(egui::Shape::line(arc(2.8, a_top_end), stroke));
-        arrow(c + egui::vec2(a_top_end.cos(), a_top_end.sin()) * r, a_top_end + std::f32::consts::FRAC_PI_2);
-        ui.painter().add(egui::Shape::line(arc(5.9, a_bot_end), stroke));
-        arrow(c + egui::vec2(a_bot_end.cos(), a_bot_end.sin()) * r, a_bot_end + std::f32::consts::FRAC_PI_2);
+        let (ts, te) = (crate::ui_theme::REFRESH_ARC_TOP_START, crate::ui_theme::REFRESH_ARC_TOP_END);
+        let (bs, be) = (crate::ui_theme::REFRESH_ARC_BOT_START, crate::ui_theme::REFRESH_ARC_BOT_END);
+        ui.painter().add(egui::Shape::line(arc(ts, te), stroke));
+        arrow(c + egui::vec2(te.cos(), te.sin()) * r, te + std::f32::consts::FRAC_PI_2);
+        ui.painter().add(egui::Shape::line(arc(bs, be), stroke));
+        arrow(c + egui::vec2(be.cos(), be.sin()) * r, be + std::f32::consts::FRAC_PI_2);
     }
-    response.on_hover_text(tip).clicked()
+    resp.clicked()
 }
 
 fn collapse_header(ui: &mut egui::Ui, id: &str, label: &str, tip: &str, trailing: impl FnOnce(&mut egui::Ui)) -> bool {
