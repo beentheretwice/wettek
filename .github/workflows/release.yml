@@ -1,0 +1,66 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run hermetic tests
+        run: cargo test --locked
+
+      - name: Build release executable
+        run: cargo build --release --locked
+
+      - name: Package executable and checksums
+        shell: pwsh
+        run: |
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "manual" }
+          $stage = "dist/Notes-$tag-windows-x86_64"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "target/release/WettekNotes.exe" $stage
+          Copy-Item "README.md" $stage
+          Compress-Archive -Path "$stage/*" -DestinationPath "dist/Notes-$tag-windows-x86_64.zip" -Force
+          $hash = (Get-FileHash "target/release/WettekNotes.exe" -Algorithm SHA256).Hash.ToLower()
+          "$hash  WettekNotes.exe" | Out-File -Encoding ascii "dist/SHA256SUMS.txt"
+          "TAG=$tag" >> $env:GITHUB_ENV
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WettekNotes-${{ env.TAG }}-windows-x86_64
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$env:TAG" `
+            "dist/Notes-$env:TAG-windows-x86_64.zip" `
+            "target/release/WettekNotes.exe" `
+            "dist/SHA256SUMS.txt" `
+            --title "Notes $env:TAG" `
+            --generate-notes

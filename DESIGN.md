@@ -1,0 +1,63 @@
+# wettek — DESIGN.md
+
+Token contract (single source: `src/ui_theme.rs`; no raw `Color32`/
+`CornerRadius`/`Margin` literals in views). Deviations are logged here.
+
+## Themes
+
+Native engine: `native-theme-egui 0.8` (egui 0.37). `src/native_ui.rs`
+builds a `ThemeAtlas` per mode and installs it (`ThemeAtlas::install`) —
+fonts, text sizes, spacing, padding, radii, widget states all come from
+the theme. Four modes via `ui_theme::UiTheme` (settings `theme`):
+`System` (OS-read theme incl. accent, `Theme::from_system_or_default`),
+`Win11Light` (`win11`: unmodified Windows11 light preset; both atlas slots
+resolve against `ThemeContext::light()`), `Default` (Windows11 light preset
++ pastel palette overlay), `Dark` (Windows11 dark preset). App surfaces
+without a native widget equivalent (chat bubbles, banner fills, speaker
+colors) read `theme::cur()`, whose palette is converted from the resolved
+theme's semantic color roles (`native_ui::convert`). All modes pass the AA
+contrast loop in `native_ui::tests`. Role-specific widget styling (inputs, checkboxes,
+radios, combos) goes through `native_scope` in `app.rs`
+(`input_scoped`/`check_scoped`). Pastel overlay (mode Default):
+window/view #FFFFC5 · card #F7EFA8 · text #2B2B2B · muted #544E3C ·
+border/divider #E0D58A; accent/selection/link/caret/status stay native.
+
+## Rules
+
+| Rule | Value |
+|---|---|
+| Widget metrics | native (Windows11 preset / OS theme) — no app overrides after install |
+| App geometry | bubbles pad 10 · field margin (10,12) · cards (12,10) · banner (6,4) |
+| Type scale | native theme typography; hierarchy via `TextStyle::Heading` + strong |
+| Radii | native per widget role (square-corners directive retired 2026-12-09, full-native decision) |
+| Touch floor | native (44dp mandate retired 2026-12-09, full-native decision) |
+| Window geometry | phi: 633.6dp fixed width (528 × 1.2, min 547.2dp) · y on 38.2% axis · phi-centered; eframe persistence + first-frame off-screen clamp |
+| Settings dialog | 547.2dp content width (456 × 1.2) · centered in viewport (anchor CENTER_CENTER + constrain_to content_rect; scroll reset to App on open) · inner margin L28/R20/T14/B12 · categories ordered App → You → Recording → Transcription → Summaries · category bodies indented via `ui.indent` |
+| Top InfoBar | `egui::Panel::top` above List/Detail · `bg_info` (light: 9% accent over white #E7F1FF; dark: 19% accent over window) + 3dp `border_info` left bar · bold title + message + stacked action buttons (1 primary) · status banners use 9% `tint_over` surfaces + `ensure_contrast` AA text, auto-dismiss 4 s |
+| Numerals | live numbers Monospace (`fmt_duration` always `.monospace()`) |
+| Linked parts | 60-min rejoin match () →  on new part only; library parent row +  painter-triangle pill + indented child rows (same ); detail / toggle (default This part), gap-skipped timeline + scrubber ticks + part dividers; combined summary in  +  (originals untouched) |
+| Player bar | pinned bottom of session detail · full-width painter scrubber (`accent` fill + 4–5.5dp thumb, `separator` track, `is_scrubbing` guard) · Play/Pause + −5 s/+15 s + tabular `elapsed / total` + right-aligned mute/slider (popover <130dp free width) · volume persisted in `settings.player_volume` |
+| User chat bubbles | flush-right of the 0.618 bubble column in detail + live preview;  (accent darkened to >=6:1 vs white),  (white),  (#FFE58F search hits) |
+| Synced transcript | active turn = `tint_over(accent, bg_card, 28)` + 1dp `accent` stroke · turn change smooth-scrolls bubble to 25% viewport height over 280 ms `ease_out_cubic` · wheel pauses follow + `Follow playback` chip · per-message clip play (+150 ms tail) via `cpal` + `opus_pure` |
+| Motion | view transition 220 ms ease-out · REC pulse 1.6 s; gated on `SPI_GETCLIENTAREAANIMATION` |
+| Scrollbars | `VisibleWhenNeeded` on every `ScrollArea` |
+| Layout | single-pane List ↔ Detail; narrow mode (<600dp): vertical stacking per proportional-layout-system §2 |
+| Window state | eframe `persistence` restores size+position |
+| Density | `egui::Grid` for key/value rows; one overflow menu ("•••") |
+| Manual hit tests | any click outside egui's own `Response` system must pass `click_on_top_layer` (layer-stack guard) before firing |
+| Tray & background | `tray-icon` 0.26 on GUI main thread + dedicated `MenuEvent` pump thread → `TrayCommand` channel + `ctx.request_repaint()`; X hides to tray only when `launch_at_startup` is true (`CancelClose` + `Visible(false)`); restore via `Visible(true)`/`Focus` + Win32 `SW_RESTORE`; 1:1 Teams call trigger = WASAPI per-process peak (all ms-teams.exe PIDs, >=0.0005 for 2 ticks) + 30 s audio-silence end; diagnostics in %APPDATA%\WettekNotes\observer.log; call-end watch during recording = 1 s targeted HWND check (HangupDebounce 2 misses) → 15 s silence + 15 s warn (30 s grace), rejoin cancels; autostart = HKCU Run `"<exe>" --autostart` (zero admin); single GUI instance via `Local\WettekNotes.GUI.SingleInstance` mutex + focus handoff |
+| Verification | any UI change runs desktop-ui-verify verify-cli + 10-point checklist; artifacts under `.pi/artifacts/` |
+
+## Phi exceptions (stated per proportional-layout-system §4 UX-first override)
+
+| Rule | Exception | Reason |
+|---|---|---|
+| Default width = 0.618 × work area | fixed 633.6dp (owner 2026-12-10: +20% over 528dp) | utility recorder form factor |
+| Min size 640×400 | 547.2×460 | 640 min-width breaks the single-pane narrow layout |
+| Media/cards at h = w/1.618 | cards are content-height | no media cards; rows/lists size to content |
+| Focal points on 38.2/61.8 axes | full-width primary CTA | single-column narrow mode; one primary action per surface |
+| Wayland placement fallback | N/A | Windows-only (`cfg(windows)`), per AGENTS.md |
+| Adaptive two-pane & date filter | `W >= 1024dp`: left library pane `(W * 0.382).clamp(360, 440)` holds Notes header, record card, filter chips + grouped date dropdown (`All/1w/2w/1m/3m/6m`, calendar months via `chrono::Months`, persisted in `settings.library_filter`), full-pane search, and virtualized list with accent selected-row highlight; right pane shows selected `detail_view` (no `< Retour`) or centered waveform placeholder. `W < 1024dp`: single column with `< Retour`. Record panel collapsed by default (`unwrap_or(false)`); `[Démarrer] [refresh]` always visible when idle, refresh hidden while recording. |
+| Empty-state logo | vector Notes pen mark (`paint_notes_logo`, 94dp rounded tile `bg_card` + `separator` stroke, `label` nib + `logo_tip` #5A3A1E light / #D4A57A dark) replacing audio-waveform bars; copy is note-first ("Select a note"/"Sélectionnez une note") |
+| Record panel collapse & 50/50 actions | collapsed hides ALL controls (pickers + Start + refresh); expanded shows Microphone, Audio system, then 50/50 Start + framed refresh-icon button below the second picker (Pause/Stop also true 50/50) |
+| Checkbox & radio scopes | egui 0.37 `WidgetState` has no Checked state; `native-theme-egui` stores the checked fill/mark in `RoleVariant::Selected`. `check_scoped(ui, checked, ...)` MUST pass the bound bool (`RoleVariant::Selected` when true, `Normal` when false; radio groups use `Normal`) — never hardcode `Normal` for checkboxes. |
