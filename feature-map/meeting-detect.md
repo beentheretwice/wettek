@@ -8,6 +8,11 @@
 5. When Teams exposes its participant roster (`calling-roster-item-*` AutomationIds), names are captured for offline roster-aware speaker fusion (`src/meeting.rs`). Roster size never forces the speaker count.
 6. When the call ends while recording, the silence watchdog tightens to a 15-second timeout with a 15-second warning countdown (30 s total grace, never an instant stop); voice activity or rejoining cancels it.
 
+## 1:1 direct calls (WASAPI audio trigger)
+- New Teams opens 1:1 direct calls in pop-out windows hosted by child `ms-teams.exe` renderer processes whose titles often lack `"| Microsoft Teams"`. In addition to window+UIA matching, the observer enumerates WASAPI render audio sessions (`IMMDeviceEnumerator` → `IAudioSessionManager2` → `IAudioMeterInformation::GetPeakValue()`) across **all** `ms-teams.exe` PIDs every 500 ms. Two consecutive active peaks (≥ 0.0005, ~1 s) while idle mark a Teams call active even without a UIA `hangup-button` window (`AudioCallTracker`).
+- Audio-only calls take their title from the best non-navigation Teams window title, falling back to `"Teams call — HH:MM"`. They end after 30 s of continuous Teams audio silence (60 × 500 ms ticks), tolerating short conversational pauses; UIA-confirmed calls still use `hangup-button` debounce (with a 30 s audio-silence fallback if the call window closes mid-call).
+- Observer lifecycle events (start, audio trigger, call started/ended + source) are appended to `%APPDATA%\WettekNotes\observer.log` (truncated at 2 MB).
+
 ## Deterministic selectors
 - Record button: UIA name `"Record"` (EN) / `"Enregistrer"` (FR) inside the record panel group.
 - Dismiss button: UIA name `"Dismiss"` (EN) / `"Ignorer"` (FR).

@@ -201,6 +201,56 @@ pub fn should_auto_record(
 pub const CALL_END_GRACE_SECS: u64 = 30;
 pub const CALL_END_WARN_SECS: u64 = 15;
 pub const HANGUP_REQUIRED_MISSES: u32 = 2;
+pub const AUDIO_ACTIVE_PEAK: f32 = 0.0005;
+
+pub fn peak_is_active(peak: f32) -> bool {
+    peak.is_finite() && peak >= AUDIO_ACTIVE_PEAK
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AudioCallTracker {
+    pub active_ticks: u32,
+    pub silent_ticks: u32,
+    pub in_call: bool,
+}
+
+impl AudioCallTracker {
+    pub const START_TICKS: u32 = 2;
+    pub const END_TICKS: u32 = 60;
+
+    pub fn observe(&mut self, audio_active: bool) -> bool {
+        if audio_active {
+            self.silent_ticks = 0;
+            if !self.in_call {
+                self.active_ticks += 1;
+                if self.active_ticks >= Self::START_TICKS {
+                    self.in_call = true;
+                    self.active_ticks = 0;
+                    return true;
+                }
+            }
+            false
+        } else {
+            self.active_ticks = 0;
+            if self.in_call {
+                self.silent_ticks += 1;
+            }
+            false
+        }
+    }
+
+    pub fn take_silence_end(&mut self) -> bool {
+        if self.in_call && self.silent_ticks >= Self::END_TICKS {
+            *self = Self::default();
+            return true;
+        }
+        false
+    }
+}
+
+pub fn fallback_call_title(app: &MeetingApp, hms: &str) -> String {
+    format!("{} call — {hms}", meeting_app_key(app))
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HangupDebounce {
@@ -513,6 +563,29 @@ mod tests {
         assert!(!should_auto_record(true, true, true, true));
         assert!(!should_auto_record(true, true, false, false));
         assert!(should_auto_record(true, true, false, true));
+    }
+
+    #[test]
+    fn audio_trigger_debounces_start_and_tolerates_short_pauses() {
+        let mut t = AudioCallTracker::default();
+        assert!(!peak_is_active(0.0));
+        assert!(peak_is_active(0.0005));
+        assert!(!t.observe(true));
+        assert!(!t.in_call);
+        assert!(t.observe(true));
+        assert!(t.in_call);
+        for _ in 0..(AudioCallTracker::END_TICKS - 1) {
+            t.observe(false);
+            assert!(!t.take_silence_end());
+        }
+        t.observe(true);
+        assert_eq!(t.silent_ticks, 0);
+        for _ in 0..AudioCallTracker::END_TICKS {
+            t.observe(false);
+        }
+        assert!(t.take_silence_end());
+        assert!(!t.in_call);
+        assert_eq!(fallback_call_title(&MeetingApp::Teams, "09:40"), "Teams call — 09:40");
     }
 
     #[test]
