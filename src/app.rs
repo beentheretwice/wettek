@@ -629,7 +629,7 @@ impl WettekApp {
                             });
                     };
                     if is_user {
-                        ui.with_layout(Layout::right_to_left(Align::Min), live_bubble);
+                        ui.with_layout(Layout::top_down(Align::Right), live_bubble);
                     } else {
                         live_bubble(ui);
                     }
@@ -2430,7 +2430,7 @@ impl WettekApp {
                                         });
                                 };
                                 if is_user {
-                                    ui.with_layout(Layout::right_to_left(Align::Min), render_bubble);
+                                    ui.with_layout(Layout::top_down(Align::Right), render_bubble);
                                 } else {
                                     render_bubble(ui);
                                 }
@@ -4231,6 +4231,7 @@ fn highlighted_text(ui: &mut egui::Ui, text: &str, terms: &[String], base_color:
         );
         i += chunk.len();
     }
+    job.wrap_width = ui.available_width();
     ui.label(job);
 }
 
