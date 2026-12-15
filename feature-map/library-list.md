@@ -48,3 +48,4 @@ bottom, find-navigation force-extends to its target).
 Empty state shows "No recordings yet" + Start/Import actions; chip `transcribed`
 hides rows whose `transcript.md` is missing; search "roaming" lists content-hit
 chips with match counts.
+Wide empty state: shows the Notes pen logo (rounded card tile) + `Select a note`/`Sélectionnez une note` and note-first hint (no recorder waveform).

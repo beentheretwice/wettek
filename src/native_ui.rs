@@ -155,6 +155,11 @@ fn convert(r: &native_theme::ResolvedTheme) -> Palette {
         user_bubble_bg: ui_theme::accent_surface_for_white(accent),
         user_bubble_fg: eframe::egui::Color32::WHITE,
         user_bubble_hit: eframe::egui::Color32::from_rgb(0xFF, 0xE5, 0x8F),
+        logo_tip: if ui_theme::relative_luminance(window_bg) > 0.5 {
+            eframe::egui::Color32::from_rgb(0x5A, 0x3A, 0x1E)
+        } else {
+            eframe::egui::Color32::from_rgb(0xD4, 0xA5, 0x7A)
+        },
     }
 }
 
@@ -164,6 +169,15 @@ mod tests {
 
     fn luminance(c: eframe::egui::Color32) -> f64 {
         ui_theme::relative_luminance(c)
+    }
+
+    #[test]
+    fn logo_tip_is_readable_on_card_across_themes() {
+        for mode in [UiTheme::System, UiTheme::Win11Light, UiTheme::Default, UiTheme::Dark] {
+            let p = palette_of(mode);
+            let ratio = ui_theme::contrast_ratio(p.logo_tip, p.bg_card);
+            assert!(ratio >= 3.0, "{mode:?} logo_tip contrast {ratio}");
+        }
     }
 
     #[test]

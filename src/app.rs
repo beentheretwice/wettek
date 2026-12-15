@@ -159,6 +159,7 @@ pub struct WettekApp {
     install_rx: Option<std::sync::mpsc::Receiver<Result<crate::install::Outcome, String>>>,
     quit_after_install: bool,
     view: View,
+    detail_fade_dir: Option<PathBuf>,
     /// Last time something was copied to the clipboard (drives "copied" hint).
     copied_at: Option<std::time::Instant>,
 
@@ -300,6 +301,7 @@ impl WettekApp {
             install_rx: None,
             quit_after_install: false,
             view: View::List,
+            detail_fade_dir: None,
             copied_at: None,
             lang: crate::i18n::resolve(&settings.language),
             settings,
@@ -1688,17 +1690,14 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
         let rect = ui.available_rect_before_wrap();
         let center = rect.center();
         let col = theme::cur().label_secondary;
-        let accent = theme::cur().accent;
-        for (i, h) in [14.0_f32, 30.0, 44.0, 24.0, 12.0].into_iter().enumerate() {
-            let x = center.x - 28.0 + i as f32 * 14.0;
-            ui.painter().line_segment(
-                [egui::pos2(x, center.y - 42.0 - h / 2.0), egui::pos2(x, center.y - 42.0 + h / 2.0)],
-                egui::Stroke::new(4.0, if i == 2 { accent } else { col.gamma_multiply(0.5) }),
-            );
-        }
+        paint_notes_logo(
+            ui.painter(),
+            egui::pos2(center.x, center.y - crate::ui_theme::LOGO_TEXT_GAP),
+            crate::ui_theme::LOGO_TILE_SIZE,
+        );
         ui.scope_builder(
             egui::UiBuilder::new().max_rect(egui::Rect::from_center_size(
-                egui::pos2(center.x, center.y + 26.0),
+                egui::pos2(center.x, center.y + crate::ui_theme::LOGO_TEXT_GAP * 0.5),
                 egui::vec2(crate::ui_theme::PLACEHOLDER_TEXT_WIDTH, 90.0),
             )),
             |ui| {
@@ -3892,6 +3891,39 @@ fn pointer_in_visible(ui: &egui::Ui, rect: egui::Rect) -> bool {
         .unwrap_or(false)
 }
 
+fn paint_notes_logo(painter: &egui::Painter, center: egui::Pos2, size: f32) {
+    let tile = egui::Rect::from_center_size(center, egui::vec2(size, size));
+    let radius = crate::ui_theme::LOGO_TILE_RADIUS;
+    painter.rect_filled(tile, radius, theme::cur().bg_card);
+    painter.rect_stroke(
+        tile,
+        radius,
+        egui::Stroke::new(1.0, theme::cur().separator),
+        egui::StrokeKind::Inside,
+    );
+    let uv = |u: f32, v: f32| tile.min + egui::vec2(u * size, v * size);
+    let nib_col = theme::cur().label;
+    let tip_col = theme::cur().logo_tip;
+    let a = uv(0.72, 0.16);
+    let b = uv(0.39, 0.4825);
+    let tip = uv(0.28, 0.59);
+    let dir = (tip - b).normalized();
+    let perp = egui::vec2(-dir.y, dir.x);
+    let half_w = size * (4.5 / 64.0);
+    let shaft_w = size * (9.0 / 64.0);
+    painter.line_segment([a, b], egui::Stroke::new(shaft_w, nib_col));
+    painter.circle_filled(a, shaft_w * 0.5, nib_col);
+    painter.add(egui::Shape::convex_polygon(
+        vec![b + perp * half_w, tip, b - perp * half_w],
+        tip_col,
+        egui::Stroke::NONE,
+    ));
+    painter.line_segment(
+        [uv(14.0 / 64.0, 52.0 / 64.0), uv(50.0 / 64.0, 52.0 / 64.0)],
+        egui::Stroke::new(size * (4.0 / 64.0), tip_col),
+    );
+}
+
 fn paint_speaker_icon(ui: &egui::Ui, r: egui::Rect, muted: bool, color: egui::Color32) {
     let w = r.width();
     let h = r.height();
@@ -4163,9 +4195,8 @@ impl eframe::App for WettekApp {
         self.setup_dialog(ui);
         self.delete_dialog(ui);
 
-        let view = std::mem::replace(&mut self.view, View::List);
-        if let View::Detail(mut data) = view
-            && two_pane_widths(ui.available_width()).is_none()
+        if two_pane_widths(ui.available_width()).is_none()
+            && let View::Detail(mut data) = std::mem::replace(&mut self.view, View::List)
         {
 
             let t = if crate::motion::animations_enabled() {
@@ -4229,6 +4260,10 @@ impl eframe::App for WettekApp {
                         ui.set_width(right_w);
                         match std::mem::replace(&mut self.view, View::List) {
                             View::Detail(mut data) => {
+                                if self.detail_fade_dir.as_ref() != Some(&data.dir) {
+                                    self.detail_fade_dir = Some(data.dir.clone());
+                                    ui.ctx().animate_bool_with_time(egui::Id::new("detail-pane-fade"), false, 0.0);
+                                }
                                 let t = if crate::motion::animations_enabled() {
                                     let a = ui.ctx().animate_bool_with_time(egui::Id::new("detail-pane-fade"), true, 0.18);
                                     crate::motion::ease_out_cubic(a)
@@ -4242,6 +4277,7 @@ impl eframe::App for WettekApp {
                                 }
                             }
                             View::List => {
+                                self.detail_fade_dir = None;
                                 ui.ctx().animate_bool_with_time(egui::Id::new("detail-pane-fade"), false, 0.0);
                                 self.detail_placeholder(ui);
                             }
