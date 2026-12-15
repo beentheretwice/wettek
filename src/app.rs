@@ -2520,7 +2520,7 @@ impl WettekApp {
         } else {
             format!("part:{}", data.dir.display())
         };
-        if data.utterances.is_empty() || self.player_dir.as_deref() == Some(key.as_str()) {
+        if self.player_dir.as_deref() == Some(key.as_str()) {
             return;
         }
         self.stop_player();
