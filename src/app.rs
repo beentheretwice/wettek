@@ -629,7 +629,7 @@ impl WettekApp {
                             });
                     };
                     if is_user {
-                        ui.with_layout(Layout::top_down(Align::Right), live_bubble);
+                        ui.with_layout(Layout::top_down(Align::Max), live_bubble);
                     } else {
                         live_bubble(ui);
                     }
@@ -2430,7 +2430,7 @@ impl WettekApp {
                                         });
                                 };
                                 if is_user {
-                                    ui.with_layout(Layout::top_down(Align::Right), render_bubble);
+                                    ui.with_layout(Layout::top_down(Align::Max), render_bubble);
                                 } else {
                                     render_bubble(ui);
                                 }
