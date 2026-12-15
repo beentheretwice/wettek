@@ -7,7 +7,7 @@ layer stack puts the background panel on top at that point
 to the list behind.
 
 ## User Path
-Launch `WettekNotes` → List view → "Note list"/"Liste des notes" header, filter chips left + search field right-aligned on one row (placeholder "Search…"/"Rechercher…", previous hint as tooltip);
+Launch `WettekNotes` → List view → "Note list"/"Liste des notes" header, filter chips left + grouped date-range dropdown button right (`All dates`/`Toutes les dates`, `1 week`/`1 semaine`, `2 weeks`/`2 semaines`, `1 month`/`1 mois`, `3 months`/`3 mois`, `6 months`/`6 mois`), full-width search field below (placeholder "Search…"/"Rechercher…"); at window width >=1024dp the list lives in a 360-440dp left pane beside the detail pane with the open row highlighted (accent border + 18% accent tint);
 row actions: `view`, context menu (right-click) → "Open folder" / "Copy folder path".
 
 ## Keyboard Shortcuts
@@ -20,6 +20,7 @@ bottom, find-navigation force-extends to its target).
 
 ## Deterministic Selectors / Accessibility Labels
 - ControlType `Edit` (no UIA name; placeholder "Search…"/"Rechercher…") — sole TextEdit in the list view
+- ComboBox `All dates`/`Toutes les dates` (tooltip `Filter by date`/`Filtrer par date`) — grouped date-range menu
 - UIA name: `transcribed` / `summarized` / `todo` / `clear` — filter chips
   (ON = accent fill + white text, OFF = card fill + secondary text)
 - Row click anywhere opens the detail (pointing-hand cursor + "Open this recording" tooltip; no per-row buttons); `transcribe`/`re-transcribe`

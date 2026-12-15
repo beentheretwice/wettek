@@ -72,6 +72,9 @@ pub struct Settings {
     pub launch_at_startup: bool,
     #[serde(default = "default_player_volume")]
     pub player_volume: f32,
+    /// Library date filter: "all" | "1w" | "2w" | "1m" | "3m" | "6m".
+    #[serde(default = "default_library_filter")]
+    pub library_filter: String,
 }
 
 fn default_base_url() -> String {
@@ -90,6 +93,10 @@ fn default_true() -> bool {
 
 fn default_player_volume() -> f32 {
     0.8
+}
+
+fn default_library_filter() -> String {
+    "all".into()
 }
 
 fn default_silence_minutes() -> u32 {
@@ -138,6 +145,7 @@ impl Default for Settings {
             auto_record_meetings: false,
             launch_at_startup: false,
             player_volume: 0.8,
+            library_filter: default_library_filter(),
         }
     }
 }

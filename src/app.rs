@@ -167,6 +167,7 @@ pub struct WettekApp {
 
     query: String,
     filters: crate::search::Filters,
+    date_filter: crate::search::DateFilter,
     content_index: Option<std::sync::Arc<crate::search::ContentIndex>>,
     content_hits: Vec<(PathBuf, usize)>,
     index_building: bool,
@@ -186,6 +187,7 @@ pub struct WettekApp {
 impl WettekApp {
     pub fn new(root: PathBuf, ctx: egui::Context, start_hidden: bool) -> Self {
         let mut settings = crate::settings::Settings::load();
+        let library_filter = settings.library_filter.clone();
         let prewarmed_asr = Arc::new(std::sync::Mutex::new(None));
         if settings.asr_engine == "nemotron" && crate::asr::models_present() {
             let slot = prewarmed_asr.clone();
@@ -303,6 +305,7 @@ impl WettekApp {
             settings,
             show_settings: false,
             query: String::new(),
+            date_filter: crate::search::DateFilter::from_code(&library_filter),
             filters: crate::search::Filters::default(),
             content_index: None,
             content_hits: Vec::new(),
@@ -1330,33 +1333,387 @@ impl WettekApp {
             "record-panel",
             crate::i18n::tr(self.lang, crate::i18n::T::RecordingSection),
             crate::i18n::tr(self.lang, crate::i18n::T::TipCollapse),
-            |ui| {
-                if refresh_icon_button(ui, crate::i18n::tr(self.lang, crate::i18n::T::MenuRefreshDevices).to_string()) {
-                    self.recorder.scan_devices_async();
-                }
-            },
+            |ui| {},
         );
         if open {
-                        egui::Grid::new("devices").num_columns(2).spacing([8.0, 8.0]).show(ui, |ui| {
+            egui::Grid::new("devices").num_columns(2).spacing([8.0, 8.0]).show(ui, |ui| {
                 device_picker(ui, crate::i18n::tr(self.lang, crate::i18n::T::Microphone), &self.mics, &mut self.sel_mic, self.lang);
                 device_picker(ui, crate::i18n::tr(self.lang, crate::i18n::T::SystemAudio), &self.systems, &mut self.sel_sys, self.lang);
             });
+        }
+        ui.horizontal(|ui| {
             let start_label = crate::i18n::tr(self.lang, crate::i18n::T::StartRecording);
             if capped_button(
                 ui,
                 !no_devices,
-                egui::Button::new(RichText::new(start_label)
-                    .text_style(egui::TextStyle::Heading)
-                    .color(theme::cur().red)), crate::ui_theme::START_BUTTON_MAX_WIDTH)
+                egui::Button::new(
+                    RichText::new(start_label)
+                        .text_style(egui::TextStyle::Heading)
+                        .color(theme::cur().red),
+                ),
+                crate::ui_theme::START_BUTTON_MAX_WIDTH,
+            )
             .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipStart))
             .clicked()
             {
                 self.start_recording();
             }
-            if no_devices {
-                ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::LookingForDevices)).small().color(theme::cur().label_secondary));
+            if refresh_icon_button(ui, crate::i18n::tr(self.lang, crate::i18n::T::MenuRefreshDevices).to_string()) {
+                self.recorder.scan_devices_async();
             }
+        });
+        if no_devices {
+            ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::LookingForDevices)).small().color(theme::cur().label_secondary));
         }
+    }
+
+    fn app_header(&mut self, ui: &mut egui::Ui) {
+
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Notes").text_style(egui::TextStyle::Heading).color(theme::cur().label).strong());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+
+                let menu_btn = ui.menu_button(RichText::new("•••"), |ui| {
+                    menu_spacing(ui);
+                    if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::MenuOpenFolder)).clicked() {
+                        open_path(&self.root);
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::MenuSettings)).clicked() {
+                        self.show_settings = true;
+                        self.settings_just_opened = true;
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui
+                        .add_enabled(
+                            self.install_rx.is_none(),
+                            egui::Button::new(crate::i18n::tr(
+                                self.lang,
+                                crate::install::entry_key(self.install_status),
+                            )),
+                        )
+                        .clicked()
+                    {
+                        self.start_install_toggle();
+                        ui.close();
+                    }
+                });
+                menu_btn.response.on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::MenuHover));
+            });
+        });
+        ui.add_space(8.0);
+        if self.show_settings {
+            let mut open = self.show_settings;
+            egui::Window::new(crate::i18n::tr(self.lang, crate::i18n::T::SettingsTitle))
+                .order(egui::Order::Foreground)
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .constrain_to(ui.ctx().content_rect())
+                .frame(egui::Frame::window(ui.style()).inner_margin(egui::Margin { left: 28, right: 20, top: 14, bottom: 12 }))
+                .show(ui.ctx(), |ui| {
+                    ui.set_width(547.2);
+                    let lang = self.lang;
+                    let mut scroll = egui::ScrollArea::vertical()
+                        .max_height((ui.ctx().content_rect().height() - 220.0).max(280.0))
+                        .auto_shrink([false, true])
+                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded);
+                    if self.settings_just_opened {
+                        scroll = scroll.vertical_scroll_offset(0.0);
+                        self.settings_just_opened = false;
+                        ui.ctx().memory_mut(|m| m.stop_text_input());
+                    }
+                    scroll.show(ui, |ui| {
+                            ui.set_width(547.2);
+                            settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionApp));
+                            ui.indent("settings-sec-app", |ui| {
+                                    field_label(ui, crate::i18n::tr(lang, crate::i18n::T::ThemeLabel));
+                                    let cur_theme_name = self.settings.theme.clone();
+                                    let theme_label = match cur_theme_name.as_str() {
+                                        "dark" => crate::i18n::tr(lang, crate::i18n::T::ThemeDark),
+                                        "system" => crate::i18n::tr(lang, crate::i18n::T::ThemeSystem),
+                                        "win11" => crate::i18n::tr(lang, crate::i18n::T::ThemeWin11Light),
+                                        _ => crate::i18n::tr(lang, crate::i18n::T::ThemeDefault),
+                                    };
+                                    input_scoped(ui, |ui| {
+                                        egui::ComboBox::from_id_salt("settings-theme")
+                                        .selected_text(theme_label)
+                                        .show_ui(ui, |ui| {
+                                            for (code, key) in [
+                                                ("system", crate::i18n::T::ThemeSystem),
+                                                ("win11", crate::i18n::T::ThemeWin11Light),
+                                                ("default", crate::i18n::T::ThemeDefault),
+                                                ("dark", crate::i18n::T::ThemeDark),
+                                            ] {
+                                                if ui
+                                                    .selectable_label(cur_theme_name == code, crate::i18n::tr(lang, key))
+                                                    .clicked()
+                                                {
+                                                    self.settings.theme = code.to_string();
+                                                    let _ = self.settings.save();
+                                                    crate::native_ui::apply(
+                                                        ui.ctx(),
+                                                        crate::ui_theme::UiTheme::from_name(code),
+                                                    );
+                                                }
+                                            }
+                                        });
+                                    });
+                                    field_label(ui, crate::i18n::tr(lang, crate::i18n::T::LanguageLabel));
+                                    let cur = self.settings.language.clone();
+                                    let current_label = match cur.as_str() {
+                                        "en" => "English",
+                                        "fr" => "Français",
+                                        _ => crate::i18n::tr(lang, crate::i18n::T::LangAuto),
+                                    };
+                                    input_scoped(ui, |ui| {
+                                        egui::ComboBox::from_id_salt("settings-language")
+                                        .selected_text(current_label)
+                                        .show_ui(ui, |ui| {
+                                            for (code, label) in [
+                                                ("auto", crate::i18n::tr(lang, crate::i18n::T::LangAuto)),
+                                                ("en", "English"),
+                                                ("fr", "Français"),
+                                            ] {
+                                                if ui.selectable_label(cur == code, label).clicked() {
+                                                    self.settings.language = code.to_string();
+                                                    let _ = self.settings.save();
+                                                    self.lang = crate::i18n::resolve(&self.settings.language);
+                                                }
+                                            }
+                                        });
+                                    });
+                                    ui.add_space(6.0);
+                                    let mut autostart_val = self.settings.launch_at_startup;
+                                    let changed = check_scoped(ui, |ui| {
+                                        ui.checkbox(
+                                            &mut autostart_val,
+                                            crate::i18n::tr(lang, crate::i18n::T::LaunchAtStartupLabel),
+                                        )
+                                        .changed()
+                                    });
+                                    if changed {
+                                        self.apply_autostart(autostart_val);
+                                    }
+                            });
+settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionYou));
+                            ui.indent("settings-sec-you", |ui| {
+                                    field_label(ui, crate::i18n::tr(lang, crate::i18n::T::UserNameLabel));
+                                    input_scoped(ui, |ui| ui.add(
+                                        egui::TextEdit::singleline(&mut self.settings.user_name)
+                                            .desired_width(f32::INFINITY)
+                                            .margin(egui::Margin::symmetric(10, 12))
+                                            .hint_text(crate::i18n::tr(lang, crate::i18n::T::NamePlaceholder)),
+                                    ));
+                                    if !self.settings.user_name.trim().is_empty() {
+                                        ui.indent("pron-indent", |ui| {
+                                            field_label(ui, crate::i18n::tr(lang, crate::i18n::T::UserPronLabel));
+                                            input_scoped(ui, |ui| ui.add(
+                                                egui::TextEdit::singleline(&mut self.settings.user_name_pronunciation)
+                                                    .desired_width(f32::INFINITY)
+                                                    .margin(egui::Margin::symmetric(10, 12))
+                                                    .hint_text(crate::i18n::tr(lang, crate::i18n::T::PronPlaceholder)),
+                                            ));
+                                        });
+                                    }
+                            });
+settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::RecordingSection));
+                            ui.indent("settings-sec-recording", |ui| {
+                                    check_scoped(ui, |ui| ui.checkbox(
+                                        &mut self.settings.auto_stop_silence,
+                                        crate::i18n::tr(lang, crate::i18n::T::AutoStopLabel),
+                                    ));
+                                    check_scoped(ui, |ui| ui.checkbox(
+                                        &mut self.settings.detect_meetings,
+                                        crate::i18n::tr(lang, crate::i18n::T::DetectMeetingsLabel),
+                                    ));
+                                    if self.settings.detect_meetings {
+                                        ui.indent("autorec-indent", |ui| {
+                                            check_scoped(ui, |ui| ui.checkbox(
+                                                &mut self.settings.auto_record_meetings,
+                                                crate::i18n::tr(lang, crate::i18n::T::AutoRecordMeetingsLabel),
+                                            ));
+                                        });
+                                    }
+                                    if self.settings.auto_stop_silence {
+                                        ui.indent("silence-indent", |ui| {
+                                            field_label(ui, crate::i18n::tr(lang, crate::i18n::T::AutoStopMinutes));
+                                            input_scoped(ui, |ui| ui.add(
+                                                egui::DragValue::new(&mut self.settings.silence_minutes)
+                                                    .range(1..=30)
+                                                    .speed(0.2),
+                                            ));
+                                        });
+                                    }
+                            });
+settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionTranscription));
+                            ui.indent("settings-sec-transcription", |ui| {
+                                    field_label(ui, crate::i18n::tr(lang, crate::i18n::T::AsrEngineLabel));
+                                    let cur_engine = self.settings.asr_engine.clone();
+                                    let engine_label = if cur_engine == "whisper" {
+                                        crate::i18n::tr(lang, crate::i18n::T::AsrEngineWhisper)
+                                    } else {
+                                        crate::i18n::tr(lang, crate::i18n::T::AsrEngineNemotron)
+                                    };
+                                    input_scoped(ui, |ui| {
+                                        egui::ComboBox::from_id_salt("settings-asr-engine")
+                                            .width(ui.available_width())
+                                            .selected_text(engine_label)
+                                            .show_ui(ui, |ui| {
+                                                for (code, key) in [
+                                                    ("nemotron", crate::i18n::T::AsrEngineNemotron),
+                                                    ("whisper", crate::i18n::T::AsrEngineWhisper),
+                                                ] {
+                                                    if ui.selectable_label(cur_engine == code, crate::i18n::tr(lang, key)).clicked() {
+                                                        self.settings.asr_engine = code.to_string();
+                                                        if code == "nemotron" {
+                                                            self.prewarm_asr();
+                                                        }
+                                                    }
+                                                }
+                                            });
+                                    });
+                                    field_label(ui, crate::i18n::tr(lang, crate::i18n::T::VocabLabel));
+                                    input_scoped(ui, |ui| ui.add(
+                                        egui::TextEdit::multiline(&mut self.settings.vocab_prompt)
+                                            .desired_rows(3)
+                                            .desired_width(f32::INFINITY)
+                                            .hint_text(crate::i18n::tr(lang, crate::i18n::T::VocabPlaceholder)),
+                                    ));
+                            });
+settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
+                            ui.indent("settings-sec-summaries", |ui| {
+                                    field_label(ui, crate::i18n::tr(lang, crate::i18n::T::ApiFormatLabel));
+                                    let cur_fmt = self.settings.llm_api_format.clone();
+                                    input_scoped(ui, |ui| {
+                                        egui::ComboBox::from_id_salt("settings-api-format")
+                                        .selected_text(if cur_fmt == "anthropic" {
+                                            "Anthropic (Messages API)"
+                                        } else {
+                                            "OpenAI-compatible"
+                                        })
+                                        .show_ui(ui, |ui| {
+                                            for (code, label) in [
+                                                ("openai", "OpenAI-compatible"),
+                                                ("anthropic", "Anthropic (Messages API)"),
+                                            ] {
+                                                if ui.selectable_label(cur_fmt == code, label).clicked() {
+                                                    self.settings.llm_api_format = code.to_string();
+                                                }
+                                            }
+                                        });
+                                    });
+                                    field_label(ui, crate::i18n::tr(lang, crate::i18n::T::BaseUrl));
+                                    input_scoped(ui, |ui| ui.add(
+                                        egui::TextEdit::singleline(&mut self.settings.llm_base_url)
+                                            .desired_width(f32::INFINITY)
+                                            .margin(egui::Margin::symmetric(10, 12))
+                                            .hint_text(if self.settings.llm_api_format == "anthropic" {
+                                                "https://api.anthropic.com"
+                                            } else {
+                                                "https://api.kimi.com/coding/v1"
+                                            }),
+                                    ));
+                                    if self.settings.llm_api_format == "anthropic" {
+                                        ui.label(RichText::new(crate::i18n::tr(lang, crate::i18n::T::AnthropicUrlHint)).small().color(theme::cur().label_secondary));
+                                    }
+                                    field_label(ui, crate::i18n::tr(lang, crate::i18n::T::Model));
+                                    input_scoped(ui, |ui| ui.add(
+                                        egui::TextEdit::singleline(&mut self.settings.llm_model)
+                                            .desired_width(f32::INFINITY)
+                                            .margin(egui::Margin::symmetric(10, 12))
+                                            .hint_text("kimi-for-coding"),
+                                    ));
+                                    field_label(ui, crate::i18n::tr(lang, crate::i18n::T::ApiKey));
+                                    input_scoped(ui, |ui| ui.add(
+                                        egui::TextEdit::singleline(&mut self.settings.llm_api_key)
+                                            .password(true)
+                                            .desired_width(f32::INFINITY)
+                                            .margin(egui::Margin::symmetric(10, 12))
+                                            .hint_text("sk-…"),
+                                    ));
+                                    field_label(ui, crate::i18n::tr(lang, crate::i18n::T::MaxChars));
+                                    input_scoped(ui, |ui| ui.add(egui::DragValue::new(&mut self.settings.max_transcript_chars).range(10_000..=1_000_000)));
+                                    field_label(ui, crate::i18n::tr(lang, crate::i18n::T::SummaryLangLabel));
+                                    input_scoped(ui, |ui| ui.add(
+                                        egui::TextEdit::singleline(&mut self.settings.summary_language)
+                                            .desired_width(f32::INFINITY)
+                                            .margin(egui::Margin::symmetric(10, 12))
+                                            .hint_text(crate::i18n::tr(lang, crate::i18n::T::SummaryLangPlaceholder)),
+                                    ));
+                                    field_label(ui, crate::i18n::tr(lang, crate::i18n::T::SummaryExtraLabel));
+                                    input_scoped(ui, |ui| ui.add(
+                                        egui::TextEdit::multiline(&mut self.settings.summary_extra)
+                                            .desired_rows(3)
+                                            .desired_width(f32::INFINITY)
+                                            .hint_text(crate::i18n::tr(lang, crate::i18n::T::SummaryExtraPlaceholder)),
+                                    ));
+                                    check_scoped(ui, |ui| ui.checkbox(
+                                        &mut self.settings.auto_notes,
+                                        crate::i18n::tr(lang, crate::i18n::T::SettingsAutoSummarize),
+                                    ));
+                            });
+                        });
+                    ui.separator();
+                    if ui
+                        .add(egui::Button::new(crate::i18n::tr(lang, crate::i18n::T::Save))
+                            .min_size(Vec2::new(ui.available_width(), ui.spacing().interact_size.y)))
+                        .clicked()
+                    {
+                        match self.settings.save() {
+                            Ok(()) => {
+                                self.banner = Some((
+                                    crate::i18n::tr(self.lang, crate::i18n::T::SettingsSaved).into(),
+                                    true,
+                                ));
+                                self.show_settings = false;
+                            }
+                            Err(e) => {
+                                self.banner = Some((
+                                    format!("{}: {e}", crate::i18n::tr(self.lang, crate::i18n::T::SettingsSaveFailed)),
+                                    false,
+                                ))
+                            }
+                        }
+                    }
+                });
+            self.show_settings = open;
+        }
+    }
+
+    fn detail_placeholder(&mut self, ui: &mut egui::Ui) {
+        let rect = ui.available_rect_before_wrap();
+        let center = rect.center();
+        let col = theme::cur().label_secondary;
+        let accent = theme::cur().accent;
+        for (i, h) in [14.0_f32, 30.0, 44.0, 24.0, 12.0].into_iter().enumerate() {
+            let x = center.x - 28.0 + i as f32 * 14.0;
+            ui.painter().line_segment(
+                [egui::pos2(x, center.y - 42.0 - h / 2.0), egui::pos2(x, center.y - 42.0 + h / 2.0)],
+                egui::Stroke::new(4.0, if i == 2 { accent } else { col.gamma_multiply(0.5) }),
+            );
+        }
+        ui.scope_builder(
+            egui::UiBuilder::new().max_rect(egui::Rect::from_center_size(
+                egui::pos2(center.x, center.y + 26.0),
+                egui::vec2(crate::ui_theme::PLACEHOLDER_TEXT_WIDTH, 90.0),
+            )),
+            |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::SelectRecordingTitle))
+                            .text_style(egui::TextStyle::Heading)
+                            .color(theme::cur().label)
+                            .strong(),
+                    );
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::SelectRecordingHint)).color(col));
+                });
+            },
+        );
     }
 
     fn tray_snapshot(&self) -> crate::tray::TraySnapshot {
@@ -1712,7 +2069,7 @@ impl WettekApp {
     }
 
     /// Session detail: summary + transcript, in-app (returns true on back).
-    fn detail_view(&mut self, ui: &mut egui::Ui, data: &mut DetailData) -> bool {
+    fn detail_view(&mut self, ui: &mut egui::Ui, data: &mut DetailData, show_back: bool) -> bool {
         let mut back = false;
         if data.parts.len() > 1 {
             if self.view_full_meeting {
@@ -1735,22 +2092,24 @@ impl WettekApp {
                 .show(ui, |ui| self.player_bar(ui));
         }
 
-        if !ui.ctx().egui_wants_keyboard_input()
+        if show_back
+            && !ui.ctx().egui_wants_keyboard_input()
             && !self.show_settings
             && ui.input(|i| i.key_pressed(egui::Key::Escape))
         {
             back = true;
         }
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .add(
-                    egui::Button::new(
-                        RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Back)).color(theme::cur().accent_text),
+            if show_back
+                && ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Back)).color(theme::cur().accent_text),
+                        )
+                        .min_size(egui::Vec2::new(0.0, ui.spacing().interact_size.y)),
                     )
-                    .min_size(egui::Vec2::new(0.0, ui.spacing().interact_size.y)),
-                )
-                .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipBack))
-                .clicked()
+                    .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipBack))
+                    .clicked()
             {
                 back = true;
             }
@@ -2226,7 +2585,7 @@ impl WettekApp {
                                     };
                                     ui.allocate_ui_with_layout(
                                         egui::vec2(text_w, 0.0),
-                                        egui::Layout::top_down(Align::Min),
+                                        eframe::egui::Layout::top_down(eframe::egui::Align::Min),
                                         |ui| {
                                             ui.label(rt);
                                         },
@@ -2850,9 +3209,26 @@ impl WettekApp {
     }
 
     /// Should this session row be visible under the current query + filters?
+    fn set_date_filter(&mut self, f: crate::search::DateFilter) {
+        self.date_filter = f;
+        self.settings.library_filter = f.code().to_string();
+        let _ = self.settings.save();
+    }
+
+    fn selected_dir(&self) -> Option<&std::path::Path> {
+        match &self.view {
+            View::Detail(d) => Some(d.dir.as_path()),
+            View::List => None,
+        }
+    }
+
     fn session_visible(&self, session: &Session) -> bool {
         let terms = crate::search::split_terms(&self.query);
         if !crate::search::title_matches(session, &terms) {
+            return false;
+        }
+        let started = session.meta.as_ref().map(|m| m.started_at.as_str()).unwrap_or("");
+        if !self.date_filter.contains(started, &session.name, chrono::Local::now()) {
             return false;
         }
         crate::search::matches_filters(
@@ -2991,7 +3367,7 @@ impl WettekApp {
     fn search_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             let chip = |ui: &mut egui::Ui, on: bool, label: &str, tip: &str| {
-                            let text = RichText::new(label);
+                let text = RichText::new(label);
                 let btn = if on {
                     egui::Button::new(text.color(egui::Color32::WHITE)).fill(theme::cur().accent)
                 } else {
@@ -3010,22 +3386,39 @@ impl WettekApp {
             if chip(ui, self.filters.todo, crate::i18n::tr(self.lang, crate::i18n::T::TodoFilter), crate::i18n::tr(self.lang, crate::i18n::T::TipChipTodo)) {
                 self.filters.todo = !self.filters.todo;
             }
-            if !self.filters.is_empty()
+            if (!self.filters.is_empty() || self.date_filter != crate::search::DateFilter::All)
                 && chip(ui, false, crate::i18n::tr(self.lang, crate::i18n::T::Clear), crate::i18n::tr(self.lang, crate::i18n::T::ClearSearchFilters))
             {
                 self.filters = crate::search::Filters::default();
+                self.set_date_filter(crate::search::DateFilter::All);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let search_w = (ui.available_width() * 0.45).clamp(140.0, 240.0);
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.query)
-                        .id(egui::Id::new("search-field"))
-                        .desired_width(search_w)
-                        .margin(egui::Margin::symmetric(10, 12))
-                        .hint_text(crate::i18n::tr(self.lang, crate::i18n::T::SearchPlaceholder)),
-                )
-                .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::SearchHint));
+                let cur = self.date_filter;
+                let label = crate::i18n::tr(self.lang, cur.i18n_key());
+                let resp = egui::ComboBox::from_id_salt("library-date-filter")
+                    .selected_text(RichText::new(label).color(theme::cur().label_secondary))
+                    .show_ui(ui, |ui| {
+                        for opt in crate::search::DateFilter::ALL {
+                            let opt_label = crate::i18n::tr(self.lang, opt.i18n_key());
+                            if ui.selectable_label(cur == opt, opt_label).clicked() {
+                                self.set_date_filter(opt);
+                                ui.close();
+                            }
+                        }
+                    });
+                resp.response.on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::FilterByDate));
             });
+        });
+        ui.add_space(4.0);
+        input_scoped(ui, |ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.query)
+                    .id(egui::Id::new("search-field"))
+                    .desired_width(f32::INFINITY)
+                    .margin(egui::Margin::symmetric(10, 12))
+                    .hint_text(crate::i18n::tr(self.lang, crate::i18n::T::SearchPlaceholder)),
+            )
+            .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::SearchHint));
         });
 
         let terms = crate::search::split_terms(&self.query);
@@ -3091,6 +3484,7 @@ impl WettekApp {
                 if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::ClearSearchFilters)).clicked() {
                     self.query.clear();
                     self.filters = crate::search::Filters::default();
+                    self.set_date_filter(crate::search::DateFilter::All);
                 }
             });
         }
@@ -3126,13 +3520,15 @@ impl WettekApp {
                     match *r {
                         ListRow::Single(idx) => {
                             if let Some(s) = visible.get(idx) {
-                                self.session_row(ui, s, now, None, &mut toggle_chain);
+                                let sel = Some(s.dir.as_path()) == self.selected_dir();
+                                self.session_row(ui, s, now, None, &mut toggle_chain, sel);
                             }
                         }
                         ListRow::Child(idx, part_no) => {
                             if let Some(s) = visible.get(idx) {
+                                let sel = Some(s.dir.as_path()) == self.selected_dir();
                                 ui.indent(("chain-child", idx), |ui| {
-                                    self.session_row(ui, s, now, Some(part_no), &mut toggle_chain);
+                                    self.session_row(ui, s, now, Some(part_no), &mut toggle_chain, sel);
                                 });
                             }
                         }
@@ -3158,9 +3554,17 @@ impl WettekApp {
                                         }
                                     }
                                 }
+                                let selected = chains
+                                    .iter()
+                                    .find(|c| c.root_name == root_name)
+                                    .is_some_and(|c| {
+                                        c.part_indices.iter().any(|&pi| {
+                                            visible.get(pi).is_some_and(|ps| Some(ps.dir.as_path()) == self.selected_dir())
+                                        })
+                                    });
                                 self.chain_parent_row(
                                     ui, s, part_count, now, &mut toggle_chain, root_name,
-                                    (total_s, total_bytes, tasks),
+                                    (total_s, total_bytes, tasks), selected,
                                 );
                             }
                         }
@@ -3183,6 +3587,7 @@ impl WettekApp {
         toggle_chain: &mut Option<String>,
         root_name: String,
         (total_s, total_bytes, tasks): (f64, u64, (usize, usize)),
+        selected: bool,
     ) {
         let title = latest
             .meta
@@ -3190,7 +3595,16 @@ impl WettekApp {
             .and_then(|m| m.title.clone())
             .unwrap_or_else(|| pretty_name(&latest.name));
         let card = egui::Frame::group(ui.style())
-            .fill(theme::cur().bg_card)
+            .fill(if selected {
+                crate::ui_theme::tint_over(theme::cur().accent, theme::cur().bg_card, 18)
+            } else {
+                theme::cur().bg_card
+            })
+            .stroke(if selected {
+                egui::Stroke::new(1.0, theme::cur().accent)
+            } else {
+                ui.style().visuals.widgets.noninteractive.bg_stroke
+            })
             .inner_margin(egui::Margin::symmetric(12, 10))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -3270,7 +3684,7 @@ impl WettekApp {
         ui.add_space(4.0);
     }
 
-    fn session_row(&mut self, ui: &mut egui::Ui, session: &Session, now: crate::humantime::Now, part_no: Option<usize>, toggle_chain: &mut Option<String>) {
+    fn session_row(&mut self, ui: &mut egui::Ui, session: &Session, now: crate::humantime::Now, part_no: Option<usize>, toggle_chain: &mut Option<String>, selected: bool) {
         let _ = toggle_chain;
         let (title, duration, complete) = match &session.meta {
             Some(m) => {
@@ -3288,7 +3702,16 @@ impl WettekApp {
             ),
         };
         let card = egui::Frame::group(ui.style())
-            .fill(theme::cur().bg_card)
+            .fill(if selected {
+                crate::ui_theme::tint_over(theme::cur().accent, theme::cur().bg_card, 18)
+            } else {
+                theme::cur().bg_card
+            })
+            .stroke(if selected {
+                egui::Stroke::new(1.0, theme::cur().accent)
+            } else {
+                ui.style().visuals.widgets.noninteractive.bg_stroke
+            })
             .inner_margin(egui::Margin::symmetric(12, 10))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -3298,7 +3721,8 @@ impl WettekApp {
                                 Some(n) => format!("Part {n} · {title}"),
                                 None => title.clone(),
                             };
-                            row_title(ui, &display_title, 24.0);
+                            let title_reserve = if session.tasks.1 > 0 { 64.0 } else { 24.0 };
+                            row_title(ui, &display_title, title_reserve);
                             if !complete {
                                 ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Incomplete)).small().color(theme::cur().amber));
                             }
@@ -3564,11 +3988,11 @@ fn refresh_icon_button(ui: &mut egui::Ui, tip: String) -> bool {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(h, h), egui::Sense::click());
     if ui.is_rect_visible(rect) {
         let c = rect.center();
-        let r = h * 0.26;
+        let r = h * 0.32;
         let col = theme::cur().label_secondary;
-        let stroke = egui::Stroke::new(h * 0.07, col);
-        let a_top_end: f32 = 4.1;
-        let a_bot_end: f32 = 7.2;
+        let stroke = egui::Stroke::new((h * 0.075).max(1.4), col);
+        let a_top_end: f32 = 4.4;
+        let a_bot_end: f32 = 7.5;
         let arc = |a0: f32, a1: f32| -> Vec<egui::Pos2> {
             (0..=14)
                 .map(|i| {
@@ -3584,9 +4008,9 @@ fn refresh_icon_button(ui: &mut egui::Ui, tip: String) -> bool {
             let p2 = tip_at + egui::vec2((back + 0.55).cos(), (back + 0.55).sin()) * wing;
             ui.painter().add(egui::Shape::line(vec![p1, tip_at, p2], stroke));
         };
-        ui.painter().add(egui::Shape::line(arc(2.5, a_top_end), stroke));
+        ui.painter().add(egui::Shape::line(arc(2.8, a_top_end), stroke));
         arrow(c + egui::vec2(a_top_end.cos(), a_top_end.sin()) * r, a_top_end + std::f32::consts::FRAC_PI_2);
-        ui.painter().add(egui::Shape::line(arc(5.6, a_bot_end), stroke));
+        ui.painter().add(egui::Shape::line(arc(5.9, a_bot_end), stroke));
         arrow(c + egui::vec2(a_bot_end.cos(), a_bot_end.sin()) * r, a_bot_end + std::f32::consts::FRAC_PI_2);
     }
     response.on_hover_text(tip).clicked()
@@ -3594,10 +4018,10 @@ fn refresh_icon_button(ui: &mut egui::Ui, tip: String) -> bool {
 
 fn collapse_header(ui: &mut egui::Ui, id: &str, label: &str, tip: &str, trailing: impl FnOnce(&mut egui::Ui)) -> bool {
     let eid = egui::Id::new(id);
-    let mut open = ui.ctx().data_mut(|d| d.get_persisted::<bool>(eid)).unwrap_or(true);
+    let mut open = ui.ctx().data_mut(|d| d.get_persisted::<bool>(eid)).unwrap_or(false);
     let inner = ui.horizontal(|ui| {
         ui.set_min_height(ui.spacing().interact_size.y);
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.spacing().interact_size.y, ui.spacing().interact_size.y), egui::Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(crate::ui_theme::COLLAPSE_TRIANGLE_W, ui.spacing().interact_size.y), egui::Sense::hover());
         let c = rect.center();
         let r = 4.5;
         let points = if open {
@@ -3740,7 +4164,9 @@ impl eframe::App for WettekApp {
         self.delete_dialog(ui);
 
         let view = std::mem::replace(&mut self.view, View::List);
-        if let View::Detail(mut data) = view {
+        if let View::Detail(mut data) = view
+            && two_pane_widths(ui.available_width()).is_none()
+        {
 
             let t = if crate::motion::animations_enabled() {
                 let a = ctx.animate_bool_with_time(egui::Id::new("detail-open"), true, 0.22);
@@ -3757,7 +4183,7 @@ impl eframe::App for WettekApp {
                         egui::UiBuilder::new().max_rect(rect).layout(*ui.layout()),
                         |ui| {
                             ui.multiply_opacity(t);
-                            self.detail_view(ui, &mut data)
+                            self.detail_view(ui, &mut data, true)
                         },
                     )
                     .inner
@@ -3776,326 +4202,58 @@ impl eframe::App for WettekApp {
         ctx.animate_bool_with_time(egui::Id::new("detail-open"), false, 0.0);
 
         egui::CentralPanel::default().show(ui, |ui| {
-
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Notes").text_style(egui::TextStyle::Heading).color(theme::cur().label).strong());
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-
-                    let menu_btn = ui.menu_button(RichText::new("•••"), |ui| {
-                        menu_spacing(ui);
-                        if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::MenuOpenFolder)).clicked() {
-                            open_path(&self.root);
-                            ui.close();
-                        }
-                        ui.separator();
-                        if ui.button(crate::i18n::tr(self.lang, crate::i18n::T::MenuSettings)).clicked() {
-                            self.show_settings = true;
-                            self.settings_just_opened = true;
-                            ui.close();
-                        }
-                        ui.separator();
-                        if ui
-                            .add_enabled(
-                                self.install_rx.is_none(),
-                                egui::Button::new(crate::i18n::tr(
-                                    self.lang,
-                                    crate::install::entry_key(self.install_status),
-                                )),
-                            )
-                            .clicked()
-                        {
-                            self.start_install_toggle();
-                            ui.close();
-                        }
-                    });
-                    menu_btn.response.on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::MenuHover));
-                });
-            });
+            self.app_header(ui);
             ui.add_space(8.0);
-
-            if self.show_settings {
-                let mut open = self.show_settings;
-                egui::Window::new(crate::i18n::tr(self.lang, crate::i18n::T::SettingsTitle))
-                    .order(egui::Order::Foreground)
-                    .open(&mut open)
-                    .collapsible(false)
-                    .resizable(false)
-                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                    .constrain_to(ui.ctx().content_rect())
-                    .frame(egui::Frame::window(ui.style()).inner_margin(egui::Margin { left: 28, right: 20, top: 14, bottom: 12 }))
-                    .show(ui.ctx(), |ui| {
-                        ui.set_width(547.2);
-                        let lang = self.lang;
-                        let mut scroll = egui::ScrollArea::vertical()
-                            .max_height((ui.ctx().content_rect().height() - 220.0).max(280.0))
-                            .auto_shrink([false, true])
-                            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded);
-                        if self.settings_just_opened {
-                            scroll = scroll.vertical_scroll_offset(0.0);
-                            self.settings_just_opened = false;
-                            ui.ctx().memory_mut(|m| m.stop_text_input());
-                        }
-                        scroll.show(ui, |ui| {
-                                ui.set_width(547.2);
-                                settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionApp));
-                                ui.indent("settings-sec-app", |ui| {
-                                        field_label(ui, crate::i18n::tr(lang, crate::i18n::T::ThemeLabel));
-                                        let cur_theme_name = self.settings.theme.clone();
-                                        let theme_label = match cur_theme_name.as_str() {
-                                            "dark" => crate::i18n::tr(lang, crate::i18n::T::ThemeDark),
-                                            "system" => crate::i18n::tr(lang, crate::i18n::T::ThemeSystem),
-                                            "win11" => crate::i18n::tr(lang, crate::i18n::T::ThemeWin11Light),
-                                            _ => crate::i18n::tr(lang, crate::i18n::T::ThemeDefault),
-                                        };
-                                        input_scoped(ui, |ui| {
-                                            egui::ComboBox::from_id_salt("settings-theme")
-                                            .selected_text(theme_label)
-                                            .show_ui(ui, |ui| {
-                                                for (code, key) in [
-                                                    ("system", crate::i18n::T::ThemeSystem),
-                                                    ("win11", crate::i18n::T::ThemeWin11Light),
-                                                    ("default", crate::i18n::T::ThemeDefault),
-                                                    ("dark", crate::i18n::T::ThemeDark),
-                                                ] {
-                                                    if ui
-                                                        .selectable_label(cur_theme_name == code, crate::i18n::tr(lang, key))
-                                                        .clicked()
-                                                    {
-                                                        self.settings.theme = code.to_string();
-                                                        let _ = self.settings.save();
-                                                        crate::native_ui::apply(
-                                                            ui.ctx(),
-                                                            crate::ui_theme::UiTheme::from_name(code),
-                                                        );
-                                                    }
-                                                }
-                                            });
-                                        });
-                                        field_label(ui, crate::i18n::tr(lang, crate::i18n::T::LanguageLabel));
-                                        let cur = self.settings.language.clone();
-                                        let current_label = match cur.as_str() {
-                                            "en" => "English",
-                                            "fr" => "Français",
-                                            _ => crate::i18n::tr(lang, crate::i18n::T::LangAuto),
-                                        };
-                                        input_scoped(ui, |ui| {
-                                            egui::ComboBox::from_id_salt("settings-language")
-                                            .selected_text(current_label)
-                                            .show_ui(ui, |ui| {
-                                                for (code, label) in [
-                                                    ("auto", crate::i18n::tr(lang, crate::i18n::T::LangAuto)),
-                                                    ("en", "English"),
-                                                    ("fr", "Français"),
-                                                ] {
-                                                    if ui.selectable_label(cur == code, label).clicked() {
-                                                        self.settings.language = code.to_string();
-                                                        let _ = self.settings.save();
-                                                        self.lang = crate::i18n::resolve(&self.settings.language);
-                                                    }
-                                                }
-                                            });
-                                        });
-                                        ui.add_space(6.0);
-                                        let mut autostart_val = self.settings.launch_at_startup;
-                                        let changed = check_scoped(ui, |ui| {
-                                            ui.checkbox(
-                                                &mut autostart_val,
-                                                crate::i18n::tr(lang, crate::i18n::T::LaunchAtStartupLabel),
-                                            )
-                                            .changed()
-                                        });
-                                        if changed {
-                                            self.apply_autostart(autostart_val);
-                                        }
-                                });
-settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionYou));
-                                ui.indent("settings-sec-you", |ui| {
-                                        field_label(ui, crate::i18n::tr(lang, crate::i18n::T::UserNameLabel));
-                                        input_scoped(ui, |ui| ui.add(
-                                            egui::TextEdit::singleline(&mut self.settings.user_name)
-                                                .desired_width(f32::INFINITY)
-                                                .margin(egui::Margin::symmetric(10, 12))
-                                                .hint_text(crate::i18n::tr(lang, crate::i18n::T::NamePlaceholder)),
-                                        ));
-                                        if !self.settings.user_name.trim().is_empty() {
-                                            ui.indent("pron-indent", |ui| {
-                                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::UserPronLabel));
-                                                input_scoped(ui, |ui| ui.add(
-                                                    egui::TextEdit::singleline(&mut self.settings.user_name_pronunciation)
-                                                        .desired_width(f32::INFINITY)
-                                                        .margin(egui::Margin::symmetric(10, 12))
-                                                        .hint_text(crate::i18n::tr(lang, crate::i18n::T::PronPlaceholder)),
-                                                ));
-                                            });
-                                        }
-                                });
-settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::RecordingSection));
-                                ui.indent("settings-sec-recording", |ui| {
-                                        check_scoped(ui, |ui| ui.checkbox(
-                                            &mut self.settings.auto_stop_silence,
-                                            crate::i18n::tr(lang, crate::i18n::T::AutoStopLabel),
-                                        ));
-                                        check_scoped(ui, |ui| ui.checkbox(
-                                            &mut self.settings.detect_meetings,
-                                            crate::i18n::tr(lang, crate::i18n::T::DetectMeetingsLabel),
-                                        ));
-                                        if self.settings.detect_meetings {
-                                            ui.indent("autorec-indent", |ui| {
-                                                check_scoped(ui, |ui| ui.checkbox(
-                                                    &mut self.settings.auto_record_meetings,
-                                                    crate::i18n::tr(lang, crate::i18n::T::AutoRecordMeetingsLabel),
-                                                ));
-                                            });
-                                        }
-                                        if self.settings.auto_stop_silence {
-                                            ui.indent("silence-indent", |ui| {
-                                                field_label(ui, crate::i18n::tr(lang, crate::i18n::T::AutoStopMinutes));
-                                                input_scoped(ui, |ui| ui.add(
-                                                    egui::DragValue::new(&mut self.settings.silence_minutes)
-                                                        .range(1..=30)
-                                                        .speed(0.2),
-                                                ));
-                                            });
-                                        }
-                                });
-settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionTranscription));
-                                ui.indent("settings-sec-transcription", |ui| {
-                                        field_label(ui, crate::i18n::tr(lang, crate::i18n::T::AsrEngineLabel));
-                                        let cur_engine = self.settings.asr_engine.clone();
-                                        let engine_label = if cur_engine == "whisper" {
-                                            crate::i18n::tr(lang, crate::i18n::T::AsrEngineWhisper)
-                                        } else {
-                                            crate::i18n::tr(lang, crate::i18n::T::AsrEngineNemotron)
-                                        };
-                                        input_scoped(ui, |ui| {
-                                            egui::ComboBox::from_id_salt("settings-asr-engine")
-                                                .width(ui.available_width())
-                                                .selected_text(engine_label)
-                                                .show_ui(ui, |ui| {
-                                                    for (code, key) in [
-                                                        ("nemotron", crate::i18n::T::AsrEngineNemotron),
-                                                        ("whisper", crate::i18n::T::AsrEngineWhisper),
-                                                    ] {
-                                                        if ui.selectable_label(cur_engine == code, crate::i18n::tr(lang, key)).clicked() {
-                                                            self.settings.asr_engine = code.to_string();
-                                                            if code == "nemotron" {
-                                                                self.prewarm_asr();
-                                                            }
-                                                        }
-                                                    }
-                                                });
-                                        });
-                                        field_label(ui, crate::i18n::tr(lang, crate::i18n::T::VocabLabel));
-                                        input_scoped(ui, |ui| ui.add(
-                                            egui::TextEdit::multiline(&mut self.settings.vocab_prompt)
-                                                .desired_rows(3)
-                                                .desired_width(f32::INFINITY)
-                                                .hint_text(crate::i18n::tr(lang, crate::i18n::T::VocabPlaceholder)),
-                                        ));
-                                });
-settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
-                                ui.indent("settings-sec-summaries", |ui| {
-                                        field_label(ui, crate::i18n::tr(lang, crate::i18n::T::ApiFormatLabel));
-                                        let cur_fmt = self.settings.llm_api_format.clone();
-                                        input_scoped(ui, |ui| {
-                                            egui::ComboBox::from_id_salt("settings-api-format")
-                                            .selected_text(if cur_fmt == "anthropic" {
-                                                "Anthropic (Messages API)"
-                                            } else {
-                                                "OpenAI-compatible"
-                                            })
-                                            .show_ui(ui, |ui| {
-                                                for (code, label) in [
-                                                    ("openai", "OpenAI-compatible"),
-                                                    ("anthropic", "Anthropic (Messages API)"),
-                                                ] {
-                                                    if ui.selectable_label(cur_fmt == code, label).clicked() {
-                                                        self.settings.llm_api_format = code.to_string();
-                                                    }
-                                                }
-                                            });
-                                        });
-                                        field_label(ui, crate::i18n::tr(lang, crate::i18n::T::BaseUrl));
-                                        input_scoped(ui, |ui| ui.add(
-                                            egui::TextEdit::singleline(&mut self.settings.llm_base_url)
-                                                .desired_width(f32::INFINITY)
-                                                .margin(egui::Margin::symmetric(10, 12))
-                                                .hint_text(if self.settings.llm_api_format == "anthropic" {
-                                                    "https://api.anthropic.com"
-                                                } else {
-                                                    "https://api.kimi.com/coding/v1"
-                                                }),
-                                        ));
-                                        if self.settings.llm_api_format == "anthropic" {
-                                            ui.label(RichText::new(crate::i18n::tr(lang, crate::i18n::T::AnthropicUrlHint)).small().color(theme::cur().label_secondary));
-                                        }
-                                        field_label(ui, crate::i18n::tr(lang, crate::i18n::T::Model));
-                                        input_scoped(ui, |ui| ui.add(
-                                            egui::TextEdit::singleline(&mut self.settings.llm_model)
-                                                .desired_width(f32::INFINITY)
-                                                .margin(egui::Margin::symmetric(10, 12))
-                                                .hint_text("kimi-for-coding"),
-                                        ));
-                                        field_label(ui, crate::i18n::tr(lang, crate::i18n::T::ApiKey));
-                                        input_scoped(ui, |ui| ui.add(
-                                            egui::TextEdit::singleline(&mut self.settings.llm_api_key)
-                                                .password(true)
-                                                .desired_width(f32::INFINITY)
-                                                .margin(egui::Margin::symmetric(10, 12))
-                                                .hint_text("sk-…"),
-                                        ));
-                                        field_label(ui, crate::i18n::tr(lang, crate::i18n::T::MaxChars));
-                                        input_scoped(ui, |ui| ui.add(egui::DragValue::new(&mut self.settings.max_transcript_chars).range(10_000..=1_000_000)));
-                                        field_label(ui, crate::i18n::tr(lang, crate::i18n::T::SummaryLangLabel));
-                                        input_scoped(ui, |ui| ui.add(
-                                            egui::TextEdit::singleline(&mut self.settings.summary_language)
-                                                .desired_width(f32::INFINITY)
-                                                .margin(egui::Margin::symmetric(10, 12))
-                                                .hint_text(crate::i18n::tr(lang, crate::i18n::T::SummaryLangPlaceholder)),
-                                        ));
-                                        field_label(ui, crate::i18n::tr(lang, crate::i18n::T::SummaryExtraLabel));
-                                        input_scoped(ui, |ui| ui.add(
-                                            egui::TextEdit::multiline(&mut self.settings.summary_extra)
-                                                .desired_rows(3)
-                                                .desired_width(f32::INFINITY)
-                                                .hint_text(crate::i18n::tr(lang, crate::i18n::T::SummaryExtraPlaceholder)),
-                                        ));
-                                        check_scoped(ui, |ui| ui.checkbox(
-                                            &mut self.settings.auto_notes,
-                                            crate::i18n::tr(lang, crate::i18n::T::SettingsAutoSummarize),
-                                        ));
-                                });
-                            });
-                        ui.separator();
-                        if ui
-                            .add(egui::Button::new(crate::i18n::tr(lang, crate::i18n::T::Save))
-                                .min_size(Vec2::new(ui.available_width(), ui.spacing().interact_size.y)))
-                            .clicked()
-                        {
-                            match self.settings.save() {
-                                Ok(()) => {
-                                    self.banner = Some((
-                                        crate::i18n::tr(self.lang, crate::i18n::T::SettingsSaved).into(),
-                                        true,
-                                    ));
-                                    self.show_settings = false;
+            if let Some((left_w, _)) = two_pane_widths(ui.available_width()) {
+                let top = ui.cursor().min.y;
+                let bottom = ui.ctx().content_rect().bottom();
+                let full_h = (bottom - top).max(0.0);
+                ui.horizontal_top(|ui| {
+                    ui.allocate_ui_with_layout(egui::vec2(left_w, full_h), eframe::egui::Layout::top_down(eframe::egui::Align::Min), |ui| {
+                        ui.set_width(left_w);
+                        self.record_card(ui);
+                        ui.add_space(12.0);
+                        self.tasks_card(ui);
+                        self.session_list(ui);
+                    });
+                    let gap = 12.0;
+                    let sep_x = ui.cursor().min.x + gap * 0.5;
+                    ui.painter().vline(
+                        sep_x,
+                        egui::Rangef::new(top, bottom),
+                        egui::Stroke::new(1.0, theme::cur().separator),
+                    );
+                    ui.add_space(gap);
+                    let right_w = ui.available_width().max(0.0);
+                    ui.allocate_ui_with_layout(egui::vec2(right_w, full_h), eframe::egui::Layout::top_down(eframe::egui::Align::Min), |ui| {
+                        ui.set_width(right_w);
+                        match std::mem::replace(&mut self.view, View::List) {
+                            View::Detail(mut data) => {
+                                let t = if crate::motion::animations_enabled() {
+                                    let a = ui.ctx().animate_bool_with_time(egui::Id::new("detail-pane-fade"), true, 0.18);
+                                    crate::motion::ease_out_cubic(a)
+                                } else {
+                                    1.0
+                                };
+                                ui.multiply_opacity(t);
+                                let back = self.detail_view(ui, &mut data, false);
+                                if !back {
+                                    self.view = View::Detail(data);
                                 }
-                                Err(e) => {
-                                    self.banner = Some((
-                                        format!("{}: {e}", crate::i18n::tr(self.lang, crate::i18n::T::SettingsSaveFailed)),
-                                        false,
-                                    ))
-                                }
+                            }
+                            View::List => {
+                                ui.ctx().animate_bool_with_time(egui::Id::new("detail-pane-fade"), false, 0.0);
+                                self.detail_placeholder(ui);
                             }
                         }
                     });
-                self.show_settings = open;
+                });
+            } else {
+                self.record_card(ui);
+                ui.add_space(12.0);
+                self.tasks_card(ui);
+                self.session_list(ui);
             }
-
-            self.record_card(ui);
-            ui.add_space(12.0);
-            self.tasks_card(ui);
-            self.session_list(ui);
         });
 
         match self.recorder.state() {
@@ -4133,6 +4291,15 @@ fn middle_truncate(s: &str, max_chars: usize) -> String {
     let prefix: String = chars[..head].iter().collect();
     let suffix: String = chars[chars.len() - tail..].iter().collect();
     format!("{prefix}…{suffix}")
+}
+
+fn two_pane_widths(total_w: f32) -> Option<(f32, f32)> {
+    if total_w < crate::ui_theme::WIDE_BREAKPOINT {
+        return None;
+    }
+    let left = (total_w * 0.382).clamp(crate::ui_theme::PANE_LEFT_MIN, crate::ui_theme::PANE_LEFT_MAX);
+    let right = (total_w - left - 12.0).max(0.0);
+    Some((left, right))
 }
 
 fn capped_width(available: f32, max_w: f32) -> f32 {
@@ -4368,6 +4535,17 @@ mod tests {
         );
         assert!(out.contains('…'));
         assert_eq!(super::middle_truncate("short", 24), "short");
+    }
+
+    #[test]
+    fn two_pane_widths_follows_phi_clamp_and_breakpoint() {
+        assert_eq!(super::two_pane_widths(633.6), None);
+        assert_eq!(super::two_pane_widths(1023.9), None);
+        let (l, r) = super::two_pane_widths(1920.0).expect("wide");
+        assert_eq!(l, 440.0);
+        assert!(r > l * 2.5);
+        let (l2, _) = super::two_pane_widths(1024.0).expect("wide");
+        assert!((l2 - 1024.0 * 0.382).abs() < 0.01);
     }
 
     #[test]

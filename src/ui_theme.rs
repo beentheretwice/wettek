@@ -4,6 +4,11 @@ pub const RECORD_PANEL_MAX_WIDTH: f32 = 640.0;
 pub const START_BUTTON_MAX_WIDTH: f32 = 280.0;
 pub const DIALOG_MAX_WIDTH: f32 = 420.0;
 pub const DIALOG_BUTTON_MAX_WIDTH: f32 = 280.0;
+pub const WIDE_BREAKPOINT: f32 = 1024.0;
+pub const PANE_LEFT_MIN: f32 = 360.0;
+pub const PANE_LEFT_MAX: f32 = 440.0;
+pub const PLACEHOLDER_TEXT_WIDTH: f32 = 360.0;
+pub const COLLAPSE_TRIANGLE_W: f32 = 18.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UiTheme {

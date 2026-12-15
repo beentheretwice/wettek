@@ -38,6 +38,135 @@ pub fn matches_filters(
     true
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DateFilter {
+    #[default]
+    All,
+    Week1,
+    Weeks2,
+    Month1,
+    Months3,
+    Months6,
+}
+
+impl DateFilter {
+    pub const ALL: [DateFilter; 6] = [
+        DateFilter::All,
+        DateFilter::Week1,
+        DateFilter::Weeks2,
+        DateFilter::Month1,
+        DateFilter::Months3,
+        DateFilter::Months6,
+    ];
+
+    pub fn from_code(code: &str) -> Self {
+        match code {
+            "1w" => DateFilter::Week1,
+            "2w" => DateFilter::Weeks2,
+            "1m" => DateFilter::Month1,
+            "3m" => DateFilter::Months3,
+            "6m" => DateFilter::Months6,
+            _ => DateFilter::All,
+        }
+    }
+
+    pub fn code(self) -> &'static str {
+        match self {
+            DateFilter::All => "all",
+            DateFilter::Week1 => "1w",
+            DateFilter::Weeks2 => "2w",
+            DateFilter::Month1 => "1m",
+            DateFilter::Months3 => "3m",
+            DateFilter::Months6 => "6m",
+        }
+    }
+
+    pub fn i18n_key(self) -> crate::i18n::T {
+        match self {
+            DateFilter::All => crate::i18n::T::FilterDateAll,
+            DateFilter::Week1 => crate::i18n::T::FilterDate1w,
+            DateFilter::Weeks2 => crate::i18n::T::FilterDate2w,
+            DateFilter::Month1 => crate::i18n::T::FilterDate1m,
+            DateFilter::Months3 => crate::i18n::T::FilterDate3m,
+            DateFilter::Months6 => crate::i18n::T::FilterDate6m,
+        }
+    }
+
+    fn cutoff(self, now: chrono::DateTime<chrono::Local>) -> Option<chrono::DateTime<chrono::Local>> {
+        match self {
+            DateFilter::All => None,
+            DateFilter::Week1 => Some(now - chrono::Duration::days(7)),
+            DateFilter::Weeks2 => Some(now - chrono::Duration::days(14)),
+            DateFilter::Month1 => now.checked_sub_months(chrono::Months::new(1)),
+            DateFilter::Months3 => now.checked_sub_months(chrono::Months::new(3)),
+            DateFilter::Months6 => now.checked_sub_months(chrono::Months::new(6)),
+        }
+    }
+
+    pub fn contains(
+        self,
+        started_at: &str,
+        folder_name: &str,
+        now: chrono::DateTime<chrono::Local>,
+    ) -> bool {
+        let Some(cutoff) = self.cutoff(now) else { return true };
+        if let Ok(ts) = chrono::DateTime::parse_from_rfc3339(started_at) {
+            return ts.with_timezone(&chrono::Local) >= cutoff;
+        }
+        if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(folder_name, "%Y-%m-%d_%H-%M-%S")
+            && let Some(local) = naive.and_local_timezone(chrono::Local).single()
+        {
+            return local >= cutoff;
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod date_filter_tests {
+    use super::DateFilter;
+    use chrono::{Local, TimeZone};
+
+    fn now() -> chrono::DateTime<Local> {
+        Local.with_ymd_and_hms(2026, 12, 15, 14, 0, 0).single().expect("valid date")
+    }
+
+    fn rfc(y: i32, m: u32, d: u32, h: u32, min: u32) -> String {
+        Local.with_ymd_and_hms(y, m, d, h, min, 0).single().expect("valid date").to_rfc3339()
+    }
+
+    #[test]
+    fn all_passes_everything_including_unparseable() {
+        assert!(DateFilter::All.contains("", "not-a-date", now()));
+        assert!(DateFilter::All.contains("2020-01-01T00:00:00+01:00", "2020-01-01_00-00-00", now()));
+    }
+
+    #[test]
+    fn week_and_two_weeks_boundaries() {
+        assert!(DateFilter::Week1.contains(&rfc(2026, 12, 8, 14, 0), "", now()));
+        assert!(!DateFilter::Week1.contains(&rfc(2026, 12, 8, 13, 59), "", now()));
+        assert!(DateFilter::Weeks2.contains(&rfc(2026, 12, 1, 14, 0), "", now()));
+        assert!(!DateFilter::Weeks2.contains(&rfc(2026, 11, 30, 14, 0), "", now()));
+    }
+
+    #[test]
+    fn calendar_months_clamp_month_end() {
+        let mar31 = Local.with_ymd_and_hms(2026, 3, 31, 12, 0, 0).single().expect("valid");
+        assert!(DateFilter::Month1.contains(&rfc(2026, 2, 28, 12, 0), "", mar31));
+        assert!(!DateFilter::Month1.contains(&rfc(2026, 2, 27, 12, 0), "", mar31));
+        assert!(DateFilter::Months3.contains(&rfc(2026, 9, 15, 14, 0), "", now()));
+        assert!(!DateFilter::Months3.contains(&rfc(2026, 9, 14, 14, 0), "", now()));
+        assert!(DateFilter::Months6.contains(&rfc(2026, 6, 15, 14, 0), "", now()));
+        assert!(!DateFilter::Months6.contains(&rfc(2026, 6, 15, 13, 59), "", now()));
+    }
+
+    #[test]
+    fn falls_back_to_folder_timestamp() {
+        assert!(DateFilter::Week1.contains("", "2026-12-14_09-30-00", now()));
+        assert!(!DateFilter::Week1.contains("", "2026-11-20_09-30-00", now()));
+    }
+}
+
 /// Split a query into AND-terms ("roaming + eSIM" -> ["roaming", "esim"]).
 pub fn split_terms(query: &str) -> Vec<String> {
     query
