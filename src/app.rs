@@ -651,32 +651,35 @@ impl WettekApp {
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .constrain_to(ui.ctx().content_rect())
             .show(ui.ctx(), |ui| {
-                ui.set_width(408.0);
-                ui.label(RichText::new(truncate(&pretty_name(
+                ui.set_width(capped_width(ui.available_width(), crate::ui_theme::DIALOG_MAX_WIDTH));
+                ui.label(RichText::new(middle_truncate(&pretty_name(
                     &dir.file_name().unwrap_or_default().to_string_lossy(),
-                ), 40)).color(theme::cur().label_secondary));
+                ), 48)).color(theme::cur().label_secondary));
                 check_scoped(ui, |ui| {
                     ui.radio_value(&mut self.delete_choice, DeleteChoice::Summary, crate::i18n::tr(lang, T::DeleteChoiceSummary));
                     ui.radio_value(&mut self.delete_choice, DeleteChoice::SummaryTranscript, crate::i18n::tr(lang, T::DeleteChoiceSummaryTranscript));
                     ui.radio_value(&mut self.delete_choice, DeleteChoice::All, crate::i18n::tr(lang, T::DeleteChoiceAll));
                 });
-                ui.horizontal(|ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new(crate::i18n::tr(lang, T::Delete)).color(theme::cur().text_danger),
-                            )
-                            .fill(theme::cur().bg_danger)
-                            .min_size(egui::Vec2::new(0.0, ui.spacing().interact_size.y)),
-                        )
-                        .clicked()
+                ui.horizontal_wrapped(|ui| {
+                    if capped_button(
+                        ui,
+                        true,
+                        egui::Button::new(RichText::new(crate::i18n::tr(lang, T::Delete)).color(theme::cur().text_danger))
+                            .fill(theme::cur().bg_danger),
+                        crate::ui_theme::DIALOG_BUTTON_MAX_WIDTH,
+                    )
+                    .on_hover_text(crate::i18n::tr(lang, T::Delete))
+                    .clicked()
                     {
                         confirm = true;
                     }
-                    if ui
-                        .add(egui::Button::new(crate::i18n::tr(lang, T::Cancel)).min_size(egui::Vec2::new(0.0, ui.spacing().interact_size.y)))
-                        .clicked()
+                    if capped_button(
+                        ui,
+                        true,
+                        egui::Button::new(crate::i18n::tr(lang, T::Cancel)), crate::ui_theme::DIALOG_BUTTON_MAX_WIDTH)
+                    .clicked()
                     {
                         cancel = true;
                     }
@@ -723,9 +726,10 @@ impl WettekApp {
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .constrain_to(ui.ctx().content_rect())
             .show(ui.ctx(), |ui| {
                 let Some(setup) = self.setup.as_mut() else { return };
-                ui.set_width(432.0);
+                ui.set_width(capped_width(ui.available_width(), crate::ui_theme::DIALOG_MAX_WIDTH));
                 ui.label(crate::i18n::tr(lang, T::SetupIntro));
                 for m in &setup.missing {
                     let key = match m {
@@ -773,27 +777,33 @@ impl WettekApp {
                         .color(theme::cur().text_danger),
                     );
                 }
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     let label = if setup.failed.is_some() {
                         crate::i18n::tr(lang, T::SetupRetry)
                     } else {
                         crate::i18n::tr(lang, T::SetupInstall)
                     };
-                    if ui
-                        .add_enabled(!setup.running && !python_blocked, egui::Button::new(label))
-                        .clicked()
+                    if capped_button(
+                        ui,
+                        !setup.running && !python_blocked,
+                        egui::Button::new(label), crate::ui_theme::DIALOG_BUTTON_MAX_WIDTH)
+                    .clicked()
                     {
                         install = true;
                     }
-                    if ui
-                        .add_enabled(!setup.running, egui::Button::new(crate::i18n::tr(lang, T::SetupRecheck)))
-                        .clicked()
+                    if capped_button(
+                        ui,
+                        !setup.running,
+                        egui::Button::new(crate::i18n::tr(lang, T::SetupRecheck)), crate::ui_theme::DIALOG_BUTTON_MAX_WIDTH)
+                    .clicked()
                     {
                         recheck = true;
                     }
-                    if ui
-                        .add_enabled(!setup.running, egui::Button::new(crate::i18n::tr(lang, T::SetupClose)))
-                        .clicked()
+                    if capped_button(
+                        ui,
+                        !setup.running,
+                        egui::Button::new(crate::i18n::tr(lang, T::SetupClose)), crate::ui_theme::DIALOG_BUTTON_MAX_WIDTH)
+                    .clicked()
                     {
                         close = true;
                     }
@@ -1229,6 +1239,14 @@ impl WettekApp {
 
     fn record_card(&mut self, ui: &mut egui::Ui) {
         let state = self.recorder.state();
+        let panel_w = capped_width(ui.available_width(), crate::ui_theme::RECORD_PANEL_MAX_WIDTH);
+        let origin = ui.cursor().min;
+        ui.scope_builder(
+            egui::UiBuilder::new().max_rect(egui::Rect::from_min_max(
+                origin,
+                egui::pos2(origin.x + panel_w, ui.ctx().content_rect().bottom()),
+            )),
+            |ui| {
         egui::Frame::group(ui.style())
             .fill(theme::cur().bg_card)
             .inner_margin(egui::Margin::symmetric(12, 10))
@@ -1300,6 +1318,8 @@ impl WettekApp {
                     }
                 }
             });
+            },
+        );
     }
 
     fn idle_controls(&mut self, ui: &mut egui::Ui) {
@@ -1321,17 +1341,15 @@ impl WettekApp {
                 device_picker(ui, crate::i18n::tr(self.lang, crate::i18n::T::Microphone), &self.mics, &mut self.sel_mic, self.lang);
                 device_picker(ui, crate::i18n::tr(self.lang, crate::i18n::T::SystemAudio), &self.systems, &mut self.sel_sys, self.lang);
             });
-            let btn = egui::Button::new(
-                RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::StartRecording))
+            let start_label = crate::i18n::tr(self.lang, crate::i18n::T::StartRecording);
+            if capped_button(
+                ui,
+                !no_devices,
+                egui::Button::new(RichText::new(start_label)
                     .text_style(egui::TextStyle::Heading)
-                    .color(theme::cur().red),
-            )
-            .corner_radius(8.0)
-            .min_size(Vec2::new(ui.available_width(), ui.spacing().interact_size.y));
-            if ui
-                .add_enabled(!no_devices, btn)
-                .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipStart))
-                .clicked()
+                    .color(theme::cur().red)), crate::ui_theme::START_BUTTON_MAX_WIDTH)
+            .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipStart))
+            .clicked()
             {
                 self.start_recording();
             }
@@ -1532,13 +1550,16 @@ impl WettekApp {
                                                 .color(egui::Color32::WHITE)
                                                 .strong(),
                                         )
-                                        .fill(theme::cur().accent);
-                                        if ui.add(primary).clicked() {
+                                        .fill(theme::cur().accent)
+                                        .wrap_mode(egui::TextWrapMode::Truncate);
+                                        if capped_button(ui, true, primary, crate::ui_theme::DIALOG_BUTTON_MAX_WIDTH).clicked() {
                                             self.auto_stop.keep_recording(&mut self.silence, now);
                                             self.silence_warning = None;
                                         }
-                                        if ui
-                                            .add(egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::StopNow)))
+                                        if capped_button(
+                                            ui,
+                                            true,
+                                            egui::Button::new(crate::i18n::tr(self.lang, crate::i18n::T::StopNow)), crate::ui_theme::DIALOG_BUTTON_MAX_WIDTH)
                                             .clicked()
                                         {
                                             self.silence_warning = None;
@@ -1658,25 +1679,33 @@ impl WettekApp {
             } else {
                 crate::i18n::tr(self.lang, crate::i18n::T::Pause)
             };
-            let pause_btn = egui::Button::new(
-                RichText::new(format!(
-                    "{pause_label} ({})",
-                    crate::i18n::tr(self.lang, crate::i18n::T::SpaceKey)
-                ))
-                ,
+            let gap = ui.spacing().item_spacing.x;
+            let half = capped_width((ui.available_width() - gap) / 2.0, crate::ui_theme::START_BUTTON_MAX_WIDTH);
+            if capped_button(
+                ui,
+                true,
+                egui::Button::new(format!("{pause_label} ({})", crate::i18n::tr(self.lang, crate::i18n::T::SpaceKey))),
+                half,
             )
-                .min_size(Vec2::new(ui.available_width() / 2.0 - ui.spacing().item_spacing.x, ui.spacing().interact_size.y));
-            if ui.add(pause_btn).on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipPauseRec)).clicked() {
+            .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipPauseRec))
+            .clicked()
+            {
                 self.recorder.set_paused(!paused);
             }
-            let stop_btn = egui::Button::new(
-                RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Stop))
-                    .text_style(egui::TextStyle::Heading)
-                    .color(theme::cur().red),
+            let remaining = (ui.available_width() - gap).max(1.0);
+            if capped_button(
+                ui,
+                true,
+                egui::Button::new(
+                    RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Stop))
+                        .text_style(egui::TextStyle::Heading)
+                        .color(theme::cur().red),
+                ),
+                remaining.min(crate::ui_theme::START_BUTTON_MAX_WIDTH),
             )
-                .corner_radius(8.0)
-                .min_size(Vec2::new(ui.available_width(), ui.spacing().interact_size.y));
-            if ui.add(stop_btn).on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipStop)).clicked() {
+            .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::TipStop))
+            .clicked()
+            {
                 self.recorder.stop();
             }
         });
@@ -1828,7 +1857,7 @@ impl WettekApp {
         ui.add_space(4.0);
         let title_display =
             crate::humantime::relative_title(self.lang, &data.title, crate::humantime::now_local());
-        ui.label(RichText::new(truncate(&title_display, 32)).text_style(egui::TextStyle::Heading).color(theme::cur().label).strong());
+        row_title(ui, &title_display, 120.0);
         if !data.subtitle.is_empty() {
             ui.label(RichText::new(&data.subtitle).color(theme::cur().label_secondary));
         }
@@ -1996,14 +2025,14 @@ impl WettekApp {
                     .collapsible(false)
                     .resizable(false)
                     .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    .constrain_to(ui.ctx().content_rect())
                     .show(ui.ctx(), |ui| {
-                        ui.set_width(320.0);
+                        ui.set_width(capped_width(ui.available_width(), crate::ui_theme::DIALOG_MAX_WIDTH));
                         if data.summary.is_some() {
-                            if ui
-                                .add(
-                                    egui::Button::new(crate::i18n::tr(lang, T::CopySummary))
-                                        .min_size(egui::Vec2::new(ui.available_width(), ui.spacing().interact_size.y)),
-                                )
+                            if capped_button(
+                                ui,
+                                true,
+                                egui::Button::new(crate::i18n::tr(lang, T::CopySummary)), crate::ui_theme::DIALOG_BUTTON_MAX_WIDTH)
                                 .clicked()
                             {
                                 if let Some(sum) = &data.summary {
@@ -2014,11 +2043,10 @@ impl WettekApp {
                             }
                         }
                         if !data.utterances.is_empty() {
-                            if ui
-                                .add(
-                                    egui::Button::new(crate::i18n::tr(lang, T::CopyTranscriptPlain))
-                                        .min_size(egui::Vec2::new(ui.available_width(), ui.spacing().interact_size.y)),
-                                )
+                            if capped_button(
+                                ui,
+                                true,
+                                egui::Button::new(crate::i18n::tr(lang, T::CopyTranscriptPlain)), crate::ui_theme::DIALOG_BUTTON_MAX_WIDTH)
                                 .clicked()
                             {
                                 let plain = data
@@ -2070,12 +2098,11 @@ impl WettekApp {
                             }
                         }
                         ui.separator();
-                        if ui
-                            .add(
-                                egui::Button::new(crate::i18n::tr(lang, T::Cancel))
-                                    .min_size(egui::Vec2::new(ui.available_width(), ui.spacing().interact_size.y)),
-                            )
-                            .clicked()
+                        if capped_button(
+                            ui,
+                            true,
+                            egui::Button::new(crate::i18n::tr(lang, T::Cancel)), crate::ui_theme::DIALOG_BUTTON_MAX_WIDTH)
+                        .clicked()
                         {
                             close = true;
                         }
@@ -2093,8 +2120,9 @@ impl WettekApp {
                     .collapsible(false)
                     .resizable(false)
                     .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    .constrain_to(ui.ctx().content_rect())
                     .show(ui.ctx(), |ui| {
-                        ui.set_width(420.0);
+                        ui.set_width(capped_width(ui.available_width(), crate::ui_theme::DIALOG_MAX_WIDTH));
                         egui::ScrollArea::vertical()
                             .max_height((ui.ctx().content_rect().height() * 0.5).max(160.0))
                             .auto_shrink([false, true])
@@ -3169,12 +3197,7 @@ impl WettekApp {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(truncate(&title, 28))
-                                    .text_style(egui::TextStyle::Heading)
-                                    .color(theme::cur().label)
-                                    .strong(),
-                            );
+                            row_title(ui, &title, 110.0);
                             let expanded = self.expanded_chains.contains(&root_name);
                             let pill = crate::i18n::tr(self.lang, crate::i18n::T::PartsBadge)
                                 .replace("{n}", &part_count.to_string());
@@ -3275,12 +3298,7 @@ impl WettekApp {
                                 Some(n) => format!("Part {n} · {title}"),
                                 None => title.clone(),
                             };
-                            ui.label(
-                                RichText::new(truncate(&display_title, 30))
-                                    .text_style(egui::TextStyle::Heading)
-                                    .color(theme::cur().label)
-                                    .strong(),
-                            );
+                            row_title(ui, &display_title, 24.0);
                             if !complete {
                                 ui.label(RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Incomplete)).small().color(theme::cur().amber));
                             }
@@ -4101,12 +4119,73 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
     }
 }
 
-fn truncate(s: &str, max_chars: usize) -> String {
-    if s.chars().count() <= max_chars {
-        s.to_string()
-    } else {
-        format!("{}…", s.chars().take(max_chars.saturating_sub(1)).collect::<String>())
+fn middle_truncate(s: &str, max_chars: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= max_chars {
+        return s.to_string();
     }
+    if max_chars < 5 {
+        return chars.into_iter().take(max_chars).collect();
+    }
+    let keep = max_chars - 1;
+    let head = ((keep as f32) * 0.618).round() as usize;
+    let tail = keep.saturating_sub(head);
+    let prefix: String = chars[..head].iter().collect();
+    let suffix: String = chars[chars.len() - tail..].iter().collect();
+    format!("{prefix}…{suffix}")
+}
+
+fn capped_width(available: f32, max_w: f32) -> f32 {
+    available.min(max_w).max(0.0)
+}
+
+fn text_width_px(ui: &egui::Ui, text: &str, font_id: &egui::FontId) -> f32 {
+    ui.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), font_id.clone(), egui::Color32::BLACK).size().x)
+}
+
+fn middle_elide_px(ui: &egui::Ui, text: &str, font_id: &egui::FontId, max_px: f32) -> String {
+    if max_px <= 0.0 || text_width_px(ui, text, font_id) <= max_px {
+        return text.to_owned();
+    }
+    let n = text.chars().count();
+    let (mut lo, mut hi) = (1usize, n);
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2;
+        if text_width_px(ui, &middle_truncate(text, mid), font_id) <= max_px {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    middle_truncate(text, lo)
+}
+
+fn row_title(ui: &mut egui::Ui, text: &str, reserve_px: f32) {
+    let font_id = egui::TextStyle::Heading.resolve(ui.style());
+    let max_px = (ui.available_width() - reserve_px).max(80.0);
+    let shown = middle_elide_px(ui, text, &font_id, max_px);
+    ui.label(RichText::new(shown).text_style(egui::TextStyle::Heading).color(theme::cur().label).strong())
+        .on_hover_text(text);
+}
+
+fn capped_button(
+    ui: &mut egui::Ui,
+    enabled: bool,
+    button: egui::Button<'_>,
+    max_w: f32,
+) -> egui::Response {
+    let h = ui.spacing().interact_size.y;
+    let w = capped_width(ui.available_width(), max_w).max(1.0);
+    ui.allocate_ui_with_layout(egui::vec2(w, h), Layout::left_to_right(Align::Center), |ui| {
+        ui.set_max_width(w);
+        ui.add_enabled(
+            enabled,
+            button
+                .wrap_mode(egui::TextWrapMode::Truncate)
+                .min_size(egui::vec2(w, h)),
+        )
+    })
+    .inner
 }
 
 fn device_picker(
@@ -4128,17 +4207,21 @@ fn device_picker(
                 .unwrap_or_else(|| crate::i18n::tr(lang, crate::i18n::T::SystemDefault).into())
         });
     ui.label(RichText::new(label).color(theme::cur().label_secondary));
-    let w = (ui.available_width() - 4.0).max(120.0);
+    let w = capped_width((ui.available_width() - 4.0).max(120.0), crate::ui_theme::RECORD_PANEL_MAX_WIDTH);
+    let font_id = egui::TextStyle::Body.resolve(ui.style());
+    let shown = middle_elide_px(ui, &current, &font_id, (w - 40.0).max(80.0));
     input_scoped(ui, |ui| {
         ComboBox::from_id_salt(label)
-            .selected_text(truncate(&current, 38))
+            .selected_text(shown)
             .width(w)
             .show_ui(ui, |ui| {
                 ui.selectable_value(selected, None, "System default");
                 for d in devices {
-                    ui.selectable_value(selected, Some(d.id.clone()), truncate(&d.name, 48));
+                    ui.selectable_value(selected, Some(d.id.clone()), middle_truncate(&d.name, 72));
                 }
-            });
+            })
+            .response
+            .on_hover_text(&current);
     });
     ui.end_row();
 }
@@ -4273,6 +4356,27 @@ fn open_path(path: &std::path::Path) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn middle_truncate_keeps_head_and_tail() {
+        let s = "Headset Earphone (Cisco USB-C HD Adapter) (par défaut)";
+        let out = super::middle_truncate(s, 24);
+        assert_eq!(out.chars().count(), 24);
+        assert_eq!(out, "Headset Earpho…r défaut)");
+        assert_eq!(
+            super::middle_truncate(s, 40),
+            "Headset Earphone (Cisco …r) (par défaut)"
+        );
+        assert!(out.contains('…'));
+        assert_eq!(super::middle_truncate("short", 24), "short");
+    }
+
+    #[test]
+    fn capped_width_limits_wide_panes_and_never_overflows() {
+        assert_eq!(super::capped_width(1800.0, 640.0), 640.0);
+        assert_eq!(super::capped_width(420.0, 640.0), 420.0);
+        assert_eq!(super::capped_width(120.0, 280.0), 120.0);
+    }
+
     #[test]
     fn pretty_name_formats_timestamp() {
         assert_eq!(super::pretty_name("2026-12-04_14-32-10"), "2026-12-04 14:32:10");

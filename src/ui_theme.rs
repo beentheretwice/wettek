@@ -1,5 +1,10 @@
 use eframe::egui::Color32;
 
+pub const RECORD_PANEL_MAX_WIDTH: f32 = 640.0;
+pub const START_BUTTON_MAX_WIDTH: f32 = 280.0;
+pub const DIALOG_MAX_WIDTH: f32 = 420.0;
+pub const DIALOG_BUTTON_MAX_WIDTH: f32 = 280.0;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UiTheme {
     System,
