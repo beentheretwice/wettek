@@ -44,6 +44,7 @@ pub struct SessionContext {
     pub title: Option<String>,
     pub meeting_app: Option<String>,
     pub continues_from: Option<String>,
+    pub meeting_title: Option<String>,
 }
 
 pub struct Recorder {
@@ -310,6 +311,11 @@ impl Recorder {
                 title: self.meeting.as_ref().and_then(|c| c.title.clone()).filter(|t| !t.trim().is_empty()),
                 meeting_app: self.meeting.as_ref().and_then(|c| c.meeting_app.clone()),
                 continues_from: self.meeting.as_ref().and_then(|c| c.continues_from.clone()),
+                meeting_title: self
+                    .meeting
+                    .as_ref()
+                    .and_then(|c| c.meeting_title.clone())
+                    .filter(|t| !t.trim().is_empty()),
             };
             if let Err(e) = session::write_meta(&dir, &meta) {
                 let _ = self.events_tx.send(Event::Error(format!("writing meta.json: {e}")));

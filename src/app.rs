@@ -844,6 +844,7 @@ impl WettekApp {
                         title: title.clone().filter(|t| !t.trim().is_empty()),
                         meeting_app: Some(app_key.to_string()),
                         continues_from: None,
+                        meeting_title: title.clone().filter(|t| !t.trim().is_empty()),
                     };
                     let auto = crate::meeting::should_auto_record(
                         self.settings.auto_record_meetings,

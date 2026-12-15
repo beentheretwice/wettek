@@ -149,6 +149,7 @@ mod tests {
             title: None,
             meeting_app: None,
             continues_from: None,
+            meeting_title: None,
         };
 
         assert!(!matches_filters(Some(&meta), false, false, (0, 0), &Filters { transcribed: true, ..Default::default() }));

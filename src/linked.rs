@@ -43,7 +43,8 @@ pub fn find_rejoin_parent(
         if m.meeting_app.as_deref().map(str::to_ascii_lowercase).as_deref() != Some(&app.to_ascii_lowercase()) {
             continue;
         }
-        let Some(t) = &m.title else { continue };
+        let candidate = m.meeting_title.as_deref().or(m.title.as_deref());
+        let Some(t) = candidate else { continue };
         if normalize_title(t) != want_title {
             continue;
         }
@@ -195,6 +196,10 @@ mod tests {
     use std::path::PathBuf;
 
     fn sess(name: &str, app: &str, title: Option<&str>, stopped: &str, cont: Option<&str>) -> Session {
+        sess_with_raw(name, app, title, None, stopped, cont)
+    }
+
+    fn sess_with_raw(name: &str, app: &str, title: Option<&str>, raw: Option<&str>, stopped: &str, cont: Option<&str>) -> Session {
         Session {
             dir: PathBuf::from(name),
             name: name.into(),
@@ -207,6 +212,7 @@ mod tests {
                 paused_s: 0.0,
                 title: title.map(str::to_string),
                 meeting_app: Some(app.into()),
+                meeting_title: raw.map(str::to_string),
                 continues_from: cont.map(str::to_string),
                 tracks: vec![(TrackKind::Mic, TrackMeta {
                     file: "mic.opus".into(),
@@ -234,6 +240,32 @@ mod tests {
             normalize_title("Save the date - OWI All hands!"),
             normalize_title("save the date  owi all hands")
         );
+    }
+
+    #[test]
+    fn llm_renamed_title_preserves_raw_rejoin_match() {
+        let sessions = vec![sess_with_raw(
+            "p1",
+            "Teams",
+            Some("IPX Backup Offer Pricing Discussion"),
+            Some("Manx Telecom IPX Commercials"),
+            "2026-12-14T15:52:00+00:00",
+            None,
+        )];
+        let now = DateTime::parse_from_rfc3339("2026-12-14T16:20:00+00:00")
+            .unwrap()
+            .with_timezone(&Local);
+        assert!(find_rejoin_parent(&sessions, "Teams", "Manx Telecom IPX Commercials", now).is_some());
+        assert!(find_rejoin_parent(&sessions, "Teams", "IPX Backup Offer Pricing Discussion", now).is_none());
+    }
+
+    #[test]
+    fn legacy_session_without_raw_title_falls_back_to_title() {
+        let sessions = vec![sess("p1", "Teams", Some("OWI All Hands"), "2026-12-14T15:52:00+00:00", None)];
+        let now = DateTime::parse_from_rfc3339("2026-12-14T16:20:00+00:00")
+            .unwrap()
+            .with_timezone(&Local);
+        assert!(find_rejoin_parent(&sessions, "Teams", "OWI All Hands", now).is_some());
     }
 
     #[test]

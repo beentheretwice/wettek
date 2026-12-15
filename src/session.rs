@@ -64,6 +64,9 @@ pub struct SessionMeta {
     pub meeting_app: Option<String>,
     #[serde(default)]
     pub continues_from: Option<String>,
+    /// Raw meeting window title captured at record start (never overwritten by LLM titles).
+    #[serde(default)]
+    pub meeting_title: Option<String>,
 }
 
 impl SessionMeta {
@@ -311,6 +314,7 @@ mod tests {
             title: Some("Weekly sync".into()),
             meeting_app: Some("Teams".into()),
             continues_from: None,
+            meeting_title: None,
             tracks: vec![
                 (TrackKind::Mic, TrackMeta {
                     file: "mic.opus".into(),
