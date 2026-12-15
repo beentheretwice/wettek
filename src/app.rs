@@ -601,8 +601,11 @@ impl WettekApp {
         });
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
         let user_name = self.settings.user_name.trim().to_string();
-        let row_w = ui.available_width();
+        let view_right = ui.clip_rect().right();
+        let row_left = ui.cursor().min.x;
+        let row_w = (view_right - row_left).max(100.0);
         let bubble_w = (row_w * 0.618).max(200.0).min(row_w);
+        let pane_bottom = ui.ctx().content_rect().bottom() + 2000.0;
         let items = self.live_partial.1.clone();
         let mut grouped: Vec<(String, String, f64)> = Vec::new();
         for (speaker, text, start) in items {
@@ -617,12 +620,13 @@ impl WettekApp {
         for (speaker, text, start) in grouped {
             let is_user = speaker == "Me";
             let display = if is_user && !user_name.is_empty() { user_name.clone() } else { speaker.clone() };
-            ui.horizontal(|ui| {
-                if is_user {
-                    let pad = (row_w - bubble_w).max(0.0);
-                    ui.add_space(pad);
-                }
-                ui.vertical(|ui| {
+            let col_left = if is_user { view_right - bubble_w } else { row_left };
+            ui.scope_builder(
+                egui::UiBuilder::new().max_rect(egui::Rect::from_min_max(
+                    egui::pos2(col_left, ui.cursor().min.y),
+                    egui::pos2(col_left + bubble_w, pane_bottom),
+                )),
+                |ui| {
                     ui.set_width(bubble_w);
                     ui.label(
                         RichText::new(format!("{} · {}", display, crate::session::fmt_duration(start)))
@@ -632,23 +636,27 @@ impl WettekApp {
                     let content_max = (bubble_w - 2.0 * BUBBLE_PAD).max(80.0);
                     let text_w = text_width_px(ui, &text, &egui::TextStyle::Body.resolve(ui.style())).min(content_max);
                     let frame_w = (text_w + 2.0 * BUBBLE_PAD).min(bubble_w);
-                    ui.horizontal(|ui| {
-                        if is_user {
-                            ui.add_space((bubble_w - frame_w).max(0.0));
-                        }
-                        bubble_frame(
-                            ui,
-                            frame_w,
-                            if is_user { theme::cur().user_bubble_bg } else { theme::cur().bg_card },
-                            egui::Stroke::NONE,
-                            |ui| {
-                                let col = if is_user { theme::cur().user_bubble_fg } else { theme::cur().label };
-                                ui.label(RichText::new(text).color(col));
-                            },
-                        );
-                    });
-                });
-            });
+                    let frame_left = if is_user { col_left + bubble_w - frame_w } else { col_left };
+                    ui.scope_builder(
+                        egui::UiBuilder::new().max_rect(egui::Rect::from_min_max(
+                            egui::pos2(frame_left, ui.cursor().min.y),
+                            egui::pos2(frame_left + frame_w, pane_bottom),
+                        )),
+                        |ui| {
+                            bubble_frame(
+                                ui,
+                                frame_w,
+                                if is_user { theme::cur().user_bubble_bg } else { theme::cur().bg_card },
+                                egui::Stroke::NONE,
+                                |ui| {
+                                    let col = if is_user { theme::cur().user_bubble_fg } else { theme::cur().label };
+                                    ui.label(RichText::new(text).color(col));
+                                },
+                            );
+                        },
+                    );
+                },
+            );
             if is_user {
             }
         }
@@ -2744,17 +2752,21 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                     ui.add_space(4.0);
                 }
                 let is_active = Some(i) == active_turn;
-                let row_w = ui.available_width();
+                let view_right = ui.clip_rect().right();
+                let row_left = ui.cursor().min.x;
+                let row_w = (view_right - row_left).max(100.0);
                 let bubble_w = (row_w * 0.618).max(200.0).min(row_w);
+                let col_left = if is_user { view_right - bubble_w } else { row_left };
+                let y0 = ui.cursor().min.y;
+                let pane_bottom = ui.ctx().content_rect().bottom() + 2000.0;
                 let has_player = self.player.is_some();
                 let row = ui
-                    .scope(|ui| {
-                        ui.horizontal(|ui| {
-                            if is_user {
-                                let pad = (row_w - bubble_w).max(0.0);
-                                ui.add_space(pad);
-                            }
-                            ui.vertical(|ui| {
+                    .scope_builder(
+                        egui::UiBuilder::new().max_rect(egui::Rect::from_min_max(
+                            egui::pos2(col_left, y0),
+                            egui::pos2(col_left + bubble_w, pane_bottom),
+                        )),
+                        |ui| {
                                 ui.set_width(bubble_w);
                                 ui.horizontal(|ui| {
                                     let mut stamp_clicked = false;
@@ -2809,33 +2821,36 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                 let content_max = (bubble_w - 2.0 * BUBBLE_PAD).max(80.0);
                                 let text_w = text_width_px(ui, &u.text, &egui::TextStyle::Body.resolve(ui.style())).min(content_max);
                                 let frame_w = (text_w + 2.0 * BUBBLE_PAD).min(bubble_w);
-                                ui.horizontal(|ui| {
-                                    if is_user {
-                                        ui.add_space((bubble_w - frame_w).max(0.0));
-                                    }
-                                    bubble_frame(ui, frame_w, fill, stroke, |ui| {
-                                        if is_user {
-                                            highlighted_text(
-                                                ui,
-                                                &u.text,
-                                                &find_terms,
-                                                theme::cur().user_bubble_fg,
-                                                theme::cur().user_bubble_hit,
-                                            );
-                                        } else {
-                                            highlighted_text(
-                                                ui,
-                                                &u.text,
-                                                &find_terms,
-                                                theme::cur().label,
-                                                theme::cur().accent_text,
-                                            );
-                                        }
-                                    });
-                                });
-                            });
-                        });
-                    })
+                                let frame_left = if is_user { col_left + bubble_w - frame_w } else { col_left };
+                                ui.scope_builder(
+                                    egui::UiBuilder::new().max_rect(egui::Rect::from_min_max(
+                                        egui::pos2(frame_left, ui.cursor().min.y),
+                                        egui::pos2(frame_left + frame_w, pane_bottom),
+                                    )),
+                                    |ui| {
+                                        bubble_frame(ui, frame_w, fill, stroke, |ui| {
+                                            if is_user {
+                                                highlighted_text(
+                                                    ui,
+                                                    &u.text,
+                                                    &find_terms,
+                                                    theme::cur().user_bubble_fg,
+                                                    theme::cur().user_bubble_hit,
+                                                );
+                                            } else {
+                                                highlighted_text(
+                                                    ui,
+                                                    &u.text,
+                                                    &find_terms,
+                                                    theme::cur().label,
+                                                    theme::cur().accent_text,
+                                                );
+                                            }
+                                        });
+                                    },
+                                );
+                        },
+                    )
                     .response;
                 if find_terms.is_empty() || matches.contains(&i) {
                     turn_rects.push(row.rect);
@@ -4598,6 +4613,63 @@ fn open_path(path: &std::path::Path) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn user_bubbles_stay_inside_scrolling_viewport() {
+        use super::*;
+        eframe::egui::__run_test_ui(|ui| {
+            ui.set_width(900.0);
+            ui.set_height(300.0);
+            ScrollArea::vertical()
+                .id_salt("test-transcript")
+                .auto_shrink([false, false])
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+                .show(ui, |ui| {
+                    let full_r = ui.clip_rect().right();
+                    let clip_r = full_r - 200.0;
+                    ui.set_clip_rect(egui::Rect::from_min_max(
+                        ui.clip_rect().min,
+                        egui::pos2(clip_r, ui.clip_rect().max.y),
+                    ));
+                    for i in 0..30 {
+                        let view_right = ui.clip_rect().right();
+                        let row_left = ui.cursor().min.x;
+                        let row_w = (view_right - row_left).max(100.0);
+                        let bubble_w = (row_w * 0.618).max(200.0).min(row_w);
+                        let col_left = view_right - bubble_w;
+                        let y0 = ui.cursor().min.y;
+                        let bottom = ui.ctx().content_rect().bottom() + 2000.0;
+                        let long = format!("row {i}: we start you by doing a few service but uh we focused later on providing uh software pure software vendor company");
+                        let font_id = egui::TextStyle::Body.resolve(ui.style());
+                        let content_max = (bubble_w - 2.0 * BUBBLE_PAD).max(80.0);
+                        let text_w = text_width_px(ui, &long, &font_id).min(content_max);
+                        let frame_w = (text_w + 2.0 * BUBBLE_PAD).min(bubble_w);
+                        let frame_left = col_left + bubble_w - frame_w;
+                        let r = ui.scope_builder(
+                            egui::UiBuilder::new().max_rect(egui::Rect::from_min_max(
+                                egui::pos2(col_left, y0),
+                                egui::pos2(col_left + bubble_w, bottom),
+                            )),
+                            |ui| {
+                                ui.set_width(bubble_w);
+                                ui.scope_builder(
+                                    egui::UiBuilder::new().max_rect(egui::Rect::from_min_max(
+                                        egui::pos2(frame_left, ui.cursor().min.y),
+                                        egui::pos2(frame_left + frame_w, bottom),
+                                    )),
+                                    |ui| bubble_frame(ui, frame_w, egui::Color32::BLUE, egui::Stroke::NONE, |ui| {
+                                        ui.label(&long);
+                                    }),
+                                )
+                                .inner
+                            },
+                        ).inner;
+                        ui.add_space(r.height() + 6.0);
+                        assert!(r.max.x <= clip_r + 0.5, "row {i}: bubble max.x {} > clip_r {clip_r}", r.max.x);
+                    }
+                });
+        });
+    }
+
     #[test]
     fn bubble_frame_wraps_long_text_to_any_width() {
         use super::*;
