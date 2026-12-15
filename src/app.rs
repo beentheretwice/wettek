@@ -636,14 +636,16 @@ impl WettekApp {
                         if is_user {
                             ui.add_space((bubble_w - frame_w).max(0.0));
                         }
-                        egui::Frame::default()
-                            .fill(if is_user { theme::cur().user_bubble_bg } else { theme::cur().bg_card })
-                            .inner_margin(egui::Margin::symmetric(10, 8))
-                            .show(ui, |ui| {
-                                ui.set_width((frame_w - 2.0 * BUBBLE_PAD).max(1.0));
+                        bubble_frame(
+                            ui,
+                            frame_w,
+                            if is_user { theme::cur().user_bubble_bg } else { theme::cur().bg_card },
+                            egui::Stroke::NONE,
+                            |ui| {
                                 let col = if is_user { theme::cur().user_bubble_fg } else { theme::cur().label };
                                 ui.label(RichText::new(text).color(col));
-                            });
+                            },
+                        );
                     });
                 });
             });
@@ -2811,30 +2813,25 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                     if is_user {
                                         ui.add_space((bubble_w - frame_w).max(0.0));
                                     }
-                                    egui::Frame::default()
-                                        .fill(fill)
-                                        .stroke(stroke)
-                                        .inner_margin(egui::Margin::symmetric(10, 8))
-                                        .show(ui, |ui| {
-                                            ui.set_width((frame_w - 2.0 * BUBBLE_PAD).max(1.0));
-                                            if is_user {
-                                                highlighted_text(
-                                                    ui,
-                                                    &u.text,
-                                                    &find_terms,
-                                                    theme::cur().user_bubble_fg,
-                                                    theme::cur().user_bubble_hit,
-                                                );
-                                            } else {
-                                                highlighted_text(
-                                                    ui,
-                                                    &u.text,
-                                                    &find_terms,
-                                                    theme::cur().label,
-                                                    theme::cur().accent_text,
-                                                );
-                                            }
-                                        });
+                                    bubble_frame(ui, frame_w, fill, stroke, |ui| {
+                                        if is_user {
+                                            highlighted_text(
+                                                ui,
+                                                &u.text,
+                                                &find_terms,
+                                                theme::cur().user_bubble_fg,
+                                                theme::cur().user_bubble_hit,
+                                            );
+                                        } else {
+                                            highlighted_text(
+                                                ui,
+                                                &u.text,
+                                                &find_terms,
+                                                theme::cur().label,
+                                                theme::cur().accent_text,
+                                            );
+                                        }
+                                    });
                                 });
                             });
                         });
@@ -3904,6 +3901,27 @@ fn pointer_in_visible(ui: &egui::Ui, rect: egui::Rect) -> bool {
         .unwrap_or(false)
 }
 
+fn bubble_frame(
+    ui: &mut egui::Ui,
+    frame_w: f32,
+    fill: egui::Color32,
+    stroke: egui::Stroke,
+    add: impl FnOnce(&mut egui::Ui),
+) -> egui::Rect {
+    let resp = egui::Frame::default()
+        .fill(fill)
+        .stroke(stroke)
+        .inner_margin(egui::Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                ui.set_width((frame_w - 2.0 * BUBBLE_PAD).max(1.0));
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                add(ui);
+            });
+        });
+    resp.response.rect
+}
+
 fn paint_notes_logo(painter: &egui::Painter, center: egui::Pos2, size: f32) {
     let tile = egui::Rect::from_center_size(center, egui::vec2(size, size));
     let radius = crate::ui_theme::LOGO_TILE_RADIUS;
@@ -4580,6 +4598,29 @@ fn open_path(path: &std::path::Path) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bubble_frame_wraps_long_text_to_any_width() {
+        use super::*;
+        eframe::egui::__run_test_ui(|ui| {
+            ui.set_width(600.0);
+            ui.set_height(500.0);
+            let long = "can switch to ipv if you have any request just to inform you that I came back from holiday this morning";
+            let r1 = bubble_frame(ui, 370.0, egui::Color32::LIGHT_GRAY, egui::Stroke::NONE, |ui| {
+                ui.label(long);
+            });
+            assert!(r1.width() <= 370.5, "bubble wider than 370: {:?}", r1);
+            assert!(r1.height() > 30.0, "long text did not wrap: {:?}", r1);
+            ui.horizontal(|ui| {
+                ui.add_space(230.0);
+                let r2 = bubble_frame(ui, 370.0, egui::Color32::LIGHT_GRAY, egui::Stroke::NONE, |ui| {
+                    ui.label(long);
+                });
+                assert!(r2.width() <= 370.5, "in horizontal: wider than 370: {:?}", r2);
+                assert!(r2.height() > 30.0, "in horizontal: did not wrap: {:?}", r2);
+            });
+        });
+    }
+
 
     #[test]
     fn middle_truncate_keeps_head_and_tail() {
