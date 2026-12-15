@@ -4572,13 +4572,13 @@ fn open_path(path: &std::path::Path) {
 mod tests {
     #[test]
     fn middle_truncate_keeps_head_and_tail() {
-        let s = "Headset Earphone (Cisco USB-C HD Adapter) (par défaut)";
+        let s = "USB Audio Headset (External DAC) (Default)";
         let out = super::middle_truncate(s, 24);
         assert_eq!(out.chars().count(), 24);
-        assert_eq!(out, "Headset Earpho…r défaut)");
+        assert_eq!(out, "USB Audio Head…(Default)");
         assert_eq!(
             super::middle_truncate(s, 40),
-            "Headset Earphone (Cisco …r) (par défaut)"
+            "USB Audio Headset (Exter… DAC) (Default)"
         );
         assert!(out.contains('…'));
         assert_eq!(super::middle_truncate("short", 24), "short");

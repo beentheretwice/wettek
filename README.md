@@ -1,17 +1,27 @@
 # Notes
 
-Minimalist two-track meeting recorder for Windows, in Rust. Records
-**microphone + system audio simultaneously** (the same two-track approach as
-[Vibe](https://github.com/thewh1teagle/vibe)): your voice goes to `mic.opus`,
-everything the meeting plays goes to `system.opus`.
+Windows note-taking app for meetings. Captures your microphone and system
+audio on two separate tracks, transcribes and labels speakers locally while
+you record, and writes a cited summary when the call ends. Rejoining a call
+within an hour offers to link the new recording as Part N of the same note.
 
-## Prerequisites
+## Download
+
+Grab `WettekNotes.exe` (or the zip) from the latest
+[GitHub Release](https://github.com/beentheretwice/wettek/releases/latest).
+On first launch, **••• → Install to Start Menu** installs for the current
+user without admin rights. The built-in setup downloads the speech and
+speaker models plus the ONNX Runtime library on first run; Python is only
+needed if you switch to the Whisper transcription engine in Settings.
+
+## Build from source
+
+Prerequisites:
 
 - Windows, Rust toolchain (`cargo`)
-- Python 3 + `pip install -r requirements.txt` (transcription only)
-- One-time: `powershell tools/get-models.ps1` (diarization models + ONNX
-  Runtime library — no executables)
-- `ffmpeg` on PATH (import/transcribe helpers)
+- Optional Whisper fallback: Python 3 + `pip install -r requirements.txt`
+- Optional manual model fetch: `powershell tools/get-models.ps1`
+- `ffmpeg` on PATH (audio import helpers)
 
 ## Quickstart
 
