@@ -178,14 +178,48 @@ impl Default for Settings {
     }
 }
 
-pub fn settings_path() -> PathBuf {
+fn sanitize_suffix(raw: &str) -> Option<String> {
+    let clean: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(32)
+        .collect();
+    if clean.is_empty() { None } else { Some(clean) }
+}
+
+pub fn instance_suffix() -> Option<String> {
+    let raw = std::env::var("WETTEK_INSTANCE_SUFFIX").ok()?;
+    sanitize_suffix(&raw)
+}
+
+pub fn test_instance_dir() -> Option<PathBuf> {
+    instance_suffix().map(|s| std::env::temp_dir().join(format!("WettekNotes-test-{s}")))
+}
+
+fn real_settings_path() -> PathBuf {
     let base = std::env::var("APPDATA").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("."));
     base.join("WettekNotes").join("settings.json")
 }
 
+pub fn settings_path() -> PathBuf {
+    match test_instance_dir() {
+        Some(dir) => dir.join("settings.json"),
+        None => real_settings_path(),
+    }
+}
+
 impl Settings {
     pub fn load() -> Self {
-        Self::load_from(&settings_path())
+        let path = settings_path();
+        if let Some(dir) = test_instance_dir() {
+            if !path.is_file() {
+                let _ = fs::create_dir_all(&dir);
+                if let Ok(raw) = fs::read_to_string(real_settings_path()) {
+                    let _ = fs::write(&path, raw);
+                }
+            }
+        }
+        Self::load_from(&path)
     }
 
     pub fn load_from(path: &Path) -> Self {
@@ -258,6 +292,14 @@ fn pi_auth_path() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sanitize_suffix_keeps_safe_chars() {
+        assert_eq!(sanitize_suffix("ui-test_1"), Some("ui-test_1".into()));
+        assert_eq!(sanitize_suffix("..\\evil path!"), Some("evilpath".into()));
+        assert_eq!(sanitize_suffix("!!!"), None);
+        assert_eq!(sanitize_suffix(""), None);
+    }
 
     #[test]
     fn defaults_are_kimi() {

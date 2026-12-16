@@ -44,7 +44,14 @@ use recorder::{Event, Recorder, State};
 
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
+    if let Some(sfx) = arg_value(&args, "--instance-suffix") {
+        // SAFETY: set once at process startup before any threads are spawned.
+        unsafe { std::env::set_var("WETTEK_INSTANCE_SUFFIX", sfx) };
+    }
     let root = arg_value(&args, "--dir").map(PathBuf::from).unwrap_or_else(|| {
+        if let Some(dir) = settings::test_instance_dir() {
+            return dir.join("recordings");
+        }
         let base =
             std::env::var("APPDATA").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("."));
         base.join("WettekNotes").join("recordings")
@@ -124,9 +131,11 @@ fn main() -> eframe::Result<()> {
         std::process::exit(code);
     }
 
-    let start_hidden = args.iter().any(|a| a == autostart::AUTOSTART_ARG)
-        || settings::Settings::load().launch_at_startup;
-    if !proc::ensure_single_gui_instance() {
+    let test_instance = settings::instance_suffix().is_some();
+    let start_hidden = !test_instance
+        && (args.iter().any(|a| a == autostart::AUTOSTART_ARG)
+            || settings::Settings::load().launch_at_startup);
+    if !proc::ensure_single_gui_instance(settings::instance_suffix().as_deref()) {
         return Ok(());
     }
     let options = eframe::NativeOptions {

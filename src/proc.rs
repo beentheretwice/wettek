@@ -19,12 +19,16 @@ pub fn is_notes_window(title: &str, process_name: &str) -> bool {
 
 static GUI_MUTEX_HANDLE: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
-pub fn ensure_single_gui_instance() -> bool {
+pub fn ensure_single_gui_instance(suffix: Option<&str>) -> bool {
     #[cfg(windows)]
     {
         use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};
         use windows_sys::Win32::System::Threading::CreateMutexW;
-        let name: Vec<u16> = "Local\\WettekNotes.GUI.SingleInstance"
+        let base = match suffix {
+            Some(s) if !s.is_empty() => format!("Local\\WettekNotes.GUI.SingleInstance.{s}"),
+            _ => "Local\\WettekNotes.GUI.SingleInstance".to_string(),
+        };
+        let name: Vec<u16> = base
             .encode_utf16()
             .chain(std::iter::once(0))
             .collect();

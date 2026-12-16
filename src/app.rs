@@ -196,10 +196,17 @@ pub struct WettekApp {
 
 impl WettekApp {
     pub fn new(root: PathBuf, ctx: egui::Context, start_hidden: bool) -> Self {
+        let test_instance = crate::settings::instance_suffix().is_some();
+        let start_hidden = start_hidden && !test_instance;
         let mut settings = crate::settings::Settings::load();
+        if test_instance {
+            settings.detect_meetings = false;
+            settings.auto_record_meetings = false;
+            settings.auto_stop_silence = false;
+        }
         let library_filter = settings.library_filter.clone();
         let prewarmed_asr = Arc::new(std::sync::Mutex::new(None));
-        if settings.asr_engine == "nemotron" && crate::asr::models_present() {
+        if !test_instance && settings.asr_engine == "nemotron" && crate::asr::models_present() {
             let slot = prewarmed_asr.clone();
             std::thread::spawn(move || {
                 if let Ok(handle) = crate::asr::load_live_handle() {
@@ -213,10 +220,15 @@ impl WettekApp {
         let recording_active = Arc::new(AtomicBool::new(false));
         let recorder = Recorder::new();
         recorder.scan_devices_async();
-        settings.launch_at_startup = crate::autostart::is_enabled();
+        if !test_instance {
+            settings.launch_at_startup = crate::autostart::is_enabled();
+        }
         let (tray_tx, tray_rx) = std::sync::mpsc::channel();
         let lang = crate::i18n::resolve(&settings.language);
-        let tray = crate::tray::build(
+        let tray = if test_instance {
+            None
+        } else {
+            crate::tray::build(
             tray_tx,
             ctx.clone(),
             &crate::tray::TraySnapshot {
@@ -227,7 +239,8 @@ impl WettekApp {
                 lang,
             },
         )
-        .ok();
+        .ok()
+        };
         let hide_frames_remaining = if start_hidden && tray.is_some() { 3 } else { 0 };
         if start_hidden && tray.is_none() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
@@ -275,7 +288,7 @@ impl WettekApp {
             auto_stop: crate::silence::AutoStop::default(),
             meeting_rx: {
                 let (mtx, mrx) = std::sync::mpsc::channel();
-                if settings.detect_meetings {
+                if settings.detect_meetings && !test_instance {
                     crate::observers::spawn_observer(mtx, recording_active.clone());
                 }
                 mrx
@@ -306,7 +319,7 @@ impl WettekApp {
             lock_steps: std::collections::HashMap::new(),
             delete_target: None,
             delete_choice: crate::session::DeleteChoice::Summary,
-            setup_rx: Some(spawn_setup_probe()),
+            setup_rx: if test_instance { None } else { Some(spawn_setup_probe()) },
             setup: None,
             tune_rx: None,
             tune_prog_rx: None,
