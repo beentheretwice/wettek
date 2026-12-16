@@ -164,6 +164,7 @@ pub struct WettekApp {
     tune_rx: Option<std::sync::mpsc::Receiver<Result<(crate::tune::TuneCandidate, f64), String>>>,
     tune_prog_rx: Option<std::sync::mpsc::Receiver<String>>,
     tune_status: Option<String>,
+    hide_frames_remaining: u8,
     install_rx: Option<std::sync::mpsc::Receiver<Result<crate::install::Outcome, String>>>,
     quit_after_install: bool,
     view: View,
@@ -227,6 +228,7 @@ impl WettekApp {
             },
         )
         .ok();
+        let hide_frames_remaining = if start_hidden && tray.is_some() { 3 } else { 0 };
         if start_hidden && tray.is_none() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         }
@@ -309,6 +311,7 @@ impl WettekApp {
             tune_rx: None,
             tune_prog_rx: None,
             tune_status: None,
+            hide_frames_remaining,
             install_rx: None,
             quit_after_install: false,
             view: View::List,
@@ -4328,6 +4331,11 @@ fn install_status_now() -> crate::install::Status {
 
 impl WettekApp {
     fn tick(&mut self, ctx: &egui::Context) {
+        if self.hide_frames_remaining > 0 {
+            self.hide_frames_remaining -= 1;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            ctx.request_repaint();
+        }
         crate::native_ui::poll(ctx);
         self.pump_tune(ctx);
         self.recording_active
