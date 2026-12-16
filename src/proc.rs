@@ -132,6 +132,23 @@ mod tests {
         assert!(!is_notes_window("Notes", "explorer.exe"));
         assert!(!is_notes_window("Notes - Settings", "WettekNotes.exe"));
     }
+
+    #[test]
+    fn no_telemetry_env_sets_all_opt_outs() {
+        let mut cmd = std::process::Command::new("python");
+        harden_no_telemetry(&mut cmd);
+        let envs: std::collections::HashMap<_, _> = cmd
+            .get_envs()
+            .filter_map(|(k, v)| v.map(|val| (k.to_string_lossy().into_owned(), val.to_string_lossy().into_owned())))
+            .collect();
+        assert_eq!(envs.get("HF_HUB_DISABLE_TELEMETRY").map(String::as_str), Some("1"));
+        assert_eq!(envs.get("DO_NOT_TRACK").map(String::as_str), Some("1"));
+        assert_eq!(envs.get("ANONYMIZED_TELEMETRY").map(String::as_str), Some("False"));
+        assert_eq!(envs.get("CACTUS_TELEMETRY").map(String::as_str), Some("0"));
+        assert_eq!(envs.get("NEEDLE_TELEMETRY").map(String::as_str), Some("0"));
+        assert_eq!(envs.get("TRANSFORMERS_OFFLINE").map(String::as_str), Some("1"));
+        assert_eq!(envs.get("PIP_DISABLE_PIP_VERSION_CHECK").map(String::as_str), Some("1"));
+    }
 }
 
 #[cfg(windows)]
@@ -190,3 +207,14 @@ pub(crate) fn terminate_tree(pid: u32) {
         let _ = pid;
     }
 }
+
+pub fn harden_no_telemetry(cmd: &mut std::process::Command) -> &mut std::process::Command {
+    cmd.env("HF_HUB_DISABLE_TELEMETRY", "1")
+        .env("DO_NOT_TRACK", "1")
+        .env("ANONYMIZED_TELEMETRY", "False")
+        .env("CACTUS_TELEMETRY", "0")
+        .env("NEEDLE_TELEMETRY", "0")
+        .env("TRANSFORMERS_OFFLINE", "1")
+        .env("PIP_DISABLE_PIP_VERSION_CHECK", "1")
+}
+

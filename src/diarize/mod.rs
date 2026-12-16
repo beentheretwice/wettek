@@ -63,6 +63,7 @@ pub fn onnx_env() -> Result<&'static ort::environment::Environment> {
     let dll = onnxruntime_dll()?;
     let env = ort::init_from(&dll)
         .map_err(|e| Error::Device(format!("load {}: {e}", dll.display())))?
+        .with_telemetry(false)
         .build()
         .map_err(|e| Error::Device(format!("onnx env: {e}")))?;
 

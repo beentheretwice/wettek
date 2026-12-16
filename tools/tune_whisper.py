@@ -4,6 +4,25 @@ import argparse
 import ctypes
 import json
 import os
+
+os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+os.environ.setdefault("DO_NOT_TRACK", "1")
+os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
+os.environ.setdefault("CACTUS_TELEMETRY", "0")
+os.environ.setdefault("NEEDLE_TELEMETRY", "0")
+os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+
+
+def whisper_local_only(model_name: str) -> bool:
+    cache = Path.home() / ".cache" / "huggingface" / "hub" / f"models--Systran--faster-whisper-{model_name}"
+    if not cache.is_dir():
+        alt = os.environ.get("HF_HUB_CACHE") or os.environ.get("HUGGINGFACE_HUB_CACHE")
+        if alt:
+            cache = Path(alt) / f"models--Systran--faster-whisper-{model_name}"
+    if cache.is_dir():
+        os.environ["HF_HUB_OFFLINE"] = "1"
+        return True
+    return False
 import string
 import subprocess
 import sys
@@ -171,7 +190,8 @@ def main() -> int:
         audio = decode_audio(str(wav), sampling_rate=16000)
         audio_s = len(audio) / 16000.0
 
-        model = WhisperModel(args.model, device="cpu", compute_type="int8", cpu_threads=cores)
+        local_only = whisper_local_only(args.model)
+        model = WhisperModel(args.model, device="cpu", compute_type="int8", cpu_threads=cores, local_files_only=local_only)
         baseline_text = ""
         baseline_gaps = 0
         results = []

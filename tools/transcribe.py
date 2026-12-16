@@ -9,7 +9,29 @@ which is the main anti-hallucination lever. Progress lines go to stderr so the
 Rust parent can display them.
 """
 import argparse
+import os
 import json
+import os
+from pathlib import Path
+
+os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+os.environ.setdefault("DO_NOT_TRACK", "1")
+os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
+os.environ.setdefault("CACTUS_TELEMETRY", "0")
+os.environ.setdefault("NEEDLE_TELEMETRY", "0")
+os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+
+
+def whisper_local_only(model_name: str) -> bool:
+    cache = Path.home() / ".cache" / "huggingface" / "hub" / f"models--Systran--faster-whisper-{model_name}"
+    if not cache.is_dir():
+        alt = os.environ.get("HF_HUB_CACHE") or os.environ.get("HUGGINGFACE_HUB_CACHE")
+        if alt:
+            cache = Path(alt) / f"models--Systran--faster-whisper-{model_name}"
+    if cache.is_dir():
+        os.environ["HF_HUB_OFFLINE"] = "1"
+        return True
+    return False
 import sys
 
 def emit_jsonl(entry: dict) -> None:
@@ -57,7 +79,8 @@ def main() -> int:
     from faster_whisper.audio import decode_audio
 
     print("stage loading-model", file=sys.stderr, flush=True)
-    model = WhisperModel(args.model, device="cpu", compute_type="int8", cpu_threads=max(0, args.cpu_threads))
+    local_only = whisper_local_only(args.model)
+    model = WhisperModel(args.model, device="cpu", compute_type="int8", cpu_threads=max(0, args.cpu_threads), local_files_only=local_only)
     print("stage decoding-audio", file=sys.stderr, flush=True)
     audio = decode_audio(args.input, sampling_rate=16000)
     total_s = len(audio) / 16000.0

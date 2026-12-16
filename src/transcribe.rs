@@ -244,6 +244,7 @@ fn run_asr(
     log: &mut dyn FnMut(String),
 ) -> Result<()> {
     let mut cmd = Command::new(python);
+    crate::proc::harden_no_telemetry(&mut cmd);
     crate::proc::hide_console(&mut cmd);
     cmd.arg(script)
         .arg(input)

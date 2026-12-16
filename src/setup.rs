@@ -398,6 +398,7 @@ fn tar_extract(archive: &Path, dest: &Path) -> Result<()> {
 fn pip_once(python: &str, reqs: &[String]) -> std::result::Result<(), String> {
     let mut cmd = std::process::Command::new(python);
     cmd.arg("-m").arg("pip").arg("install").args(reqs);
+    crate::proc::harden_no_telemetry(&mut cmd);
     let out = crate::proc::hide_console(&mut cmd)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -443,6 +444,7 @@ pub fn prefetch_whisper(python: &str, tx: &Sender<SetupEvent>) -> Result<()> {
         "-c",
         "from faster_whisper import WhisperModel; WhisperModel('small', device='cpu', compute_type='int8')",
     ]);
+    crate::proc::harden_no_telemetry(&mut cmd);
     let out = crate::proc::hide_console(&mut cmd)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())

@@ -55,3 +55,15 @@ list; find-in-transcript with highlight).
 
 Conventions: `AGENTS.md` · design tokens: `DESIGN.md` · verification surfaces:
 `feature-map/`.
+
+## Privacy & telemetry
+
+All speech and speaker models run locally. Telemetry is disabled across every
+runtime: ONNX Runtime is initialized with `with_telemetry(false)`, Python
+workers set `HF_HUB_DISABLE_TELEMETRY=1`, `DO_NOT_TRACK=1`,
+`ANONYMIZED_TELEMETRY=False`, and `CACTUS_TELEMETRY=0`, and cached Whisper
+models run with `HF_HUB_OFFLINE=1` (`local_files_only=True`) so transcription
+makes zero network calls. Model downloads happen only during first-run setup
+from pinned official sources (Hugging Face, nuget.org, PyPI). The only
+outbound request with transcript text is the summary call to your configured
+LLM endpoint in Settings.
