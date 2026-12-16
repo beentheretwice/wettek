@@ -199,6 +199,24 @@ pub fn find_worker_script() -> Result<PathBuf> {
         .ok_or_else(|| Error::Device("tools/transcribe.py not found".into()))
 }
 
+pub(crate) fn read_pipe_lines<R: std::io::Read>(reader: R, mut on_line: impl FnMut(String)) {
+    use std::io::{BufRead, BufReader};
+    let mut r = BufReader::new(reader);
+    let mut buf = Vec::with_capacity(4096);
+    loop {
+        buf.clear();
+        match r.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {
+                while matches!(buf.last(), Some(b'\n' | b'\r')) {
+                    buf.pop();
+                }
+                on_line(String::from_utf8_lossy(&buf).into_owned());
+            }
+        }
+    }
+}
+
 fn run_asr(
     python: &str,
     script: &Path,
@@ -242,10 +260,9 @@ fn run_asr(
     if let Some(out_pipe) = child.stdout.take() {
         let partial_path = partial.to_path_buf();
         std::thread::spawn(move || {
-            use std::io::{BufRead, BufReader, Write};
+            use std::io::Write;
             let mut file = std::fs::File::create(&partial_path).ok();
-            for line in BufReader::new(out_pipe).lines() {
-                let Ok(l) = line else { break };
+            read_pipe_lines(out_pipe, |l| {
                 if l.trim_start().starts_with('{') {
                     if let Some(f) = file.as_mut() {
                         let _ = writeln!(f, "{l}");
@@ -253,7 +270,7 @@ fn run_asr(
                     }
                     let _ = seg_tx.send(l);
                 }
-            }
+            });
         });
     }
     std::thread::spawn(move || while seg_rx.recv().is_ok() {});
@@ -261,26 +278,21 @@ fn run_asr(
     let (line_tx, line_rx) = std::sync::mpsc::channel::<String>();
     if let Some(err) = child.stderr.take() {
         std::thread::spawn(move || {
-            use std::io::{BufRead, BufReader};
-            for line in BufReader::new(err).lines() {
-                match line {
-                    Ok(l) => {
-                        if line_tx.send(l).is_err() {
-                            break;
-                        }
-                    }
-                    Err(_) => break,
-                }
-            }
+            read_pipe_lines(err, |l| {
+                let _ = line_tx.send(l);
+            });
         });
     }
 
     let mut suspended = false;
+    let mut last_detail: Option<String> = None;
     loop {
         match line_rx.recv_timeout(Duration::from_millis(100)) {
             Ok(l) => {
                 if let Some(prog) = parse_worker_line(&l) {
                     opts.emit(input.parent().unwrap_or(input), prog);
+                } else if !l.trim().is_empty() {
+                    last_detail = Some(l.clone());
                 }
                 log(l);
             }
@@ -311,9 +323,10 @@ fn run_asr(
     }
     let status = child.wait()?;
     if !status.success() {
+        let detail = last_detail.map(|d| format!(": {d}")).unwrap_or_default();
         return Err(Error::Device(format!(
-            "ASR worker failed on {} (status {status})",
-            input.display()
+            "ASR worker failed on {} (status {status}){detail}",
+            input.file_name().unwrap_or_default().to_string_lossy()
         )));
     }
     Ok(())
@@ -563,6 +576,16 @@ mod tests {
         let bias = load_vocab_bias("Acme", "Sara", "Sah-rah").unwrap_or_default();
         assert!(!bias.contains('#'));
         assert!(!bias.contains("transcribe.py"));
+    }
+
+    #[test]
+    fn pipe_reader_survives_non_utf8_cp1252_bytes() {
+        let bytes: &[u8] = b"{\"text\": \"caf\xe9\"}\r\n{\"text\": \"second\"}\n";
+        let mut lines = Vec::new();
+        read_pipe_lines(bytes, |l| lines.push(l));
+        assert_eq!(lines.len(), 2, "must not drop pipe on invalid UTF-8: {lines:?}");
+        assert!(lines[0].starts_with("{\"text\": \"caf"));
+        assert_eq!(lines[1], "{\"text\": \"second\"}");
     }
 
     #[test]

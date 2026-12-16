@@ -1996,32 +1996,37 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
             .map(|(s, _)| *s)
             .fold(0.0_f64, f64::max);
 
-        ui.horizontal(|ui| {
-            let (chip_text, chip_color) = if paused {
-                (crate::i18n::tr(self.lang, crate::i18n::T::PausedChip), theme::cur().amber)
-            } else {
-                ("REC", theme::cur().red)
-            };
-
-            let (rect, _) = ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
-
-            let alpha = if !paused && crate::motion::animations_enabled() {
-                let time = ui.input(|i| i.time) as f32;
-                0.55 + 0.45 * (0.5 + 0.5 * (time * std::f32::consts::TAU / 1.6).sin())
-            } else {
-                1.0
-            };
-            ui.painter().circle_filled(rect.center(), 4.5, chip_color.gamma_multiply(alpha));
-            ui.label(RichText::new(chip_text).color(chip_color).strong());
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        let (chip_text, chip_color) = if paused {
+            (crate::i18n::tr(self.lang, crate::i18n::T::PausedChip), theme::cur().amber)
+        } else {
+            ("REC", theme::cur().red)
+        };
+        let open = collapse_header(
+            ui,
+            "record-panel-open",
+            crate::i18n::tr(self.lang, crate::i18n::T::RecordingSection),
+            crate::i18n::tr(self.lang, crate::i18n::T::TipCollapse),
+            |ui| {
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
+                let alpha = if !paused && crate::motion::animations_enabled() {
+                    let time = ui.input(|i| i.time) as f32;
+                    0.55 + 0.45 * (0.5 + 0.5 * (time * std::f32::consts::TAU / 1.6).sin())
+                } else {
+                    1.0
+                };
+                ui.painter().circle_filled(rect.center(), 4.5, chip_color.gamma_multiply(alpha));
+                ui.label(RichText::new(chip_text).color(chip_color).strong());
                 ui.label(
                     RichText::new(fmt_duration(elapsed))
                         .text_style(egui::TextStyle::Heading)
                         .monospace()
                         .strong(),
                 );
-            });
-        });
+            },
+        );
+        if !open {
+            return;
+        }
 
         ui.add_space(6.0);
 

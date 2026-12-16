@@ -12,7 +12,15 @@ import argparse
 import json
 import sys
 
+def emit_jsonl(entry: dict) -> None:
+    line = (json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8", errors="replace")
+    sys.stdout.buffer.write(line)
+    sys.stdout.buffer.flush()
+
 def main() -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     p = argparse.ArgumentParser()
     p.add_argument("input")
     p.add_argument("output")
@@ -92,7 +100,10 @@ def main() -> int:
             }
             out["segments"].append(entry)
             if args.stream:
-                print(json.dumps(entry, ensure_ascii=False), flush=True)
+                try:
+                    emit_jsonl(entry)
+                except OSError:
+                    return 1
         print(f"progress {min(total_s, (idx + 1) * chunk_s):.1f}", file=sys.stderr, flush=True)
 
     with open(args.output, "w", encoding="utf-8") as f:
