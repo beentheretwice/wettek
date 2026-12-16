@@ -75,6 +75,18 @@ pub struct Settings {
     /// Library date filter: "all" | "1w" | "2w" | "1m" | "3m" | "6m".
     #[serde(default = "default_library_filter")]
     pub library_filter: String,
+    /// faster-whisper model size ("tiny" | "base" | "small" | "medium" | "large-v3-turbo" | "distil-small.en" | "distil-medium.en").
+    #[serde(default = "default_whisper_model")]
+    pub whisper_model: String,
+    /// faster-whisper CPU threads (0 = auto physical cores).
+    #[serde(default)]
+    pub whisper_cpu_threads: u32,
+    /// faster-whisper beam search width (1 = greedy, 5 = default).
+    #[serde(default = "default_whisper_beam")]
+    pub whisper_beam_size: u32,
+    /// faster-whisper batch size (1 = sequential chunks, >1 = BatchedInferencePipeline).
+    #[serde(default = "default_whisper_batch")]
+    pub whisper_batch_size: u32,
 }
 
 fn default_base_url() -> String {
@@ -97,6 +109,18 @@ fn default_player_volume() -> f32 {
 
 fn default_library_filter() -> String {
     "all".into()
+}
+
+fn default_whisper_model() -> String {
+    "small".into()
+}
+
+fn default_whisper_beam() -> u32 {
+    5
+}
+
+fn default_whisper_batch() -> u32 {
+    1
 }
 
 fn default_silence_minutes() -> u32 {
@@ -146,6 +170,10 @@ impl Default for Settings {
             launch_at_startup: false,
             player_volume: 0.8,
             library_filter: default_library_filter(),
+            whisper_model: default_whisper_model(),
+            whisper_cpu_threads: 0,
+            whisper_beam_size: default_whisper_beam(),
+            whisper_batch_size: default_whisper_batch(),
         }
     }
 }

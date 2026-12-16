@@ -31,6 +31,7 @@ mod setup;
 mod summarize;
 mod tasks;
 mod transcribe;
+mod tune;
 mod transcript;
 mod ui_theme;
 mod voices;
@@ -123,7 +124,8 @@ fn main() -> eframe::Result<()> {
         std::process::exit(code);
     }
 
-    let start_hidden = args.iter().any(|a| a == autostart::AUTOSTART_ARG);
+    let start_hidden = args.iter().any(|a| a == autostart::AUTOSTART_ARG)
+        || settings::Settings::load().launch_at_startup;
     if !proc::ensure_single_gui_instance() {
         return Ok(());
     }

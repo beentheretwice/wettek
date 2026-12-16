@@ -24,7 +24,7 @@ New-Item -ItemType Directory -Force -Path $toolsLink | Out-Null
 if ($junctionModels -and -not (Test-Path (Join-Path $toolsLink "models"))) {
   New-Item -ItemType Junction -Path (Join-Path $toolsLink "models") -Target $junctionModels | Out-Null
 }
-foreach ($rel in @("tools\transcribe.py", "tools\get-models.ps1", "requirements.txt")) {
+foreach ($rel in @("tools\transcribe.py", "tools\tune_whisper.py", "tools\get-models.ps1", "requirements.txt")) {
   $src = Join-Path $RepoRoot $rel
   if (Test-Path $src) {
     Copy-Item $src (Join-Path $InstallDir $rel) -Force

@@ -58,3 +58,4 @@ generated title with zero clicks (verified live: silent test session titled
 (`kimi-coding`) — verified by a successful `summarize`. Toggling the language
 flips every label immediately and survives relaunch; auto-detect follows the
 OS UI language when `language` is `auto`.
+Whisper performance (visible when engine = Whisper): model combo (`small` default, `base`/`medium`/`large-v3-turbo`/`distil-*.en`), CPU threads (`0` = auto physical cores), beam size (`1` = greedy, `5` = default), batch size (`1` = sequential chunks, `>1` = `BatchedInferencePipeline`), and `Auto-tune for this PC…`/`Optimiser pour ce PC…` button. Auto-tune runs `tools/tune_whisper.py` in the background on synthetic EN/FR SAPI speech (disabled while transcriptions run), picks the fastest config within 2% WER drift and 25% RAM budget, and fills the three fields for review before Save.

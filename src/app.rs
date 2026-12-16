@@ -161,6 +161,9 @@ pub struct WettekApp {
     delete_choice: crate::session::DeleteChoice,
     setup_rx: Option<std::sync::mpsc::Receiver<(Option<String>, crate::setup::Probes)>>,
     setup: Option<SetupUi>,
+    tune_rx: Option<std::sync::mpsc::Receiver<Result<(crate::tune::TuneCandidate, f64), String>>>,
+    tune_prog_rx: Option<std::sync::mpsc::Receiver<String>>,
+    tune_status: Option<String>,
     install_rx: Option<std::sync::mpsc::Receiver<Result<crate::install::Outcome, String>>>,
     quit_after_install: bool,
     view: View,
@@ -303,6 +306,9 @@ impl WettekApp {
             delete_choice: crate::session::DeleteChoice::Summary,
             setup_rx: Some(spawn_setup_probe()),
             setup: None,
+            tune_rx: None,
+            tune_prog_rx: None,
+            tune_status: None,
             install_rx: None,
             quit_after_install: false,
             view: View::List,
@@ -1152,6 +1158,114 @@ impl WettekApp {
     }
 
     /// Queue a transcription; at most MAX_PARALLEL run at once.
+    fn start_tune(&mut self) {
+        use crate::i18n::T;
+        if self.tune_rx.is_some() {
+            return;
+        }
+        if !self.jobs.is_empty() {
+            self.set_banner(crate::i18n::tr(self.lang, T::TuneBusy).to_string(), false);
+            return;
+        }
+        let python = {
+            let p = self.settings.python_path.trim().to_string();
+            if p.is_empty() { "python".to_string() } else { p }
+        };
+        let script = match crate::transcribe::find_tune_script() {
+            Ok(s) => s,
+            Err(e) => {
+                self.set_banner(e.to_string(), false);
+                return;
+            }
+        };
+        let model = self.settings.whisper_model.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (ptx, prx) = std::sync::mpsc::channel();
+        self.tune_rx = Some(rx);
+        self.tune_prog_rx = Some(prx);
+        self.tune_status = Some(crate::i18n::tr(self.lang, T::TuneRunning).replace("{label}", &model));
+        std::thread::spawn(move || {
+            use std::process::Stdio;
+            let mut cmd = std::process::Command::new(&python);
+            crate::proc::hide_console(&mut cmd);
+            cmd.arg(&script).arg("--model").arg(&model)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            let res = (|| -> Result<(crate::tune::TuneCandidate, f64), String> {
+                let mut child = cmd.spawn().map_err(|e| format!("{e}"))?;
+                if let Some(err) = child.stderr.take() {
+                    std::thread::spawn(move || {
+                        crate::transcribe::read_pipe_lines(err, |l| {
+                            if let Some(js) = l.strip_prefix("TUNE ") {
+                                if let Ok(v) = serde_json::from_str::<serde_json::Value>(js) {
+                                    if let Some(label) = v.get("label").and_then(|x| x.as_str()) {
+                                        let _ = ptx.send(label.to_string());
+                                    }
+                                }
+                            }
+                        });
+                    });
+                }
+                let mut result_line = None;
+                if let Some(out) = child.stdout.take() {
+                    crate::transcribe::read_pipe_lines(out, |l| {
+                        if l.starts_with("RESULT ") {
+                            result_line = Some(l);
+                        }
+                    });
+                }
+                let status = child.wait().map_err(|e| format!("{e}"))?;
+                let Some(line) = result_line else {
+                    return Err(format!("exit {status}"));
+                };
+                let v: serde_json::Value = serde_json::from_str(line.trim_start_matches("RESULT ")).map_err(|e| format!("{e}"))?;
+                let get_u = |k: &str| v.get(k).and_then(|x| x.as_u64()).unwrap_or(0) as u32;
+                let get_f = |k: &str| v.get(k).and_then(|x| x.as_f64()).unwrap_or(0.0);
+                let cand = crate::tune::TuneCandidate {
+                    cpu_threads: get_u("cpu_threads"),
+                    beam_size: get_u("beam_size"),
+                    batch_size: get_u("batch_size"),
+                };
+                Ok((cand, get_f("speedup")))
+            })();
+            let _ = tx.send(res);
+        });
+    }
+
+    fn pump_tune(&mut self, ctx: &egui::Context) {
+        if let Some(prx) = &self.tune_prog_rx {
+            if let Ok(label) = prx.try_recv() {
+                let lang = self.lang;
+                self.tune_status = Some(crate::i18n::tr(lang, crate::i18n::T::TuneRunning).replace("{label}", &label));
+                ctx.request_repaint();
+            }
+        }
+        let done = self.tune_rx.as_ref().and_then(|rx| rx.try_recv().ok());
+        if let Some(res) = done {
+            self.tune_rx = None;
+            self.tune_prog_rx = None;
+            match res {
+                Ok((cand, speedup)) => {
+                    self.settings.whisper_cpu_threads = cand.cpu_threads;
+                    self.settings.whisper_beam_size = cand.beam_size;
+                    self.settings.whisper_batch_size = cand.batch_size;
+                    let msg = crate::i18n::tr(self.lang, crate::i18n::T::TuneDoneFmt)
+                        .replace("{threads}", &cand.cpu_threads.to_string())
+                        .replace("{beam}", &cand.beam_size.to_string())
+                        .replace("{batch}", &cand.batch_size.to_string())
+                        .replace("{speedup}", &format!("{speedup:.2}"));
+                    self.tune_status = Some(msg.clone());
+                    self.set_banner(msg, true);
+                }
+                Err(e) => {
+                    let msg = format!("{}: {e}", crate::i18n::tr(self.lang, crate::i18n::T::TuneFailed));
+                    self.tune_status = Some(msg.clone());
+                    self.set_banner(msg, false);
+                }
+            }
+        }
+    }
+
     fn start_transcribe(&mut self, dir: PathBuf) {
         if self.jobs.contains_key(&dir) {
             return;
@@ -1209,6 +1323,10 @@ impl WettekApp {
         } else {
             Some(self.settings.language_target.clone())
         };
+        let model = self.settings.whisper_model.clone();
+        let cpu_threads = self.settings.whisper_cpu_threads;
+        let beam_size = self.settings.whisper_beam_size;
+        let batch_size = self.settings.whisper_batch_size;
         std::thread::spawn(move || {
             let opts = crate::transcribe::TranscribeOptions {
                 cancel: Some(cancel),
@@ -1219,7 +1337,10 @@ impl WettekApp {
                 python,
                 asr_engine,
                 language,
-                ..Default::default()
+                model,
+                cpu_threads,
+                beam_size,
+                batch_size,
             };
             let mut log = |_line: String| {};
             let res = crate::transcribe::transcribe_session_auto(&dir, &opts, true, &mut log)
@@ -1597,6 +1718,51 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionTranscr
                                                 }
                                             });
                                     });
+                                    if self.settings.asr_engine == "whisper" {
+                                        field_label(ui, crate::i18n::tr(lang, crate::i18n::T::WhisperModelLabel));
+                                        input_scoped(ui, |ui| {
+                                            egui::ComboBox::from_id_salt("settings-whisper-model")
+                                                .width(ui.available_width())
+                                                .selected_text(&self.settings.whisper_model)
+                                                .show_ui(ui, |ui| {
+                                                    for m in ["tiny", "base", "small", "medium", "large-v3-turbo", "distil-small.en", "distil-medium.en"] {
+                                                        ui.selectable_value(&mut self.settings.whisper_model, m.to_string(), m);
+                                                    }
+                                                });
+                                        });
+                                        egui::Grid::new("whisper-tuning-grid").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+                                            ui.label(crate::i18n::tr(lang, crate::i18n::T::WhisperThreadsLabel));
+                                            input_scoped(ui, |ui| ui.add(egui::DragValue::new(&mut self.settings.whisper_cpu_threads).range(0..=16)));
+                                            ui.end_row();
+                                            ui.label(crate::i18n::tr(lang, crate::i18n::T::WhisperBeamLabel));
+                                            input_scoped(ui, |ui| ui.add(egui::DragValue::new(&mut self.settings.whisper_beam_size).range(1..=10)));
+                                            ui.end_row();
+                                            ui.label(crate::i18n::tr(lang, crate::i18n::T::WhisperBatchLabel));
+                                            input_scoped(ui, |ui| ui.add(egui::DragValue::new(&mut self.settings.whisper_batch_size).range(1..=16)));
+                                            ui.end_row();
+                                        });
+                                        ui.add_space(4.0);
+                                        let tuning = self.tune_rx.is_some();
+                                        let busy = tuning || !self.jobs.is_empty();
+                                        let btn_label = if tuning {
+                                            crate::i18n::tr(lang, crate::i18n::T::Transcribing)
+                                        } else {
+                                            crate::i18n::tr(lang, crate::i18n::T::TuneButton)
+                                        };
+                                        if capped_button(ui, !busy, egui::Button::new(btn_label), crate::ui_theme::DIALOG_BUTTON_MAX_WIDTH)
+                                            .on_hover_text(if !self.jobs.is_empty() {
+                                                crate::i18n::tr(lang, crate::i18n::T::TuneBusy)
+                                            } else {
+                                                crate::i18n::tr(lang, crate::i18n::T::TuneButton)
+                                            })
+                                            .clicked()
+                                        {
+                                            self.start_tune();
+                                        }
+                                        if let Some(st) = &self.tune_status {
+                                            ui.label(RichText::new(st).small().color(theme::cur().label_secondary));
+                                        }
+                                    }
                                     field_label(ui, crate::i18n::tr(lang, crate::i18n::T::VocabLabel));
                                     input_scoped(ui, |ui| ui.add(
                                         egui::TextEdit::multiline(&mut self.settings.vocab_prompt)
@@ -4163,6 +4329,7 @@ fn install_status_now() -> crate::install::Status {
 impl WettekApp {
     fn tick(&mut self, ctx: &egui::Context) {
         crate::native_ui::poll(ctx);
+        self.pump_tune(ctx);
         self.recording_active
             .store(self.recorder.state() != State::Idle, Ordering::Relaxed);
         self.handle_events();

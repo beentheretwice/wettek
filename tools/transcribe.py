@@ -27,6 +27,9 @@ def main() -> int:
     p.add_argument("--model", default="small")
     p.add_argument("--language", default=None, help="ISO code; default = auto-detect")
     p.add_argument("--stream", action="store_true", help="emit each segment as a JSON line on stdout as it is decoded")
+    p.add_argument("--cpu-threads", type=int, default=0)
+    p.add_argument("--beam-size", type=int, default=5)
+    p.add_argument("--batch-size", type=int, default=1)
     p.add_argument("--prompt-file", default=None, help="text file used as initial_prompt (names/jargon bias)")
     args = p.parse_args()
 
@@ -50,11 +53,11 @@ def main() -> int:
                 continue
         prompt = ", ".join(t for t in terms if t) or None
 
-    from faster_whisper import WhisperModel
+    from faster_whisper import BatchedInferencePipeline, WhisperModel
     from faster_whisper.audio import decode_audio
 
     print("stage loading-model", file=sys.stderr, flush=True)
-    model = WhisperModel(args.model, device="cpu", compute_type="int8")
+    model = WhisperModel(args.model, device="cpu", compute_type="int8", cpu_threads=max(0, args.cpu_threads))
     print("stage decoding-audio", file=sys.stderr, flush=True)
     audio = decode_audio(args.input, sampling_rate=16000)
     total_s = len(audio) / 16000.0
@@ -66,23 +69,9 @@ def main() -> int:
         "language_probability": 0.0,
         "segments": [],
     }
-    for idx in range(n_chunks):
-        offset = idx * chunk_s
-        clip = audio[int(offset * 16000):int(min(total_s, (idx + 1) * chunk_s) * 16000)]
-        if len(clip) == 0:
-            break
-        segments, info = model.transcribe(
-            clip,
-            vad_filter=True,
-            vad_parameters={"min_silence_duration_ms": 500},
-            word_timestamps=True,
-            beam_size=5,
-            initial_prompt=prompt,
-            language=out["language"] or args.language,
-        )
-        if out["language"] is None:
-            out["language"] = info.language
-            out["language_probability"] = round(info.language_probability, 3)
+    beam = max(1, args.beam_size)
+
+    def consume(segments, offset: float) -> None:
         for seg in segments:
             entry = {
                 "start": round(offset + seg.start, 3),
@@ -103,8 +92,44 @@ def main() -> int:
                 try:
                     emit_jsonl(entry)
                 except OSError:
-                    return 1
-        print(f"progress {min(total_s, (idx + 1) * chunk_s):.1f}", file=sys.stderr, flush=True)
+                    raise SystemExit(1)
+
+    if args.batch_size > 1:
+        pipeline = BatchedInferencePipeline(model=model)
+        segments, info = pipeline.transcribe(
+            audio,
+            batch_size=args.batch_size,
+            vad_filter=True,
+            vad_parameters={"min_silence_duration_ms": 500},
+            word_timestamps=True,
+            beam_size=beam,
+            initial_prompt=prompt,
+            language=args.language,
+        )
+        out["language"] = info.language
+        out["language_probability"] = round(info.language_probability, 3)
+        consume(segments, 0.0)
+        print(f"progress {total_s:.1f}", file=sys.stderr, flush=True)
+    else:
+        for idx in range(n_chunks):
+            offset = idx * chunk_s
+            clip = audio[int(offset * 16000):int(min(total_s, (idx + 1) * chunk_s) * 16000)]
+            if len(clip) == 0:
+                break
+            segments, info = model.transcribe(
+                clip,
+                vad_filter=True,
+                vad_parameters={"min_silence_duration_ms": 500},
+                word_timestamps=True,
+                beam_size=beam,
+                initial_prompt=prompt,
+                language=out["language"] or args.language,
+            )
+            if out["language"] is None:
+                out["language"] = info.language
+                out["language_probability"] = round(info.language_probability, 3)
+            consume(segments, offset)
+            print(f"progress {min(total_s, (idx + 1) * chunk_s):.1f}", file=sys.stderr, flush=True)
 
     with open(args.output, "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, indent=1)

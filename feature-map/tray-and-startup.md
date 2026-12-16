@@ -55,3 +55,4 @@
   `WM_CLOSE` hides the window while the process stays alive; launching a
   second GUI instance restores the same PID; `Quit Notes` exits and removes
   the registry-independent tray icon.
+Hidden launch: the main window starts hidden in the tray whenever `--autostart` is passed OR Settings → `Launch at startup` is enabled (falls back to showing the window only if tray creation fails). Clicking the tray icon or relaunching Notes restores the window via the single-instance mutex.

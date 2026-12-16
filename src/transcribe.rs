@@ -53,6 +53,9 @@ pub struct TranscribeOptions {
     /// Python interpreter to run the worker with; empty/None = "python".
     pub python: Option<String>,
     pub asr_engine: String,
+    pub cpu_threads: u32,
+    pub beam_size: u32,
+    pub batch_size: u32,
 }
 
 impl Default for TranscribeOptions {
@@ -68,6 +71,9 @@ impl Default for TranscribeOptions {
             user_name: None,
             python: None,
             asr_engine: "nemotron".into(),
+            cpu_threads: 0,
+            beam_size: 5,
+            batch_size: 1,
         }
     }
 }
@@ -199,6 +205,17 @@ pub fn find_worker_script() -> Result<PathBuf> {
         .ok_or_else(|| Error::Device("tools/transcribe.py not found".into()))
 }
 
+pub fn find_tune_script() -> Result<PathBuf> {
+    let worker = find_worker_script()?;
+    let dir = worker.parent().unwrap_or(std::path::Path::new("tools"));
+    let p = dir.join("tune_whisper.py");
+    if p.is_file() {
+        Ok(p)
+    } else {
+        Err(Error::Device("tools/tune_whisper.py not found".into()))
+    }
+}
+
 pub(crate) fn read_pipe_lines<R: std::io::Read>(reader: R, mut on_line: impl FnMut(String)) {
     use std::io::{BufRead, BufReader};
     let mut r = BufReader::new(reader);
@@ -228,7 +245,17 @@ fn run_asr(
 ) -> Result<()> {
     let mut cmd = Command::new(python);
     crate::proc::hide_console(&mut cmd);
-    cmd.arg(script).arg(input).arg(output).arg("--model").arg(&opts.model);
+    cmd.arg(script)
+        .arg(input)
+        .arg(output)
+        .arg("--model")
+        .arg(&opts.model)
+        .arg("--cpu-threads")
+        .arg(opts.cpu_threads.to_string())
+        .arg("--beam-size")
+        .arg(opts.beam_size.to_string())
+        .arg("--batch-size")
+        .arg(opts.batch_size.to_string());
     if let Some(lang) = &opts.language {
         cmd.arg("--language").arg(lang);
     }
