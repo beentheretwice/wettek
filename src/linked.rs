@@ -213,6 +213,7 @@ mod tests {
                 title: title.map(str::to_string),
                 meeting_app: Some(app.into()),
                 meeting_title: raw.map(str::to_string),
+                tags: Vec::new(),
                 continues_from: cont.map(str::to_string),
                 tracks: vec![(TrackKind::Mic, TrackMeta {
                     file: "mic.opus".into(),

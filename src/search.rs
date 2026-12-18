@@ -124,6 +124,16 @@ impl DateFilter {
 
 #[cfg(test)]
 mod date_filter_tests {
+    #[test]
+    fn tag_matching_and_collection() {
+        let tags = vec!["Client".to_string(), "budget".to_string()];
+        assert!(super::tag_matches(&tags, None));
+        assert!(super::tag_matches(&tags, Some("CLIENT")));
+        assert!(!super::tag_matches(&tags, Some("internal")));
+        assert!(super::tag_matches(&[], None));
+        assert!(!super::tag_matches(&[], Some("client")));
+    }
+
     use super::DateFilter;
     use chrono::{Local, TimeZone};
 
@@ -165,6 +175,29 @@ mod date_filter_tests {
         assert!(DateFilter::Week1.contains("", "2026-12-14_09-30-00", now()));
         assert!(!DateFilter::Week1.contains("", "2026-11-20_09-30-00", now()));
     }
+}
+
+pub fn tag_matches(tags: &[String], selected: Option<&str>) -> bool {
+    match selected.map(str::trim).filter(|s| !s.is_empty()) {
+        None => true,
+        Some(sel) => tags.iter().any(|t| t.eq_ignore_ascii_case(sel)),
+    }
+}
+
+pub fn collect_tags(sessions: &[Session]) -> Vec<(String, usize)> {
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    for s in sessions {
+        let Some(meta) = &s.meta else { continue };
+        for tag in &meta.tags {
+            if let Some(entry) = counts.iter_mut().find(|(t, _)| t.eq_ignore_ascii_case(tag)) {
+                entry.1 += 1;
+            } else {
+                counts.push((tag.clone(), 1));
+            }
+        }
+    }
+    counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())));
+    counts
 }
 
 /// Split a query into AND-terms ("roaming + eSIM" -> ["roaming", "esim"]).
@@ -279,6 +312,7 @@ mod tests {
             meeting_app: None,
             continues_from: None,
             meeting_title: None,
+                tags: Vec::new(),
         };
 
         assert!(!matches_filters(Some(&meta), false, false, (0, 0), &Filters { transcribed: true, ..Default::default() }));

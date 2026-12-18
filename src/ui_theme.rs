@@ -59,6 +59,7 @@ pub struct Palette {
     pub user_bubble_fg: Color32,
     pub user_bubble_hit: Color32,
     pub logo_tip: Color32,
+    pub danger_button_bg: Color32,
 }
 
 const FALLBACK: Palette = Palette {
@@ -83,6 +84,7 @@ const FALLBACK: Palette = Palette {
     user_bubble_fg: Color32::WHITE,
     user_bubble_hit: Color32::from_rgb(0xFF, 0xE5, 0x8F),
     logo_tip: Color32::from_rgb(0x5A, 0x3A, 0x1E),
+    danger_button_bg: Color32::from_rgb(0xA6, 0x2B, 0x23),
 };
 
 static PALETTE: std::sync::RwLock<Palette> = std::sync::RwLock::new(FALLBACK);

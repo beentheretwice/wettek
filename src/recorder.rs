@@ -311,6 +311,7 @@ impl Recorder {
                 title: self.meeting.as_ref().and_then(|c| c.title.clone()).filter(|t| !t.trim().is_empty()),
                 meeting_app: self.meeting.as_ref().and_then(|c| c.meeting_app.clone()),
                 continues_from: self.meeting.as_ref().and_then(|c| c.continues_from.clone()),
+                tags: Vec::new(),
                 meeting_title: self
                     .meeting
                     .as_ref()

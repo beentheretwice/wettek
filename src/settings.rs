@@ -7,6 +7,31 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct LlmProfile {
+    pub name: String,
+    #[serde(default = "default_api_format")]
+    pub api_format: String,
+    #[serde(default = "default_base_url")]
+    pub base_url: String,
+    #[serde(default = "default_model")]
+    pub model: String,
+    #[serde(default)]
+    pub api_key: String,
+}
+
+impl LlmProfile {
+    pub fn kimi_default() -> Self {
+        Self {
+            name: "kimi".into(),
+            api_format: default_api_format(),
+            base_url: default_base_url(),
+            model: default_model(),
+            api_key: String::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default = "default_base_url")]
@@ -87,6 +112,14 @@ pub struct Settings {
     /// faster-whisper batch size (1 = sequential chunks, >1 = BatchedInferencePipeline).
     #[serde(default = "default_whisper_batch")]
     pub whisper_batch_size: u32,
+    /// Active library tag filter ("" = all tags).
+    #[serde(default)]
+    pub library_tag: String,
+    /// Named LLM connection profiles; the active profile mirrors into `llm_*` on save/load.
+    #[serde(default)]
+    pub llm_profiles: Vec<LlmProfile>,
+    #[serde(default = "default_active_llm_profile")]
+    pub active_llm_profile: String,
 }
 
 fn default_base_url() -> String {
@@ -121,6 +154,10 @@ fn default_whisper_beam() -> u32 {
 
 fn default_whisper_batch() -> u32 {
     1
+}
+
+fn default_active_llm_profile() -> String {
+    "kimi".into()
 }
 
 fn default_silence_minutes() -> u32 {
@@ -174,6 +211,9 @@ impl Default for Settings {
             whisper_cpu_threads: 0,
             whisper_beam_size: default_whisper_beam(),
             whisper_batch_size: default_whisper_batch(),
+            library_tag: String::new(),
+            llm_profiles: vec![LlmProfile::kimi_default()],
+            active_llm_profile: default_active_llm_profile(),
         }
     }
 }
@@ -223,10 +263,95 @@ impl Settings {
     }
 
     pub fn load_from(path: &Path) -> Self {
-        fs::read_to_string(path)
+        let mut s: Settings = fs::read_to_string(path)
             .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+        s.ensure_llm_profiles();
+        s
+    }
+
+    pub fn ensure_llm_profiles(&mut self) {
+        if self.llm_profiles.is_empty() {
+            self.llm_profiles.push(LlmProfile {
+                name: "kimi".into(),
+                api_format: self.llm_api_format.clone(),
+                base_url: self.llm_base_url.clone(),
+                model: self.llm_model.clone(),
+                api_key: self.llm_api_key.clone(),
+            });
+            self.active_llm_profile = "kimi".into();
+        }
+        if !self.llm_profiles.iter().any(|p| p.name == self.active_llm_profile) {
+            self.active_llm_profile = self.llm_profiles[0].name.clone();
+        }
+        self.sync_active_llm_fields();
+    }
+
+    pub fn active_llm_index(&self) -> usize {
+        self.llm_profiles
+            .iter()
+            .position(|p| p.name == self.active_llm_profile)
+            .unwrap_or(0)
+    }
+
+    pub fn sync_active_llm_fields(&mut self) {
+        if let Some(p) = self.llm_profiles.get(self.active_llm_index()) {
+            self.llm_api_format = p.api_format.clone();
+            self.llm_base_url = p.base_url.clone();
+            self.llm_model = p.model.clone();
+            self.llm_api_key = p.api_key.clone();
+        }
+    }
+
+    fn unique_profile_name(&self, wanted: &str) -> String {
+        let base = wanted.trim();
+        let base = if base.is_empty() { "profile" } else { base };
+        if !self.llm_profiles.iter().any(|p| p.name.eq_ignore_ascii_case(base)) {
+            return base.to_string();
+        }
+        for i in 2..100 {
+            let cand = format!("{base}-{i}");
+            if !self.llm_profiles.iter().any(|p| p.name.eq_ignore_ascii_case(&cand)) {
+                return cand;
+            }
+        }
+        format!("{base}-{}", self.llm_profiles.len() + 1)
+    }
+
+    pub fn add_llm_profile(&mut self, name: &str) -> usize {
+        let clean = self.unique_profile_name(name);
+        let mut next = self.llm_profiles[self.active_llm_index()].clone();
+        next.name = clean.clone();
+        self.llm_profiles.push(next);
+        self.active_llm_profile = clean;
+        self.sync_active_llm_fields();
+        self.llm_profiles.len() - 1
+    }
+
+    pub fn remove_active_llm_profile(&mut self) -> bool {
+        if self.llm_profiles.len() <= 1 {
+            return false;
+        }
+        let idx = self.active_llm_index();
+        self.llm_profiles.remove(idx);
+        self.active_llm_profile = self.llm_profiles[0].name.clone();
+        self.sync_active_llm_fields();
+        true
+    }
+
+    pub fn rename_active_llm_profile(&mut self, new_name: &str) {
+        let trimmed = new_name.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let idx = self.active_llm_index();
+        let taken = self.llm_profiles.iter().enumerate().any(|(i, p)| i != idx && p.name.eq_ignore_ascii_case(trimmed));
+        if taken {
+            return;
+        }
+        self.llm_profiles[idx].name = trimmed.to_string();
+        self.active_llm_profile = trimmed.to_string();
     }
 
     pub fn save(&self) -> Result<()> {
@@ -292,6 +417,40 @@ fn pi_auth_path() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_llm_config_migrates_to_kimi_profile() {
+        let dir = std::env::temp_dir().join(format!("wettek-llm-mig-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("settings.json");
+        std::fs::write(&p, "{\"llm_model\":\"custom-kimi\",\"llm_base_url\":\"https://example.test/v1\",\"llm_api_format\":\"openai\"}").unwrap();
+        let s = Settings::load_from(&p);
+        assert_eq!(s.llm_profiles.len(), 1);
+        assert_eq!(s.llm_profiles[0].name, "kimi");
+        assert_eq!(s.active_llm_profile, "kimi");
+        assert_eq!(s.llm_model, "custom-kimi");
+        assert_eq!(s.llm_base_url, "https://example.test/v1");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn llm_profile_add_switch_remove_syncs_legacy_fields() {
+        let mut s = Settings::default();
+        s.llm_model = "kimi-for-coding".into();
+        s.sync_active_llm_fields();
+        s.add_llm_profile("local-granite");
+        let idx = s.active_llm_index();
+        s.llm_profiles[idx].base_url = "http://127.0.0.1:8080/v1".into();
+        s.llm_profiles[idx].model = "granite-4.2-3b".into();
+        s.sync_active_llm_fields();
+        assert_eq!(s.llm_base_url, "http://127.0.0.1:8080/v1");
+        s.active_llm_profile = "kimi".into();
+        s.sync_active_llm_fields();
+        assert_eq!(s.llm_model, "kimi-for-coding");
+        assert!(s.remove_active_llm_profile());
+        assert_eq!(s.llm_profiles.len(), 1);
+        assert!(!s.remove_active_llm_profile());
+    }
 
     #[test]
     fn sanitize_suffix_keeps_safe_chars() {

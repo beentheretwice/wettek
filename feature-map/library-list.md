@@ -49,3 +49,4 @@ Empty state shows "No recordings yet" + Start/Import actions; chip `transcribed`
 hides rows whose `transcript.md` is missing; search "roaming" lists content-hit
 chips with match counts.
 Wide empty state: shows the Notes pen logo (rounded card tile) + `Select a note`/`Sélectionnez une note` and note-first hint (no recorder waveform).
+Tag filter: `Étiquettes`/`Tags` ComboBox next to the date filter lists `# tag (count)` sorted by frequency; `Clear`/`effacer` resets status chips + date + tag. Rows show up to 3 `# tag` pills + `+N`.

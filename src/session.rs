@@ -67,6 +67,9 @@ pub struct SessionMeta {
     /// Raw meeting window title captured at record start (never overwritten by LLM titles).
     #[serde(default)]
     pub meeting_title: Option<String>,
+    /// User-assigned labels for filtering and grouping notes.
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 impl SessionMeta {
@@ -185,6 +188,34 @@ pub fn execute_delete(dir: &Path, choice: DeleteChoice) -> std::io::Result<()> {
 }
 
 /// Write `meta.json` atomically: tmp file + rename.
+pub fn normalize_tags(raw: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for item in raw {
+        for part in item.split(',') {
+            let clean = part.split_whitespace().collect::<Vec<_>>().join(" ");
+            let clean: String = clean.chars().take(32).collect();
+            if clean.is_empty() {
+                continue;
+            }
+            if !out.iter().any(|t| t.eq_ignore_ascii_case(&clean)) {
+                out.push(clean);
+            }
+            if out.len() >= 12 {
+                return out;
+            }
+        }
+    }
+    out
+}
+
+pub fn set_tags(dir: &Path, tags: &[String]) -> Result<()> {
+    let raw = fs::read_to_string(dir.join("meta.json"))?;
+    let mut meta: SessionMeta = serde_json::from_str(&raw)
+        .map_err(|e| crate::error::Error::Device(format!("corrupt meta.json: {e}")))?;
+    meta.tags = normalize_tags(tags);
+    write_meta(dir, &meta)
+}
+
 pub fn write_meta(dir: &Path, meta: &SessionMeta) -> Result<()> {
     let json = serde_json::to_string_pretty(meta)
         .map_err(|e| crate::error::Error::Device(format!("meta serialize: {e}")))?;
@@ -254,6 +285,33 @@ pub fn fmt_duration(secs: f64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn normalize_tags_trims_dedupes_and_caps() {
+        let tags = vec![
+            " budget ".to_string(),
+            "Budget".to_string(),
+            "   ".to_string(),
+            "client   call".to_string(),
+        ];
+        assert_eq!(normalize_tags(&tags), vec!["budget", "client call"]);
+    }
+
+    #[test]
+    fn tags_backward_compat_and_set_tags_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("notes-tags-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("meta.json"), r#"{"app":"t","started_at":"2026-12-18T10:00:00+01:00","stopped_at":"2026-12-18T10:01:00+01:00","paused_s":0.0,"tracks":[]}"#).unwrap();
+        let raw = std::fs::read_to_string(dir.join("meta.json")).unwrap();
+        let meta: SessionMeta = serde_json::from_str(&raw).unwrap();
+        assert!(meta.tags.is_empty());
+        set_tags(&dir, &["client".into(), "budget".into()]).unwrap();
+        let back = scan_sessions(&dir.parent().unwrap());
+        let _ = back;
+        let reloaded: SessionMeta = serde_json::from_str(&std::fs::read_to_string(dir.join("meta.json")).unwrap()).unwrap();
+        assert_eq!(reloaded.tags, vec!["client", "budget"]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     use super::*;
 
     #[test]
@@ -315,6 +373,7 @@ mod tests {
             meeting_app: Some("Teams".into()),
             continues_from: None,
             meeting_title: None,
+            tags: Vec::new(),
             tracks: vec![
                 (TrackKind::Mic, TrackMeta {
                     file: "mic.opus".into(),

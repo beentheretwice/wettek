@@ -84,3 +84,6 @@ Each transcription run appends  in the session folder (engine, ASR mode, languag
 ## What Proves It Works
 Title + transcript lines render (merged turns); `copy transcript` shows a
 green `copied` hint; context menu copies `[mm:ss] Speaker: text` to clipboard.
+Tags: header shows `# tag` pills with `×` remove + `+ Étiquette`/`+ Tag` inline editor (comma-separated, Enter/Ajouter commits via `session::set_tags` into `meta.json` `tags`, max 12 tags × 32 chars, case-insensitive dedupe).
+
+Delete dialog: native `egui::Modal` (`Surface::Dialog` frame + `Role::Dialog` style + dimmed backdrop), compact 16dp radios, right-aligned `Supprimer` (accessible white-on-red `danger_button_bg` ≥4.5:1 across all themes) + `Annuler`.

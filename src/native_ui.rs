@@ -160,6 +160,7 @@ fn convert(r: &native_theme::ResolvedTheme) -> Palette {
         } else {
             eframe::egui::Color32::from_rgb(0xD4, 0xA5, 0x7A)
         },
+        danger_button_bg: ui_theme::accent_surface_for_white(red),
     }
 }
 
@@ -169,6 +170,15 @@ mod tests {
 
     fn luminance(c: eframe::egui::Color32) -> f64 {
         ui_theme::relative_luminance(c)
+    }
+
+    #[test]
+    fn danger_button_has_aa_white_text_across_themes() {
+        for mode in [UiTheme::System, UiTheme::Win11Light, UiTheme::Default, UiTheme::Dark] {
+            let p = palette_of(mode);
+            let ratio = ui_theme::contrast_ratio(eframe::egui::Color32::WHITE, p.danger_button_bg);
+            assert!(ratio >= 4.5, "{mode:?}: white on danger_button_bg {ratio:.2}");
+        }
     }
 
     #[test]
