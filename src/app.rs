@@ -1718,9 +1718,10 @@ impl WettekApp {
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .constrain_to(ui.ctx().content_rect())
-                .frame(egui::Frame::window(ui.style()).inner_margin(egui::Margin { left: 28, right: 20, top: 14, bottom: 12 }))
+                .frame(ui.native_frame(native_theme_egui::Surface::Window))
+                .title_frame(ui.native_frame(native_theme_egui::Surface::WindowTitleBar))
                 .show(ui.ctx(), |ui| {
-                    ui.set_width(547.2);
+                    ui.native_set_style(native_theme_egui::Role::Dialog, Default::default());
                     let lang = self.lang;
                     let mut scroll = egui::ScrollArea::vertical()
                         .max_height((ui.ctx().content_rect().height() - 220.0).max(280.0))
@@ -1984,7 +1985,9 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                     let active = self.settings.llm_profiles[self.settings.active_llm_index()].clone();
                                     egui::Frame::group(ui.style())
                                         .fill(theme::cur().bg_card)
-                                        .inner_margin(egui::Margin::symmetric(10, 8))
+                                        .stroke(egui::Stroke::new(1.0, theme::cur().separator))
+                                        .corner_radius(crate::ui_theme::CARD_RADIUS)
+                                        .inner_margin(egui::Margin::symmetric(12, 8))
                                         .show(ui, |ui| {
                                             ui.set_width(ui.available_width());
                                             ui.horizontal(|ui| {
@@ -2599,7 +2602,7 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                 egui::Frame::default()
                     .fill(crate::ui_theme::tint_over(theme::cur().accent, theme::cur().bg_card, 18))
                     .inner_margin(egui::Margin::symmetric(8, 3))
-                    .corner_radius(4.0)
+                    .corner_radius(crate::ui_theme::CARD_RADIUS)
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
@@ -4410,7 +4413,7 @@ fn tag_pills(ui: &mut egui::Ui, tags: &[String]) {
         egui::Frame::default()
             .fill(crate::ui_theme::tint_over(theme::cur().accent, theme::cur().bg_card, 18))
             .inner_margin(egui::Margin::symmetric(6, 2))
-            .corner_radius(4.0)
+            .corner_radius(crate::ui_theme::CARD_RADIUS)
             .show(ui, |ui| {
                 ui.label(RichText::new(format!("# {tag}")).small().color(theme::cur().accent_text));
             });

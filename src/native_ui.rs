@@ -172,6 +172,23 @@ mod tests {
         ui_theme::relative_luminance(c)
     }
 
+
+    #[test]
+    fn window_surface_matches_theme_window_background() {
+        use native_theme_egui::Surface;
+        for mode in [UiTheme::System, UiTheme::Win11Light, UiTheme::Default, UiTheme::Dark] {
+            let atlas = build_atlas(mode).expect("atlas");
+            let scheme = if mode == UiTheme::Dark {
+                eframe::egui::Theme::Dark
+            } else {
+                eframe::egui::Theme::Light
+            };
+            let w = atlas.surface_frame(scheme, Surface::Window);
+            let expected = palette_of(mode).bg_window;
+            assert_eq!(w.fill, expected, "{mode:?}: Surface::Window fill must match theme window background");
+        }
+    }
+
     #[test]
     fn danger_button_has_aa_white_text_across_themes() {
         for mode in [UiTheme::System, UiTheme::Win11Light, UiTheme::Default, UiTheme::Dark] {
