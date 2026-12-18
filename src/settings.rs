@@ -329,6 +329,38 @@ impl Settings {
         self.llm_profiles.len() - 1
     }
 
+    pub fn upsert_llm_profile(&mut self, original_name: Option<&str>, profile: LlmProfile) -> bool {
+        let name = profile.name.trim().to_string();
+        if name.is_empty() || profile.base_url.trim().is_empty() || profile.model.trim().is_empty() {
+            return false;
+        }
+        let mut clean = profile;
+        clean.name = name.clone();
+        match original_name {
+            None => {
+                if self.llm_profiles.iter().any(|p| p.name.eq_ignore_ascii_case(&name)) {
+                    return false;
+                }
+                self.llm_profiles.push(clean);
+                self.active_llm_profile = name;
+                self.sync_active_llm_fields();
+                true
+            }
+            Some(orig) => {
+                let Some(idx) = self.llm_profiles.iter().position(|p| p.name == orig) else {
+                    return false;
+                };
+                if self.llm_profiles.iter().enumerate().any(|(i, p)| i != idx && p.name.eq_ignore_ascii_case(&name)) {
+                    return false;
+                }
+                self.llm_profiles[idx] = clean;
+                self.active_llm_profile = name;
+                self.sync_active_llm_fields();
+                true
+            }
+        }
+    }
+
     pub fn remove_active_llm_profile(&mut self) -> bool {
         if self.llm_profiles.len() <= 1 {
             return false;
@@ -431,6 +463,24 @@ mod tests {
         assert_eq!(s.llm_model, "custom-kimi");
         assert_eq!(s.llm_base_url, "https://example.test/v1");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn upsert_llm_profile_adds_and_edits_with_uniqueness_guard() {
+        let mut s = Settings::default();
+        let mut p = LlmProfile::kimi_default();
+        p.name = "local".into();
+        p.base_url = "http://127.0.0.1:8080/v1".into();
+        assert!(s.upsert_llm_profile(None, p.clone()));
+        assert_eq!(s.llm_profiles.len(), 2);
+        assert_eq!(s.active_llm_profile, "local");
+        assert!(!s.upsert_llm_profile(None, p.clone()), "duplicate name on add must fail");
+        p.model = "granite-4.2-3b".into();
+        assert!(s.upsert_llm_profile(Some("local"), p.clone()));
+        assert_eq!(s.llm_model, "granite-4.2-3b");
+        p.name = "kimi".into();
+        assert!(!s.upsert_llm_profile(Some("local"), p), "rename collision must fail");
+        assert_eq!(s.llm_profiles.len(), 2);
     }
 
     #[test]

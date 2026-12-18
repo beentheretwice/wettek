@@ -71,6 +71,11 @@ struct DetailPart {
     gap_before_s: f64,
 }
 
+struct ProfileDraft {
+    original_name: Option<String>,
+    profile: crate::settings::LlmProfile,
+}
+
 struct DetailData {
     dir: PathBuf,
     title: String,
@@ -182,8 +187,7 @@ pub struct WettekApp {
     selected_tag: Option<String>,
     tag_editor_open: bool,
     tag_draft: String,
-    show_new_profile_input: bool,
-    new_profile_name: String,
+    profile_editor: Option<ProfileDraft>,
     content_index: Option<std::sync::Arc<crate::search::ContentIndex>>,
     content_hits: Vec<(PathBuf, usize)>,
     index_building: bool,
@@ -345,8 +349,7 @@ impl WettekApp {
             selected_tag: if library_tag.trim().is_empty() { None } else { Some(library_tag) },
             tag_editor_open: false,
             tag_draft: String::new(),
-            show_new_profile_input: false,
-            new_profile_name: String::new(),
+            profile_editor: None,
             filters: crate::search::Filters::default(),
             content_index: None,
             content_hits: Vec::new(),
@@ -700,48 +703,174 @@ impl WettekApp {
         }
     }
 
+    fn profile_editor_modal(&mut self, ui: &mut egui::Ui) {
+        use crate::i18n::T;
+        let Some(mut draft) = self.profile_editor.take() else { return };
+        let lang = self.lang;
+        let is_new = draft.original_name.is_none();
+        let title = if is_new {
+            crate::i18n::tr(lang, T::NewProfileTitle)
+        } else {
+            crate::i18n::tr(lang, T::EditProfileTitle)
+        };
+        let mut keep_open = true;
+        egui::Modal::new(egui::Id::new("llm-profile-editor-modal"))
+            .frame(ui.native_frame(native_theme_egui::Surface::Dialog))
+            .backdrop_color(egui::Color32::from_black_alpha(90))
+            .show(ui.ctx(), |ui| {
+                ui.native_set_style(native_theme_egui::Role::Dialog, Default::default());
+                ui.set_width(capped_width(ui.available_width(), 400.0));
+                ui.label(RichText::new(title).text_style(egui::TextStyle::Heading).color(theme::cur().label).strong());
+                ui.add_space(8.0);
+                field_label(ui, crate::i18n::tr(lang, T::ProfileNameLabel));
+                input_scoped(ui, |ui| ui.add(
+                    egui::TextEdit::singleline(&mut draft.profile.name)
+                        .desired_width(f32::INFINITY)
+                        .margin(egui::Margin::symmetric(10, 12))
+                        .hint_text("kimi / local-granite"),
+                ));
+                field_label(ui, crate::i18n::tr(lang, T::ApiFormatLabel));
+                let cur_fmt = draft.profile.api_format.clone();
+                input_scoped(ui, |ui| {
+                    egui::ComboBox::from_id_salt("profile-editor-format")
+                        .width(ui.available_width())
+                        .selected_text(if cur_fmt == "anthropic" { "Anthropic (Messages API)" } else { "OpenAI-compatible" })
+                        .show_ui(ui, |ui| {
+                            for (code, label) in [("openai", "OpenAI-compatible"), ("anthropic", "Anthropic (Messages API)")] {
+                                if ui.selectable_label(cur_fmt == code, label).clicked() {
+                                    draft.profile.api_format = code.to_string();
+                                }
+                            }
+                        });
+                });
+                field_label(ui, crate::i18n::tr(lang, T::BaseUrl));
+                input_scoped(ui, |ui| ui.add(
+                    egui::TextEdit::singleline(&mut draft.profile.base_url)
+                        .desired_width(f32::INFINITY)
+                        .margin(egui::Margin::symmetric(10, 12))
+                        .hint_text(if cur_fmt == "anthropic" { "https://api.anthropic.com" } else { "https://api.kimi.com/coding/v1" }),
+                ));
+                field_label(ui, crate::i18n::tr(lang, T::Model));
+                input_scoped(ui, |ui| ui.add(
+                    egui::TextEdit::singleline(&mut draft.profile.model)
+                        .desired_width(f32::INFINITY)
+                        .margin(egui::Margin::symmetric(10, 12))
+                        .hint_text(if cur_fmt == "anthropic" { "claude-sonnet-4-5" } else { "kimi-for-coding" }),
+                ));
+                field_label(ui, crate::i18n::tr(lang, T::ApiKey));
+                input_scoped(ui, |ui| ui.add(
+                    egui::TextEdit::singleline(&mut draft.profile.api_key)
+                        .password(true)
+                        .desired_width(f32::INFINITY)
+                        .margin(egui::Margin::symmetric(10, 12))
+                        .hint_text("sk-…"),
+                ));
+                ui.add_space(12.0);
+                let valid = !draft.profile.name.trim().is_empty()
+                    && !draft.profile.base_url.trim().is_empty()
+                    && !draft.profile.model.trim().is_empty();
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(crate::i18n::tr(lang, T::Cancel))
+                                .min_size(egui::vec2(crate::ui_theme::MODAL_BTN_MIN_W, ui.spacing().interact_size.y)),
+                        )
+                        .clicked()
+                    {
+                        keep_open = false;
+                    }
+                    let submit_label = if is_new {
+                        crate::i18n::tr(lang, T::CreateBtn)
+                    } else {
+                        crate::i18n::tr(lang, T::Save)
+                    };
+                    if ui
+                        .add_enabled(
+                            valid,
+                            egui::Button::new(RichText::new(submit_label).color(egui::Color32::WHITE).strong())
+                                .fill(theme::cur().accent)
+                                .min_size(egui::vec2(crate::ui_theme::MODAL_BTN_PRIMARY_W, ui.spacing().interact_size.y)),
+                        )
+                        .clicked()
+                    {
+                        if self.settings.upsert_llm_profile(draft.original_name.as_deref(), draft.profile.clone()) {
+                            let _ = self.settings.save();
+                            keep_open = false;
+                        }
+                    }
+                });
+            });
+        if keep_open {
+            self.profile_editor = Some(draft);
+        }
+    }
+
     fn delete_dialog(&mut self, ui: &mut egui::Ui) {
         use crate::i18n::T;
         use crate::session::DeleteChoice;
         let Some(dir) = self.delete_target.clone() else { return };
         let lang = self.lang;
         let (mut confirm, mut cancel) = (false, false);
-        egui::Window::new(crate::i18n::tr(lang, T::DeleteTitle))
-                    .order(egui::Order::Foreground)
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .constrain_to(ui.ctx().content_rect())
+        let meta_line = self
+            .sessions
+            .iter()
+            .find(|s| s.dir == dir)
+            .and_then(|s| s.meta.as_ref())
+            .map(|m| {
+                format!(
+                    "{} · {}",
+                    crate::humantime::relative_title(lang, &m.started_at, crate::humantime::now_local()),
+                    crate::humantime::human_duration(m.duration_s())
+                )
+            })
+            .unwrap_or_else(|| pretty_name(&dir.file_name().unwrap_or_default().to_string_lossy()));
+        egui::Modal::new(egui::Id::new("delete-recording-modal"))
+            .frame(ui.native_frame(native_theme_egui::Surface::Dialog))
+            .backdrop_color(egui::Color32::from_black_alpha(90))
             .show(ui.ctx(), |ui| {
-                ui.set_width(capped_width(ui.available_width(), crate::ui_theme::DIALOG_MAX_WIDTH));
-                ui.label(RichText::new(middle_truncate(&pretty_name(
-                    &dir.file_name().unwrap_or_default().to_string_lossy(),
-                ), 48)).color(theme::cur().label_secondary));
+                ui.native_set_style(native_theme_egui::Role::Dialog, Default::default());
+                ui.set_width(capped_width(ui.available_width(), 380.0));
+                ui.label(
+                    RichText::new(crate::i18n::tr(lang, T::DeleteTitle))
+                        .text_style(egui::TextStyle::Heading)
+                        .color(theme::cur().label)
+                        .strong(),
+                );
+                ui.add_space(2.0);
+                ui.label(RichText::new(meta_line).small().color(theme::cur().label_secondary));
+                ui.add_space(8.0);
                 check_scoped(ui, false, |ui| {
+                    ui.spacing_mut().icon_width = 16.0;
+                    ui.spacing_mut().icon_width_inner = 8.0;
+                    ui.spacing_mut().item_spacing.y = 6.0;
                     ui.radio_value(&mut self.delete_choice, DeleteChoice::Summary, crate::i18n::tr(lang, T::DeleteChoiceSummary));
                     ui.radio_value(&mut self.delete_choice, DeleteChoice::SummaryTranscript, crate::i18n::tr(lang, T::DeleteChoiceSummaryTranscript));
                     ui.radio_value(&mut self.delete_choice, DeleteChoice::All, crate::i18n::tr(lang, T::DeleteChoiceAll));
                 });
-                ui.horizontal_wrapped(|ui| {
-                    if capped_button(
-                        ui,
-                        true,
-                        egui::Button::new(RichText::new(crate::i18n::tr(lang, T::Delete)).color(theme::cur().text_danger))
-                            .fill(theme::cur().bg_danger),
-                        crate::ui_theme::DIALOG_BUTTON_MAX_WIDTH,
-                    )
-                    .on_hover_text(crate::i18n::tr(lang, T::Delete))
-                    .clicked()
-                    {
-                        confirm = true;
-                    }
-                    if capped_button(
-                        ui,
-                        true,
-                        egui::Button::new(crate::i18n::tr(lang, T::Cancel)), crate::ui_theme::DIALOG_BUTTON_MAX_WIDTH)
-                    .clicked()
+                ui.add_space(12.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(crate::i18n::tr(lang, T::Cancel))
+                                .min_size(egui::vec2(crate::ui_theme::MODAL_BTN_MIN_W, ui.spacing().interact_size.y)),
+                        )
+                        .clicked()
                     {
                         cancel = true;
+                    }
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(crate::i18n::tr(lang, T::Delete))
+                                    .color(egui::Color32::WHITE)
+                                    .strong(),
+                            )
+                            .fill(theme::cur().danger_button_bg)
+                            .min_size(egui::vec2(crate::ui_theme::MODAL_BTN_PRIMARY_W, ui.spacing().interact_size.y)),
+                        )
+                        .clicked()
+                    {
+                        confirm = true;
                     }
                 });
             });
@@ -783,11 +912,13 @@ impl WettekApp {
         let (mut install, mut recheck, mut close, mut open_python) = (false, false, false, false);
         egui::Window::new(crate::i18n::tr(lang, T::SetupTitle))
                     .order(egui::Order::Foreground)
+                    .frame(ui.native_frame(native_theme_egui::Surface::Dialog))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .constrain_to(ui.ctx().content_rect())
             .show(ui.ctx(), |ui| {
+                ui.native_set_style(native_theme_egui::Role::Dialog, Default::default());
                 let Some(setup) = self.setup.as_mut() else { return };
                 ui.set_width(capped_width(ui.available_width(), crate::ui_theme::DIALOG_MAX_WIDTH));
                 ui.label(crate::i18n::tr(lang, T::SetupIntro));
@@ -1806,13 +1937,13 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionTranscr
 settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                             ui.indent("settings-sec-summaries", |ui| {
                                     field_label(ui, crate::i18n::tr(lang, crate::i18n::T::LlmProfileLabel));
+                                    let active_name = self.settings.active_llm_profile.clone();
                                     ui.horizontal(|ui| {
-                                        let active_name = self.settings.active_llm_profile.clone();
+                                        let profile_names: Vec<String> = self.settings.llm_profiles.iter().map(|p| p.name.clone()).collect();
                                         input_scoped(ui, |ui| {
                                             egui::ComboBox::from_id_salt("settings-llm-profile")
                                                 .selected_text(&active_name)
                                                 .show_ui(ui, |ui| {
-                                                    let profile_names: Vec<String> = self.settings.llm_profiles.iter().map(|p| p.name.clone()).collect();
                                                     for name in &profile_names {
                                                         if ui.selectable_label(*name == active_name, name).clicked() {
                                                             self.settings.active_llm_profile = name.clone();
@@ -1823,9 +1954,12 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                                     }
                                                 });
                                         });
-                                        if ui.button(crate::i18n::tr(lang, crate::i18n::T::AddProfileBtn)).clicked() {
-                                            self.show_new_profile_input = true;
-                                            self.new_profile_name.clear();
+                                        if ui.button(crate::i18n::tr(lang, crate::i18n::T::EditProfileBtn)).clicked() {
+                                            let p = self.settings.llm_profiles[self.settings.active_llm_index()].clone();
+                                            self.profile_editor = Some(ProfileDraft {
+                                                original_name: Some(p.name.clone()),
+                                                profile: p,
+                                            });
                                         }
                                         if ui
                                             .add_enabled(
@@ -1837,88 +1971,39 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                             self.settings.remove_active_llm_profile();
                                             let _ = self.settings.save();
                                         }
-                                    });
-                                    if self.show_new_profile_input {
-                                        ui.horizontal(|ui| {
-                                            let resp = input_scoped(ui, |ui| {
-                                                ui.add(
-                                                    egui::TextEdit::singleline(&mut self.new_profile_name)
-                                                        .desired_width(180.0)
-                                                        .hint_text(crate::i18n::tr(lang, crate::i18n::T::ProfileNameLabel)),
-                                                )
+                                        if ui.button(crate::i18n::tr(lang, crate::i18n::T::AddProfileBtn)).clicked() {
+                                            let mut p = self.settings.llm_profiles[self.settings.active_llm_index()].clone();
+                                            p.name = String::new();
+                                            self.profile_editor = Some(ProfileDraft {
+                                                original_name: None,
+                                                profile: p,
                                             });
-                                            let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                                            if (ui.small_button(crate::i18n::tr(lang, crate::i18n::T::AddBtn)).clicked() || enter)
-                                                && !self.new_profile_name.trim().is_empty()
-                                            {
-                                                self.settings.add_llm_profile(&self.new_profile_name);
-                                                let _ = self.settings.save();
-                                                self.show_new_profile_input = false;
-                                            }
-                                        });
-                                    }
-                                    field_label(ui, crate::i18n::tr(lang, crate::i18n::T::ProfileNameLabel));
-                                    {
-                                        let idx = self.settings.active_llm_index();
-                                        let mut name_buf = self.settings.llm_profiles[idx].name.clone();
-                                        if input_scoped(ui, |ui| ui.add(
-                                            egui::TextEdit::singleline(&mut name_buf)
-                                                .desired_width(f32::INFINITY)
-                                                .margin(egui::Margin::symmetric(10, 12)),
-                                        )).changed() {
-                                            self.settings.rename_active_llm_profile(&name_buf);
                                         }
-                                    }
-                                    let pidx = self.settings.active_llm_index();
-                                    field_label(ui, crate::i18n::tr(lang, crate::i18n::T::ApiFormatLabel));
-                                    let cur_fmt = self.settings.llm_profiles[pidx].api_format.clone();
-                                    input_scoped(ui, |ui| {
-                                        egui::ComboBox::from_id_salt("settings-api-format")
-                                        .selected_text(if cur_fmt == "anthropic" {
-                                            "Anthropic (Messages API)"
-                                        } else {
-                                            "OpenAI-compatible"
-                                        })
-                                        .show_ui(ui, |ui| {
-                                            for (code, label) in [
-                                                ("openai", "OpenAI-compatible"),
-                                                ("anthropic", "Anthropic (Messages API)"),
-                                            ] {
-                                                if ui.selectable_label(cur_fmt == code, label).clicked() {
-                                                    self.settings.llm_profiles[pidx].api_format = code.to_string();
-                                                }
-                                            }
-                                        });
                                     });
-                                    field_label(ui, crate::i18n::tr(lang, crate::i18n::T::BaseUrl));
-                                    input_scoped(ui, |ui| ui.add(
-                                        egui::TextEdit::singleline(&mut self.settings.llm_profiles[pidx].base_url)
-                                            .desired_width(f32::INFINITY)
-                                            .margin(egui::Margin::symmetric(10, 12))
-                                            .hint_text(if cur_fmt == "anthropic" {
-                                                "https://api.anthropic.com"
+                                    ui.add_space(4.0);
+                                    let active = self.settings.llm_profiles[self.settings.active_llm_index()].clone();
+                                    egui::Frame::group(ui.style())
+                                        .fill(theme::cur().bg_card)
+                                        .inner_margin(egui::Margin::symmetric(10, 8))
+                                        .show(ui, |ui| {
+                                            ui.set_width(ui.available_width());
+                                            ui.horizontal(|ui| {
+                                                ui.label(RichText::new(&active.name).strong().color(theme::cur().label));
+                                                ui.label(
+                                                    RichText::new(if active.api_format == "anthropic" { "Anthropic" } else { "OpenAI-compatible" })
+                                                        .small()
+                                                        .color(theme::cur().accent_text),
+                                                );
+                                            });
+                                            ui.label(RichText::new(format!("{}: {}", crate::i18n::tr(lang, crate::i18n::T::EndpointLabel), active.base_url)).small().color(theme::cur().label_secondary));
+                                            ui.label(RichText::new(format!("{}: {}", crate::i18n::tr(lang, crate::i18n::T::Model), active.model)).small().color(theme::cur().label_secondary));
+                                            let key_state = if active.api_key.trim().is_empty() {
+                                                crate::i18n::tr(lang, crate::i18n::T::KeyFromAuth)
                                             } else {
-                                                "https://api.kimi.com/coding/v1"
-                                            }),
-                                    ));
-                                    if cur_fmt == "anthropic" {
-                                        ui.label(RichText::new(crate::i18n::tr(lang, crate::i18n::T::AnthropicUrlHint)).small().color(theme::cur().label_secondary));
-                                    }
-                                    field_label(ui, crate::i18n::tr(lang, crate::i18n::T::Model));
-                                    input_scoped(ui, |ui| ui.add(
-                                        egui::TextEdit::singleline(&mut self.settings.llm_profiles[pidx].model)
-                                            .desired_width(f32::INFINITY)
-                                            .margin(egui::Margin::symmetric(10, 12))
-                                            .hint_text("kimi-for-coding"),
-                                    ));
-                                    field_label(ui, crate::i18n::tr(lang, crate::i18n::T::ApiKey));
-                                    input_scoped(ui, |ui| ui.add(
-                                        egui::TextEdit::singleline(&mut self.settings.llm_profiles[pidx].api_key)
-                                            .password(true)
-                                            .desired_width(f32::INFINITY)
-                                            .margin(egui::Margin::symmetric(10, 12))
-                                            .hint_text("sk-…"),
-                                    ));
+                                                crate::i18n::tr(lang, crate::i18n::T::KeyConfigured)
+                                            };
+                                            ui.label(RichText::new(format!("{}: {key_state}", crate::i18n::tr(lang, crate::i18n::T::ApiKey))).small().color(theme::cur().label_secondary));
+                                        });
                                     field_label(ui, crate::i18n::tr(lang, crate::i18n::T::MaxChars));
                                     input_scoped(ui, |ui| ui.add(egui::DragValue::new(&mut self.settings.max_transcript_chars).range(10_000..=1_000_000)));
                                     field_label(ui, crate::i18n::tr(lang, crate::i18n::T::SummaryLangLabel));
@@ -2727,12 +2812,14 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                 let mut close = false;
                 egui::Window::new(crate::i18n::tr(lang, T::TipCopy))
                     .order(egui::Order::Foreground)
+                    .frame(ui.native_frame(native_theme_egui::Surface::Dialog))
                     .collapsible(false)
                     .resizable(false)
                     .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                     .constrain_to(ui.ctx().content_rect())
                     .show(ui.ctx(), |ui| {
                         ui.set_width(capped_width(ui.available_width(), crate::ui_theme::DIALOG_MAX_WIDTH));
+                        ui.native_set_style(native_theme_egui::Role::Dialog, Default::default());
                         if data.summary.is_some() {
                             if capped_button(
                                 ui,
@@ -2822,12 +2909,14 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                 let mut close = false;
                 egui::Window::new(crate::i18n::tr(lang, T::CitationsTitle))
                     .order(egui::Order::Foreground)
+                    .frame(ui.native_frame(native_theme_egui::Surface::Dialog))
                     .collapsible(false)
                     .resizable(false)
                     .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                     .constrain_to(ui.ctx().content_rect())
                     .show(ui.ctx(), |ui| {
                         ui.set_width(capped_width(ui.available_width(), crate::ui_theme::DIALOG_MAX_WIDTH));
+                        ui.native_set_style(native_theme_egui::Role::Dialog, Default::default());
                         egui::ScrollArea::vertical()
                             .max_height((ui.ctx().content_rect().height() * 0.5).max(160.0))
                             .auto_shrink([false, true])
@@ -3725,7 +3814,11 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
     }
 
     fn search_bar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
+        let has_active_filters = !self.filters.is_empty()
+            || self.date_filter != crate::search::DateFilter::All
+            || self.selected_tag.is_some()
+            || !self.query.trim().is_empty();
+        ui.horizontal(|ui| {
             let chip = |ui: &mut egui::Ui, on: bool, label: &str, tip: &str| {
                 let text = RichText::new(label);
                 let btn = if on {
@@ -3746,40 +3839,91 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
             if chip(ui, self.filters.todo, crate::i18n::tr(self.lang, crate::i18n::T::TodoFilter), crate::i18n::tr(self.lang, crate::i18n::T::TipChipTodo)) {
                 self.filters.todo = !self.filters.todo;
             }
-            if (!self.filters.is_empty() || self.date_filter != crate::search::DateFilter::All)
-                && chip(ui, false, crate::i18n::tr(self.lang, crate::i18n::T::Clear), crate::i18n::tr(self.lang, crate::i18n::T::ClearSearchFilters))
-            {
-                self.filters = crate::search::Filters::default();
-                self.set_date_filter(crate::search::DateFilter::All);
+            if has_active_filters {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(crate::i18n::tr(self.lang, crate::i18n::T::Clear))
+                                    .small()
+                                    .color(theme::cur().accent_text),
+                            )
+                            .frame(false),
+                        )
+                        .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::ClearSearchFilters))
+                        .clicked()
+                    {
+                        self.filters = crate::search::Filters::default();
+                        self.set_date_filter(crate::search::DateFilter::All);
+                        self.set_selected_tag(None);
+                        self.query.clear();
+                    }
+                });
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let cur = self.date_filter;
-                let label = crate::i18n::tr(self.lang, cur.i18n_key());
-                let resp = egui::ComboBox::from_id_salt("library-date-filter")
-                    .selected_text(RichText::new(label).color(theme::cur().label_secondary))
-                    .show_ui(ui, |ui| {
-                        for opt in crate::search::DateFilter::ALL {
-                            let opt_label = crate::i18n::tr(self.lang, opt.i18n_key());
-                            if ui.selectable_label(cur == opt, opt_label).clicked() {
-                                self.set_date_filter(opt);
-                                ui.close();
-                            }
-                        }
-                    });
-                resp.response.on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::FilterByDate));
-            });
         });
         ui.add_space(4.0);
-        input_scoped(ui, |ui| {
+        ui.horizontal(|ui| {
+            let all_tags_label = crate::i18n::tr(self.lang, crate::i18n::T::AllTags);
+            let cur_tag_label = self
+                .selected_tag
+                .as_ref()
+                .map(|t| format!("# {t}"))
+                .unwrap_or_else(|| crate::i18n::tr(self.lang, crate::i18n::T::FilterByTag).to_string());
+            let tag_resp = egui::ComboBox::from_id_salt("library-tag-filter")
+                .selected_text(RichText::new(cur_tag_label).color(if self.selected_tag.is_some() { theme::cur().accent_text } else { theme::cur().label_secondary }))
+                .show_ui(ui, |ui| {
+                    if ui.selectable_label(self.selected_tag.is_none(), all_tags_label).clicked() {
+                        self.set_selected_tag(None);
+                        ui.close();
+                    }
+                    for (tag, count) in crate::search::collect_tags(&self.sessions) {
+                        let sel = self.selected_tag.as_deref().is_some_and(|t| t.eq_ignore_ascii_case(&tag));
+                        if ui.selectable_label(sel, format!("# {tag} ({count})")).clicked() {
+                            self.set_selected_tag(Some(tag));
+                            ui.close();
+                        }
+                    }
+                });
+            tag_resp.response.on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::FilterByTag));
+            let cur = self.date_filter;
+            let label = crate::i18n::tr(self.lang, cur.i18n_key());
+            let resp = egui::ComboBox::from_id_salt("library-date-filter")
+                .selected_text(RichText::new(label).color(if cur != crate::search::DateFilter::All { theme::cur().accent_text } else { theme::cur().label_secondary }))
+                .show_ui(ui, |ui| {
+                    for opt in crate::search::DateFilter::ALL {
+                        let opt_label = crate::i18n::tr(self.lang, opt.i18n_key());
+                        if ui.selectable_label(cur == opt, opt_label).clicked() {
+                            self.set_date_filter(opt);
+                            ui.close();
+                        }
+                    }
+                });
+            resp.response.on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::FilterByDate));
+        });
+        ui.add_space(6.0);
+        let search_resp = input_scoped(ui, |ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.query)
                     .id(egui::Id::new("search-field"))
                     .desired_width(f32::INFINITY)
-                    .margin(egui::Margin::symmetric(10, 12))
+                    .margin(egui::Margin {
+                        left: 28,
+                        right: 10,
+                        top: 10,
+                        bottom: 10,
+                    })
                     .hint_text(crate::i18n::tr(self.lang, crate::i18n::T::SearchPlaceholder)),
             )
-            .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::SearchHint));
+            .on_hover_text(crate::i18n::tr(self.lang, crate::i18n::T::SearchHint))
         });
+        let icon_col = if self.query.is_empty() { theme::cur().label_secondary } else { theme::cur().accent_text };
+        let c = egui::pos2(search_resp.rect.left() + 14.0, search_resp.rect.center().y - 0.5);
+        let stroke = egui::Stroke::new(1.4, icon_col);
+        ui.painter().circle_stroke(c, 4.5, stroke);
+        ui.painter().line_segment(
+            [egui::pos2(c.x + 3.4, c.y + 3.4), egui::pos2(c.x + 6.4, c.y + 6.4)],
+            stroke,
+        );
 
         let terms = crate::search::split_terms(&self.query);
         if terms.join(" ").len() >= 2 {
@@ -3845,6 +3989,7 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                     self.query.clear();
                     self.filters = crate::search::Filters::default();
                     self.set_date_filter(crate::search::DateFilter::All);
+                    self.set_selected_tag(None);
                 }
             });
         }
@@ -4609,6 +4754,7 @@ impl eframe::App for WettekApp {
         self.top_infobar(ui);
         self.setup_dialog(ui);
         self.delete_dialog(ui);
+        self.profile_editor_modal(ui);
 
         if two_pane_widths(ui.available_width()).is_none()
             && let View::Detail(mut data) = std::mem::replace(&mut self.view, View::List)
