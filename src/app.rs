@@ -3062,20 +3062,31 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                         );
                                         if editing {
                                             if let Some(be) = &mut self.block_editor {
-                                                let mut resp = ui.add(
+                                                let clear = egui::Color32::TRANSPARENT;
+                                                let measure = ui.add(egui::Label::new(markdown_job(
+                                                    ui,
+                                                    &task.text,
+                                                    clear,
+                                                    false,
+                                                )));
+                                                let rect = measure.rect;
+                                                let mut child = ui.new_child(
+                                                    egui::UiBuilder::new()
+                                                        .max_rect(rect)
+                                                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                                                );
+                                                let resp = child.add(
                                                     egui::TextEdit::singleline(&mut be.buffer)
                                                         .frame(egui::Frame::NONE)
-                                                        .desired_width((text_w - 32.0).max(60.0))
+                                                        .desired_width(rect.width())
                                                         .text_color(text_color_for(task.done)),
                                                 );
-                                                self.editor_rect = Some(resp.rect);
                                                 resp.request_focus();
+                                                self.editor_rect = Some(rect);
                                                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                                                     self.editor_cancel = true;
                                                 }
-                                                if resp.lost_focus()
-                                                    || ui.input(|i| i.key_pressed(egui::Key::Enter))
-                                                {
+                                                if resp.lost_focus() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                                                     self.editor_commit = true;
                                                 }
                                             }
@@ -3093,7 +3104,11 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                                         egui::Label::new(markdown_job(ui, &task.text, text_color_for(done), false))
                                                             .sense(egui::Sense::click()),
                                                     );
-                                                    if lr.clicked() {
+                                                    if lr.clicked()
+                                                        && self.block_editor.as_ref().map_or(true, |be| {
+                                                            be.target != EditTarget::SummaryLine(idx)
+                                                        })
+                                                    {
                                                         self.editor_intent = Some(EditTarget::SummaryLine(idx));
                                                     }
                                                 },
@@ -3123,20 +3138,31 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                             );
                                             if editing {
                                                 if let Some(be) = &mut self.block_editor {
-                                                    let mut resp = ui.add(
+                                                    let clear = egui::Color32::TRANSPARENT;
+                                                    let measure = ui.add(egui::Label::new(markdown_job(
+                                                        ui,
+                                                        &display_text,
+                                                        clear,
+                                                        false,
+                                                    )));
+                                                    let rect = measure.rect;
+                                                    let mut child = ui.new_child(
+                                                        egui::UiBuilder::new()
+                                                            .max_rect(rect)
+                                                            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                                                    );
+                                                    let resp = child.add(
                                                         egui::TextEdit::singleline(&mut be.buffer)
                                                             .frame(egui::Frame::NONE)
-                                                            .desired_width(text_w)
+                                                            .desired_width(rect.width())
                                                             .text_color(theme::cur().label),
                                                     );
-                                                    self.editor_rect = Some(resp.rect);
                                                     resp.request_focus();
+                                                    self.editor_rect = Some(rect);
                                                     if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                                                         self.editor_cancel = true;
                                                     }
-                                                    if resp.lost_focus()
-                                                        || ui.input(|i| i.key_pressed(egui::Key::Enter))
-                                                    {
+                                                    if resp.lost_focus() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                                                         self.editor_commit = true;
                                                     }
                                                 }
@@ -3144,7 +3170,11 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                                 let lr = ui.add(
                                                     egui::Label::new(markdown_job(ui, &display_text, theme::cur().label, is_heading)).sense(egui::Sense::click()),
                                                 );
-                                                if lr.clicked() {
+                                                if lr.clicked()
+                                                    && self.block_editor.as_ref().map_or(true, |be| {
+                                                        be.target != EditTarget::SummaryLine(idx)
+                                                    })
+                                                {
                                                     self.editor_intent = Some(EditTarget::SummaryLine(idx));
                                                 }
                                             }
@@ -3408,24 +3438,33 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                                     } else {
                                                         theme::cur().label
                                                     };
-                                                    let mut resp = ui.add(
+                                                    let clear = egui::Color32::TRANSPARENT;
+                                                    let no_terms: Vec<String> = Vec::new();
+                                                    let buffer = be.buffer.clone();
+                                                    let measure = ui.scope(|ui| {
+                                                        highlighted_text(ui, &buffer, &no_terms, clear, clear);
+                                                    });
+                                                    let rect = measure.response.rect;
+                                                    let mut child = ui.new_child(
+                                                        egui::UiBuilder::new()
+                                                            .max_rect(rect)
+                                                            .layout(egui::Layout::top_down(egui::Align::Min)),
+                                                    );
+                                                    let resp = child.add(
                                                         egui::TextEdit::multiline(&mut be.buffer)
                                                             .frame(egui::Frame::NONE)
-                                                            .desired_width(text_w)
+                                                            .desired_width(rect.width())
                                                             .text_color(bubble_fg),
                                                     );
-                                                    self.editor_rect = Some(resp.rect);
                                                     resp.request_focus();
-                                                    if resp.has_focus()
-                                                        && ui.input(|i| i.key_pressed(egui::Key::Escape))
-                                                    {
+                                                    self.editor_rect = Some(rect);
+                                                    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                                                         self.editor_cancel = true;
                                                     }
                                                     if resp.lost_focus()
-                                                        || (resp.has_focus()
-                                                            && ui.input(|i| {
-                                                                i.modifiers.ctrl && i.key_pressed(egui::Key::Enter)
-                                                            }))
+                                                        || ui.input(|i| {
+                                                            i.modifiers.ctrl && i.key_pressed(egui::Key::Enter)
+                                                        })
                                                     {
                                                         self.editor_commit = true;
                                                     }
@@ -4926,42 +4965,42 @@ fn revert_chip(ui: &mut egui::Ui, id: egui::Id, anchor: egui::Pos2, tooltip: &st
     if t <= 0.02 {
         return false;
     }
-    let size = egui::vec2(crate::ui_theme::ITEM_CHIP, crate::ui_theme::ITEM_CHIP);
-    let rect = egui::Rect::from_min_size(egui::pos2(anchor.x - size.x, anchor.y - size.y), size);
-    let mut clicked = false;
-    let _ = ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
-        ui.multiply_opacity(t);
-        let btn = egui::Button::new("")
-            .fill(theme::cur().bg_card)
-            .stroke(egui::Stroke::new(1.0, theme::cur().separator))
-            .min_size(size)
-            .corner_radius(egui::CornerRadius::same(crate::ui_theme::CARD_RADIUS));
-        let r = ui.add(btn).on_hover_text(tooltip);
-        clicked = r.clicked();
-        if ui.is_rect_visible(r.rect) {
-            let h = r.rect.height();
-            let c = r.rect.center();
-            let rad = h * 0.26;
-            let col = if r.hovered() { theme::cur().accent_text } else { theme::cur().label_secondary };
-            let stroke = egui::Stroke::new((h * 0.07).max(1.3), col);
-            let (a0, a1) = (crate::ui_theme::CHIP_ARC_START, crate::ui_theme::CHIP_ARC_END);
-            let pts: Vec<egui::Pos2> = (0..=12)
-                .map(|i| {
-                    let a = a0 + (a1 - a0) * i as f32 / 12.0;
-                    c + egui::vec2(a.cos(), a.sin()) * rad
-                })
-                .collect();
-            ui.painter().add(egui::Shape::line(pts, stroke));
-            let tip_at = c + egui::vec2(a0.cos(), a0.sin()) * rad;
-            let back = a0 + std::f32::consts::PI;
-            let wing = h * 0.11;
-            let p1 = tip_at + egui::vec2((back - 0.5).cos(), (back - 0.5).sin()) * wing;
-            let p2 = tip_at + egui::vec2((back + 0.5).cos(), (back + 0.5).sin()) * wing;
-            ui.painter().add(egui::Shape::line(vec![tip_at, p1], stroke));
-            ui.painter().add(egui::Shape::line(vec![tip_at, p2], stroke));
-        }
-    });
-    clicked
+    let size = crate::ui_theme::ITEM_CHIP;
+    let rect = egui::Rect::from_min_size(
+        egui::pos2(anchor.x - size, anchor.y - size),
+        egui::vec2(size, size),
+    );
+    let resp = ui.interact(rect, id, egui::Sense::click()).on_hover_text(tooltip);
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter_at(rect);
+        let mut bg = theme::cur().bg_card;
+        bg[3] = (bg.a() as f32 * t * 0.9).round() as u8;
+        painter.rect_filled(rect, egui::CornerRadius::same((size * 0.5) as u8), bg);
+        let c = rect.center();
+        let rad = size * 0.26;
+        let col = if resp.hovered() {
+            theme::cur().accent_text
+        } else {
+            theme::cur().label_secondary
+        };
+        let stroke = egui::Stroke::new((size * 0.07).max(1.3), col);
+        let (a0, a1) = (crate::ui_theme::CHIP_ARC_START, crate::ui_theme::CHIP_ARC_END);
+        let pts: Vec<egui::Pos2> = (0..=12)
+            .map(|i| {
+                let a = a0 + (a1 - a0) * i as f32 / 12.0;
+                c + egui::vec2(a.cos(), a.sin()) * rad
+            })
+            .collect();
+        painter.add(egui::Shape::line(pts, stroke));
+        let tip_at = c + egui::vec2(a0.cos(), a0.sin()) * rad;
+        let back = a0 + std::f32::consts::PI;
+        let wing = size * 0.11;
+        let p1 = tip_at + egui::vec2((back - 0.5).cos(), (back - 0.5).sin()) * wing;
+        let p2 = tip_at + egui::vec2((back + 0.5).cos(), (back + 0.5).sin()) * wing;
+        painter.add(egui::Shape::line(vec![tip_at, p1], stroke));
+        painter.add(egui::Shape::line(vec![tip_at, p2], stroke));
+    }
+    resp.clicked()
 }
 
 fn bubble_frame(
