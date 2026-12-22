@@ -902,6 +902,13 @@ impl WettekApp {
                     ui.spacing_mut().icon_width = 16.0;
                     ui.spacing_mut().icon_width_inner = 8.0;
                     ui.spacing_mut().item_spacing.y = 6.0;
+                    let label_col = theme::cur().label;
+                    let accent = theme::cur().accent;
+                    let widgets = &mut ui.visuals_mut().widgets;
+                    widgets.inactive.bg_stroke = egui::Stroke::new(1.5, label_col);
+                    widgets.hovered.bg_stroke = egui::Stroke::new(1.6, label_col);
+                    widgets.active.bg_stroke = egui::Stroke::new(1.6, accent);
+                    widgets.active.fg_stroke = egui::Stroke::new(1.0, accent);
                     ui.radio_value(&mut self.delete_choice, DeleteChoice::Summary, crate::i18n::tr(lang, T::DeleteChoiceSummary));
                     ui.radio_value(&mut self.delete_choice, DeleteChoice::SummaryTranscript, crate::i18n::tr(lang, T::DeleteChoiceSummaryTranscript));
                     ui.radio_value(&mut self.delete_choice, DeleteChoice::All, crate::i18n::tr(lang, T::DeleteChoiceAll));
@@ -3070,7 +3077,8 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                                     ui,
                                                     &task.text,
                                                     clear,
-                                                    false,
+                                                    None,
+                                                    theme::cur().accent_text,
                                                 )));
                                                 let rect = measure.rect;
                                                 let mut child = ui.new_child(
@@ -3104,7 +3112,7 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                                     if ui.checkbox(&mut toggled, "").changed() {
                                                         done = toggled;
                                                     }
-                                                    let job = markdown_job(ui, &task.text, text_color_for(done), false);
+                                                    let job = markdown_job(ui, &task.text, text_color_for(done), None, theme::cur().accent_text);
                                                     let lr = ui.add(
                                                         egui::Label::new(job.clone()).sense(egui::Sense::click()),
                                                     ).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -3150,7 +3158,8 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                                         ui,
                                                         &display_text,
                                                         clear,
-                                                        false,
+                                                        None,
+                                                        theme::cur().accent_text,
                                                     )));
                                                     let rect = measure.rect;
                                                     let mut child = ui.new_child(
@@ -3175,7 +3184,13 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                                     }
                                                 }
                                             } else {
-                                                let job = markdown_job(ui, &display_text, theme::cur().label, is_heading);
+                                                let job = markdown_job(
+                                        ui,
+                                        &display_text,
+                                        theme::cur().label,
+                                        if is_heading { Some(theme::cur().label) } else { None },
+                                        theme::cur().accent_text,
+                                    );
                                                 let lr = ui.add(
                                                     egui::Label::new(job.clone()).sense(egui::Sense::click()),
                                                 ).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -3454,7 +3469,11 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                                     let no_terms: Vec<String> = Vec::new();
                                                     let buffer = be.buffer.clone();
                                                     let measure = ui.scope(|ui| {
-                                                        highlighted_text(ui, &buffer, &no_terms, clear, clear);
+                                                        if find_terms.is_empty() {
+                                                            ui.label(markdown_job(ui, &buffer, clear, None, clear));
+                                                        } else {
+                                                            highlighted_text(ui, &buffer, &no_terms, clear, clear);
+                                                        }
                                                     });
                                                     let rect = measure.response.rect;
                                                     let mut child = ui.new_child(
@@ -3482,22 +3501,27 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                                         self.editor_commit = true;
                                                     }
                                                 }
-                                            } else if is_user {
-                                                highlighted_text(
-                                                    ui,
-                                                    &u.text,
-                                                    &find_terms,
-                                                    theme::cur().user_bubble_fg,
-                                                    theme::cur().user_bubble_hit,
-                                                );
                                             } else {
-                                                highlighted_text(
-                                                    ui,
-                                                    &u.text,
-                                                    &find_terms,
-                                                    theme::cur().label,
-                                                    theme::cur().accent_text,
-                                                );
+                                                let fg = if is_user {
+                                                    theme::cur().user_bubble_fg
+                                                } else {
+                                                    theme::cur().label
+                                                };
+                                                if find_terms.is_empty() {
+                                                    let emph = if is_user {
+                                                        theme::cur().user_bubble_hit
+                                                    } else {
+                                                        theme::cur().accent_text
+                                                    };
+                                                    ui.label(markdown_job(ui, &u.text, fg, None, emph));
+                                                } else {
+                                                    let hit = if is_user {
+                                                        theme::cur().user_bubble_hit
+                                                    } else {
+                                                        theme::cur().accent_text
+                                                    };
+                                                    highlighted_text(ui, &u.text, &find_terms, fg, hit);
+                                                }
                                             }
                                         });
                                     },
@@ -4979,7 +5003,13 @@ fn md_segments(text: &str) -> Vec<(String, u8)> {
     merged
 }
 
-fn markdown_job(ui: &egui::Ui, text: &str, color: egui::Color32, strong: bool) -> egui::text::LayoutJob {
+fn markdown_job(
+    ui: &egui::Ui,
+    text: &str,
+    color: egui::Color32,
+    heading_color: Option<egui::Color32>,
+    emph_color: egui::Color32,
+) -> egui::text::LayoutJob {
     let base_size = egui::TextStyle::Body.resolve(ui.style()).size;
     let mut job = egui::text::LayoutJob::default();
     let transparent = color == egui::Color32::TRANSPARENT;
@@ -4989,10 +5019,12 @@ fn markdown_job(ui: &egui::Ui, text: &str, color: egui::Color32, strong: bool) -
             color,
             ..Default::default()
         };
-        if !transparent && strong {
-            fmt.color = theme::cur().label;
+        if let Some(hc) = heading_color {
+            if !transparent {
+                fmt.color = hc;
+            }
         } else if !transparent && (flags & MD_STRONG != 0 || flags & MD_CODE != 0) {
-            fmt.color = theme::cur().accent_text;
+            fmt.color = emph_color;
         }
         if flags & MD_EM != 0 {
             fmt.italics = true;
