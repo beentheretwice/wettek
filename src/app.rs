@@ -3069,17 +3069,12 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                                         .text_color(text_color_for(task.done)),
                                                 );
                                                 self.editor_rect = Some(resp.rect);
-                                                if !resp.has_focus() {
-                                                    resp.request_focus();
-                                                }
-                                                if resp.has_focus()
-                                                    && ui.input(|i| i.key_pressed(egui::Key::Escape))
-                                                {
+                                                resp.request_focus();
+                                                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                                                     self.editor_cancel = true;
                                                 }
                                                 if resp.lost_focus()
-                                                    || (resp.has_focus()
-                                                        && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                                                    || ui.input(|i| i.key_pressed(egui::Key::Enter))
                                                 {
                                                     self.editor_commit = true;
                                                 }
@@ -3135,17 +3130,12 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                                             .text_color(theme::cur().label),
                                                     );
                                                     self.editor_rect = Some(resp.rect);
-                                                    if !resp.has_focus() {
-                                                        resp.request_focus();
-                                                    }
-                                                    if resp.has_focus()
-                                                        && ui.input(|i| i.key_pressed(egui::Key::Escape))
-                                                    {
+                                                    resp.request_focus();
+                                                    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                                                         self.editor_cancel = true;
                                                     }
                                                     if resp.lost_focus()
-                                                        || (resp.has_focus()
-                                                            && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                                                        || ui.input(|i| i.key_pressed(egui::Key::Enter))
                                                     {
                                                         self.editor_commit = true;
                                                     }
@@ -3413,16 +3403,19 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                             );
                                             if editing {
                                                 if let Some(be) = &mut self.block_editor {
+                                                    let bubble_fg = if is_user {
+                                                        theme::cur().user_bubble_fg
+                                                    } else {
+                                                        theme::cur().label
+                                                    };
                                                     let mut resp = ui.add(
                                                         egui::TextEdit::multiline(&mut be.buffer)
                                                             .frame(egui::Frame::NONE)
-                                                            .desired_width(content_max)
-                                                            .text_color(theme::cur().user_bubble_fg),
+                                                            .desired_width(text_w)
+                                                            .text_color(bubble_fg),
                                                     );
                                                     self.editor_rect = Some(resp.rect);
-                                                    if !resp.has_focus() {
-                                                        resp.request_focus();
-                                                    }
+                                                    resp.request_focus();
                                                     if resp.has_focus()
                                                         && ui.input(|i| i.key_pressed(egui::Key::Escape))
                                                     {
