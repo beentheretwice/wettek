@@ -4938,15 +4938,16 @@ fn md_segments(text: &str) -> Vec<(String, u8)> {
 fn markdown_job(ui: &egui::Ui, text: &str, color: egui::Color32, strong: bool) -> egui::text::LayoutJob {
     let base_size = egui::TextStyle::Body.resolve(ui.style()).size;
     let mut job = egui::text::LayoutJob::default();
+    let transparent = color == egui::Color32::TRANSPARENT;
     for (seg, flags) in md_segments(text) {
         let mut fmt = egui::TextFormat {
             font_id: egui::FontId::proportional(base_size),
             color,
             ..Default::default()
         };
-        if strong {
+        if !transparent && strong {
             fmt.color = theme::cur().label;
-        } else if flags & MD_STRONG != 0 || flags & MD_CODE != 0 {
+        } else if !transparent && (flags & MD_STRONG != 0 || flags & MD_CODE != 0) {
             fmt.color = theme::cur().accent_text;
         }
         if flags & MD_EM != 0 {
