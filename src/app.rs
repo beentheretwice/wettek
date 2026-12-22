@@ -156,6 +156,7 @@ pub struct WettekApp {
     last_active_turn: Option<usize>,
     scroll_anim: Option<(f32, f32, std::time::Instant)>,
     block_editor: Option<BlockEditor>,
+    editor_rect: Option<egui::Rect>,
     editor_intent: Option<EditTarget>,
     editor_commit: bool,
     editor_cancel: bool,
@@ -344,6 +345,7 @@ impl WettekApp {
             last_active_turn: None,
             scroll_anim: None,
             block_editor: None,
+            editor_rect: None,
             editor_intent: None,
             editor_commit: false,
             editor_cancel: false,
@@ -471,6 +473,7 @@ impl WettekApp {
         self.view_full_meeting = false;
         self.turns_shown = 60;
         self.block_editor = None;
+        self.editor_rect = None;
         self.editor_intent = None;
         self.editor_commit = false;
         self.editor_cancel = false;
@@ -3061,9 +3064,11 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                             if let Some(be) = &mut self.block_editor {
                                                 let mut resp = ui.add(
                                                     egui::TextEdit::singleline(&mut be.buffer)
+                                                        .frame(egui::Frame::NONE)
                                                         .desired_width((text_w - 32.0).max(60.0))
-                                                        .margin(egui::Margin::symmetric(6, 3)),
+                                                        .text_color(text_color_for(task.done)),
                                                 );
+                                                self.editor_rect = Some(resp.rect);
                                                 if !resp.has_focus() {
                                                     resp.request_focus();
                                                 }
@@ -3081,7 +3086,6 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                             }
                                         } else {
                                             let mut done = task.done;
-                                            let text_color = if done { theme::cur().label_secondary } else { theme::cur().label };
                                             ui.allocate_ui_with_layout(
                                                 egui::vec2(text_w, 0.0),
                                                 egui::Layout::left_to_right(Align::Center),
@@ -3091,7 +3095,7 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                                         done = toggled;
                                                     }
                                                     let lr = ui.add(
-                                                        egui::Label::new(RichText::new(&task.text).color(text_color))
+                                                        egui::Label::new(markdown_job(ui, &task.text, text_color_for(done), false))
                                                             .sense(egui::Sense::click()),
                                                     );
                                                     if lr.clicked() {
@@ -3106,14 +3110,13 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                         }
                                     }
                                 } else {
-                                    let rt = if let Some(rest) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
-                                        RichText::new(format!("• {rest}"))
-                                    } else if t.starts_with('#') {
-                                        RichText::new(t.trim_start_matches('#').trim())
-                                            
-                                            .strong()
+                                    let is_heading = t.starts_with('#');
+                                    let display_text = if let Some(rest) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
+                                        format!("• {rest}")
+                                    } else if is_heading {
+                                        t.trim_start_matches('#').trim().to_string()
                                     } else {
-                                        RichText::new(t)
+                                        t.to_string()
                                     };
                                     ui.allocate_ui_with_layout(
                                         egui::vec2(text_w, 0.0),
@@ -3127,9 +3130,11 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                                 if let Some(be) = &mut self.block_editor {
                                                     let mut resp = ui.add(
                                                         egui::TextEdit::singleline(&mut be.buffer)
+                                                            .frame(egui::Frame::NONE)
                                                             .desired_width(text_w)
-                                                            .margin(egui::Margin::symmetric(6, 3)),
+                                                            .text_color(theme::cur().label),
                                                     );
+                                                    self.editor_rect = Some(resp.rect);
                                                     if !resp.has_focus() {
                                                         resp.request_focus();
                                                     }
@@ -3147,7 +3152,7 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                                 }
                                             } else {
                                                 let lr = ui.add(
-                                                    egui::Label::new(rt).sense(egui::Sense::click()),
+                                                    egui::Label::new(markdown_job(ui, &display_text, theme::cur().label, is_heading)).sense(egui::Sense::click()),
                                                 );
                                                 if lr.clicked() {
                                                     self.editor_intent = Some(EditTarget::SummaryLine(idx));
@@ -3408,17 +3413,13 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                             );
                                             if editing {
                                                 if let Some(be) = &mut self.block_editor {
-                                                    let lines = be.buffer.lines().count().clamp(2, 12) as f32;
-                                                    let row_h = ui.spacing().interact_size.y;
-                                                    let h = (lines * row_h * 1.15 + 10.0)
-                                                        .min(ui.ctx().content_rect().height() * 0.4)
-                                                        .max(row_h * 2.0);
-                                                    let mut resp = ui.add_sized(
-                                                        [content_max, h],
+                                                    let mut resp = ui.add(
                                                         egui::TextEdit::multiline(&mut be.buffer)
-                                                            .margin(egui::Margin::symmetric(6, 4))
-                                                            .desired_width(content_max),
+                                                            .frame(egui::Frame::NONE)
+                                                            .desired_width(content_max)
+                                                            .text_color(theme::cur().user_bubble_fg),
                                                     );
+                                                    self.editor_rect = Some(resp.rect);
                                                     if !resp.has_focus() {
                                                         resp.request_focus();
                                                     }
@@ -3552,14 +3553,24 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                 }
             }
         }
-        self.process_editor(data);
+        self.process_editor(ui, data);
         if back {
             self.stop_player();
         }
         back
     }
 
-    fn process_editor(&mut self, data: &mut DetailData) {
+    fn process_editor(&mut self, ui: &mut egui::Ui, data: &mut DetailData) {
+        let clicked_outside = self.editor_intent.is_none()
+            && self.block_editor.is_some()
+            && ui.input(|i| i.pointer.primary_pressed())
+            && ui
+                .input(|i| i.pointer.latest_pos())
+                .zip(self.editor_rect)
+                .is_some_and(|(p, r)| !r.contains(p));
+        if clicked_outside {
+            self.editor_commit = true;
+        }
         if self.editor_cancel {
             self.editor_cancel = false;
             self.block_editor = None;
@@ -4807,6 +4818,116 @@ fn revert_turn(data: &mut DetailData, key: u64) {
     rebuild_transcript_md(data);
 }
 
+fn text_color_for(done: bool) -> egui::Color32 {
+    if done {
+        theme::cur().label_secondary
+    } else {
+        theme::cur().label
+    }
+}
+
+const MD_STRONG: u8 = 1;
+const MD_EM: u8 = 2;
+const MD_CODE: u8 = 4;
+
+fn md_can_open(text: &str, byte_pos: usize, dlen: usize) -> bool {
+    text[byte_pos + dlen..].chars().next().is_some_and(|c| !c.is_whitespace())
+}
+
+fn md_can_close(text: &str, byte_pos: usize) -> bool {
+    text[..byte_pos].chars().next_back().is_some_and(|c| !c.is_whitespace())
+}
+
+fn md_find<F>(text: &str, delim: &str, ok: F) -> Option<usize>
+where
+    F: Fn(&str, usize) -> bool,
+{
+    let mut from = 0;
+    loop {
+        match text[from..].find(delim) {
+            Some(rel) => {
+                let i = from + rel;
+                if ok(text, i) {
+                    return Some(i);
+                }
+                from = i + 1;
+            }
+            None => return None,
+        }
+    }
+}
+
+fn md_segments(text: &str) -> Vec<(String, u8)> {
+    let mut out: Vec<(String, u8)> = Vec::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        let open = [("**", MD_STRONG), ("*", MD_EM), ("`", MD_CODE)]
+            .iter()
+            .filter_map(|(d, f)| {
+                if *d == "`" {
+                    rest.find(d).map(|i| (i, *d, *f))
+                } else {
+                    md_find(rest, d, |t, i| md_can_open(t, i, d.len())).map(|i| (i, *d, *f))
+                }
+            })
+            .min_by(|a, b| a.0.cmp(&b.0));
+        let Some((pos, delim, flags)) = open else {
+            out.push((rest.to_string(), 0));
+            break;
+        };
+        let after = &rest[pos + delim.len()..];
+        let close = if delim == "`" {
+            after.find(delim)
+        } else {
+            md_find(after, delim, |t, i| md_can_close(t, i))
+        };
+        let Some(close_rel) = close else {
+            out.push((rest[..pos + delim.len()].to_string(), 0));
+            rest = &rest[pos + delim.len()..];
+            continue;
+        };
+        if pos > 0 {
+            out.push((rest[..pos].to_string(), 0));
+        }
+        out.push((after[..close_rel].to_string(), flags));
+        rest = &after[close_rel + delim.len()..];
+    }
+    let mut merged: Vec<(String, u8)> = Vec::with_capacity(out.len());
+    for (seg, flags) in out {
+        if flags == 0 && merged.last().is_some_and(|(_, f)| *f == 0) {
+            merged.last_mut().unwrap().0.push_str(&seg);
+        } else {
+            merged.push((seg, flags));
+        }
+    }
+    merged
+}
+
+fn markdown_job(ui: &egui::Ui, text: &str, color: egui::Color32, strong: bool) -> egui::text::LayoutJob {
+    let base_size = egui::TextStyle::Body.resolve(ui.style()).size;
+    let mut job = egui::text::LayoutJob::default();
+    for (seg, flags) in md_segments(text) {
+        let mut fmt = egui::TextFormat {
+            font_id: egui::FontId::proportional(base_size),
+            color,
+            ..Default::default()
+        };
+        if strong {
+            fmt.color = theme::cur().label;
+        } else if flags & MD_STRONG != 0 || flags & MD_CODE != 0 {
+            fmt.color = theme::cur().accent_text;
+        }
+        if flags & MD_EM != 0 {
+            fmt.italics = true;
+        }
+        if flags & MD_CODE != 0 {
+            fmt.font_id = egui::FontId::monospace(base_size);
+        }
+        job.append(&seg, 0.0, fmt);
+    }
+    job
+}
+
 fn revert_chip(ui: &mut egui::Ui, id: egui::Id, anchor: egui::Pos2, tooltip: &str) -> bool {
     let t = ui.ctx().animate_bool(id, true);
     if t <= 0.02 {
@@ -4818,7 +4939,7 @@ fn revert_chip(ui: &mut egui::Ui, id: egui::Id, anchor: egui::Pos2, tooltip: &st
     let _ = ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
         ui.multiply_opacity(t);
         let btn = egui::Button::new("")
-            .fill(theme::cur().bg_window)
+            .fill(theme::cur().bg_card)
             .stroke(egui::Stroke::new(1.0, theme::cur().separator))
             .min_size(size)
             .corner_radius(egui::CornerRadius::same(crate::ui_theme::CARD_RADIUS));
@@ -5554,6 +5675,8 @@ fn open_path(path: &std::path::Path) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn user_bubbles_stay_inside_scrolling_viewport() {
         use super::*;
@@ -5609,6 +5732,38 @@ mod tests {
                     }
                 });
         });
+    }
+
+    #[test]
+    fn md_segments_parses_inline_markdown() {
+        assert_eq!(
+            md_segments("pause the *exchanges* and **boldly** go `now`"),
+            vec![
+                ("pause the ".to_string(), 0u8),
+                ("exchanges".to_string(), MD_EM),
+                (" and ".to_string(), 0),
+                ("boldly".to_string(), MD_STRONG),
+                (" go ".to_string(), 0),
+                ("now".to_string(), MD_CODE),
+            ]
+        );
+    }
+
+    #[test]
+    fn md_segments_keeps_unmatched_delimiters_literal() {
+        assert_eq!(
+            md_segments("2 * 3 = 6 and *broken"),
+            vec![("2 * 3 = 6 and *broken".to_string(), 0u8)]
+        );
+        assert_eq!(
+            md_segments("a *b* c `d`"),
+            vec![
+                ("a ".to_string(), 0u8),
+                ("b".to_string(), MD_EM),
+                (" c ".to_string(), 0),
+                ("d".to_string(), MD_CODE),
+            ]
+        );
     }
 
     #[test]
