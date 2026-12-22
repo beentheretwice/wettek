@@ -157,6 +157,7 @@ pub struct WettekApp {
     scroll_anim: Option<(f32, f32, std::time::Instant)>,
     block_editor: Option<BlockEditor>,
     editor_rect: Option<egui::Rect>,
+    editor_caret: Option<usize>,
     editor_intent: Option<EditTarget>,
     editor_commit: bool,
     editor_cancel: bool,
@@ -346,6 +347,7 @@ impl WettekApp {
             scroll_anim: None,
             block_editor: None,
             editor_rect: None,
+            editor_caret: None,
             editor_intent: None,
             editor_commit: false,
             editor_cancel: false,
@@ -474,6 +476,7 @@ impl WettekApp {
         self.turns_shown = 60;
         self.block_editor = None;
         self.editor_rect = None;
+        self.editor_caret = None;
         self.editor_intent = None;
         self.editor_commit = false;
         self.editor_cancel = false;
@@ -3077,6 +3080,7 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                                 );
                                                 let resp = child.add(
                                                     egui::TextEdit::singleline(&mut be.buffer)
+                                                        .id(block_editor_id(be.target))
                                                         .frame(egui::Frame::NONE)
                                                         .desired_width(rect.width())
                                                         .text_color(text_color_for(task.done)),
@@ -3100,15 +3104,18 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                                     if ui.checkbox(&mut toggled, "").changed() {
                                                         done = toggled;
                                                     }
+                                                    let job = markdown_job(ui, &task.text, text_color_for(done), false);
                                                     let lr = ui.add(
-                                                        egui::Label::new(markdown_job(ui, &task.text, text_color_for(done), false))
-                                                            .sense(egui::Sense::click()),
-                                                    );
+                                                        egui::Label::new(job.clone()).sense(egui::Sense::click()),
+                                                    ).on_hover_cursor(egui::CursorIcon::PointingHand);
                                                     if lr.clicked()
                                                         && self.block_editor.as_ref().map_or(true, |be| {
                                                             be.target != EditTarget::SummaryLine(idx)
                                                         })
                                                     {
+                                                        if let Some(pointer) = lr.interact_pointer_pos() {
+                                                            self.editor_caret = Some(caret_from_click(ui, job, lr.rect, pointer));
+                                                        }
                                                         self.editor_intent = Some(EditTarget::SummaryLine(idx));
                                                     }
                                                 },
@@ -3153,6 +3160,7 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                                     );
                                                     let resp = child.add(
                                                         egui::TextEdit::singleline(&mut be.buffer)
+                                                            .id(block_editor_id(be.target))
                                                             .frame(egui::Frame::NONE)
                                                             .desired_width(rect.width())
                                                             .text_color(theme::cur().label),
@@ -3167,14 +3175,18 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                                     }
                                                 }
                                             } else {
+                                                let job = markdown_job(ui, &display_text, theme::cur().label, is_heading);
                                                 let lr = ui.add(
-                                                    egui::Label::new(markdown_job(ui, &display_text, theme::cur().label, is_heading)).sense(egui::Sense::click()),
-                                                );
+                                                    egui::Label::new(job.clone()).sense(egui::Sense::click()),
+                                                ).on_hover_cursor(egui::CursorIcon::PointingHand);
                                                 if lr.clicked()
                                                     && self.block_editor.as_ref().map_or(true, |be| {
                                                         be.target != EditTarget::SummaryLine(idx)
                                                     })
                                                 {
+                                                    if let Some(pointer) = lr.interact_pointer_pos() {
+                                                        self.editor_caret = Some(caret_from_click(ui, job, lr.rect, pointer));
+                                                    }
                                                     self.editor_intent = Some(EditTarget::SummaryLine(idx));
                                                 }
                                             }
@@ -3452,6 +3464,7 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                                     );
                                                     let resp = child.add(
                                                         egui::TextEdit::multiline(&mut be.buffer)
+                                                            .id(block_editor_id(be.target))
                                                             .frame(egui::Frame::NONE)
                                                             .desired_width(rect.width())
                                                             .text_color(bubble_fg),
@@ -3499,8 +3512,16 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                         bub.response.rect,
                                         egui::Id::new(("turn-edit", turn_key)),
                                         egui::Sense::click(),
-                                    );
+                                    ).on_hover_cursor(egui::CursorIcon::PointingHand);
                                     if overlay.clicked() {
+                                        if let Some(pointer) = overlay.interact_pointer_pos() {
+                                            let font = egui::TextStyle::Body.resolve(ui.style());
+                                            let fg = if is_user { theme::cur().user_bubble_fg } else { theme::cur().label };
+                                            let wrap = (bub.response.rect.width() - 2.0 * BUBBLE_PAD).max(80.0);
+                                            let galley = ui.painter().layout(u.text.clone(), font, fg, wrap);
+                                            let origin = bub.response.rect.min + egui::vec2(BUBBLE_PAD, BUBBLE_PAD);
+                                            self.editor_caret = Some(galley.cursor_from_pos(pointer - origin).index.0);
+                                        }
                                         self.editor_intent = Some(EditTarget::Turn(turn_key));
                                     }
                                     let modified = data
@@ -3635,6 +3656,17 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                     .cloned()
                     .unwrap_or_default(),
             };
+            if let Some(index) = self.editor_caret.take() {
+                let clamped = index.min(buffer.chars().count());
+                let mut state = egui::widgets::text_edit::TextEditState::default();
+                state.cursor.set_char_range(Some(egui::text::CCursorRange::one(
+                    egui::text::CCursor {
+                        index: egui::text::CharIndex(clamped),
+                        prefer_next_row: true,
+                    },
+                )));
+                state.store(ui.ctx(), block_editor_id(target));
+            }
             self.block_editor = Some(BlockEditor { target, buffer });
         }
         if let Some(idx) = self.editor_revert_line.take() {
@@ -4850,6 +4882,18 @@ fn revert_turn(data: &mut DetailData, key: u64) {
     rebuild_transcript_md(data);
 }
 
+fn block_editor_id(target: EditTarget) -> egui::Id {
+    match target {
+        EditTarget::SummaryLine(idx) => egui::Id::new(("sum-ed", idx)),
+        EditTarget::Turn(key) => egui::Id::new(("turn-ed", key)),
+    }
+}
+
+fn caret_from_click(ui: &egui::Ui, job: egui::text::LayoutJob, rect: egui::Rect, pointer: egui::Pos2) -> usize {
+    let galley = ui.painter().layout_job(job);
+    galley.cursor_from_pos(pointer - rect.min).index.0
+}
+
 fn text_color_for(done: bool) -> egui::Color32 {
     if done {
         theme::cur().label_secondary
@@ -4971,7 +5015,10 @@ fn revert_chip(ui: &mut egui::Ui, id: egui::Id, anchor: egui::Pos2, tooltip: &st
         egui::pos2(anchor.x - size, anchor.y - size),
         egui::vec2(size, size),
     );
-    let resp = ui.interact(rect, id, egui::Sense::click()).on_hover_text(tooltip);
+    let resp = ui
+        .interact(rect, id, egui::Sense::click())
+        .on_hover_text(tooltip)
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
     if ui.is_rect_visible(rect) {
         let painter = ui.painter_at(rect);
         let mut bg = theme::cur().bg_card;
