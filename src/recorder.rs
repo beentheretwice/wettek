@@ -317,6 +317,7 @@ impl Recorder {
                     .as_ref()
                     .and_then(|c| c.meeting_title.clone())
                     .filter(|t| !t.trim().is_empty()),
+                transcript_edits: Default::default(),
             };
             if let Err(e) = session::write_meta(&dir, &meta) {
                 let _ = self.events_tx.send(Event::Error(format!("writing meta.json: {e}")));

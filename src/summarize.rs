@@ -276,6 +276,7 @@ pub fn summarize_session(dir: &Path, settings: &Settings, log: &mut dyn FnMut(St
     let out = dir.join("summary.md");
     fs::write(&out, &summary)?;
     crate::citations::save(dir, &citations).ok();
+    crate::session::write_generation_snapshot(dir, &summary, &citations);
     if let Some(t) = &title {
         match set_session_title(dir, t) {
             Ok(()) => log(format!("titled: {t}")),

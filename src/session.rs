@@ -70,6 +70,11 @@ pub struct SessionMeta {
     /// User-assigned labels for filtering and grouping notes.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// In-place transcript edits: merged-turn start (ms) -> edited text.
+    /// The generated transcript.json/transcript.md stay untouched; the overlay
+    /// is applied after merge_turns for display and for transcript.md rebuilds.
+    #[serde(default)]
+    pub transcript_edits: std::collections::BTreeMap<u64, String>,
 }
 
 impl SessionMeta {
@@ -187,6 +192,106 @@ pub fn execute_delete(dir: &Path, choice: DeleteChoice) -> std::io::Result<()> {
     Ok(())
 }
 
+
+pub const GENERATED_SUMMARY: &str = "summary.generated.md";
+pub const GENERATED_CITATIONS: &str = "citations.generated.json";
+
+pub use crate::transcript::turn_key;
+
+/// Read-modify-write meta.json; no-op when meta.json is missing or corrupt.
+pub fn update_meta(dir: &Path, f: impl FnOnce(&mut SessionMeta)) -> Result<()> {
+    let raw = match fs::read_to_string(dir.join("meta.json")) {
+        Ok(r) => r,
+        Err(_) => return Ok(()),
+    };
+    let mut meta: SessionMeta = match serde_json::from_str(&raw) {
+        Ok(m) => m,
+        Err(_) => return Ok(()),
+    };
+    f(&mut meta);
+    write_meta(dir, &meta)
+}
+
+/// Immutable snapshots of the generated summary + citations, written once at
+/// generation time. Line-indexed per-item revert restores from these files.
+pub fn write_generation_snapshot(
+    dir: &Path,
+    summary: &str,
+    citations: &std::collections::HashMap<usize, Vec<u32>>,
+) {
+    std::fs::write(dir.join(GENERATED_SUMMARY), summary).ok();
+    crate::citations::save_named(dir, GENERATED_CITATIONS, citations).ok();
+}
+
+/// Backfill snapshots for sessions generated before snapshotting existed:
+/// treat the current summary/citations as the generated baseline. No-op when
+/// summary.md is missing or snapshots already exist.
+pub fn snapshot_summary_files(dir: &Path) {
+    let src = dir.join("summary.md");
+    if !src.is_file() {
+        return;
+    }
+    let gen_path = dir.join(GENERATED_SUMMARY);
+    if !gen_path.is_file() {
+        if let Ok(text) = std::fs::read_to_string(&src) {
+            std::fs::write(&gen_path, text).ok();
+        }
+    }
+    let gcit = dir.join(GENERATED_CITATIONS);
+    if !gcit.is_file() {
+        if let Ok(bytes) = std::fs::read(dir.join("citations.json")) {
+            std::fs::write(&gcit, bytes).ok();
+        }
+    }
+}
+
+/// Raw line idx of `summary.md` (same indexing as `str::lines()`).
+pub fn line_at(text: &str, idx: usize) -> Option<&str> {
+    text.lines().nth(idx)
+}
+
+/// Replace one raw line (0-based, `lines()` indexing), preserving every other
+/// line and the trailing-newline shape. Out-of-range idx returns `text` as-is.
+pub fn replace_summary_line(text: &str, idx: usize, new_line: &str) -> String {
+    let mut out = String::with_capacity(text.len() + new_line.len());
+    let mut replaced = false;
+    for (i, line) in text.split('\n').enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        if i == idx {
+            out.push_str(new_line);
+            replaced = true;
+        } else {
+            out.push_str(line);
+        }
+    }
+    if !replaced {
+        return text.to_string();
+    }
+    out
+}
+
+/// Raw line indices of Action-Items task bullets, in display order. Mirrors
+/// `tasks::parse_action_items` section tracking exactly.
+pub fn task_line_indices(summary: &str) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut in_section = false;
+    for (idx, line) in summary.lines().enumerate() {
+        let t = line.trim();
+        if t.starts_with('#') {
+            in_section = t.trim_start_matches('#').trim().eq_ignore_ascii_case("action items");
+            continue;
+        }
+        if in_section
+            && t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")).is_some()
+        {
+            out.push(idx);
+        }
+    }
+    out
+}
+
 /// Write `meta.json` atomically: tmp file + rename.
 pub fn normalize_tags(raw: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -285,6 +390,97 @@ pub fn fmt_duration(secs: f64) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn turn_key_is_ms_and_stable() {
+        assert_eq!(turn_key(0.0), 0);
+        assert_eq!(turn_key(12.3456), 12_346);
+        assert_eq!(turn_key(-3.0), 0);
+    }
+
+    #[test]
+    fn replace_summary_line_keeps_shape() {
+        let s = "## Decisions\n- alpha\n- beta\n\nplain line\n";
+        let r = replace_summary_line(s, 1, "- alpha EDITED");
+        assert_eq!(r, "## Decisions\n- alpha EDITED\n- beta\n\nplain line\n");
+        assert!(r.ends_with('\n'));
+        assert_eq!(replace_summary_line(s, 99, "x"), s);
+        let no_nl = "## Decisions\n- alpha";
+        assert_eq!(replace_summary_line(no_nl, 0, "# H"), "# H\n- alpha");
+    }
+
+    #[test]
+    fn line_at_indexes_lines() {
+        let s = "a\n\nb\n";
+        assert_eq!(line_at(s, 0), Some("a"));
+        assert_eq!(line_at(s, 1), Some(""));
+        assert_eq!(line_at(s, 2), Some("b"));
+        assert_eq!(line_at(s, 3), None);
+    }
+
+    #[test]
+    fn task_line_indices_match_parse_action_items() {
+        let summary = "## Summary\nsome text\n## Action Items\n- [ ] first task\n- [x] second task\n- none\n## Next\n- not a task\n";
+        let idxs = task_line_indices(summary);
+        assert_eq!(idxs, vec![3, 4, 5]);
+        let mut item_lines: Vec<String> = Vec::new();
+        for &i in &idxs {
+            let line = line_at(summary, i).unwrap().trim();
+            let rest = line.strip_prefix("- ").unwrap();
+            let item = rest.trim().trim_start_matches("[ ]").trim_start_matches("[x]").trim();
+            if !item.is_empty() && !item.eq_ignore_ascii_case("none") {
+                item_lines.push(item.to_string());
+            }
+        }
+        assert_eq!(item_lines, crate::tasks::parse_action_items(summary));
+    }
+
+    #[test]
+    fn snapshot_backfill_and_update_meta_roundtrip() {
+        let base = std::env::temp_dir().join(format!("wettek-edit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let dir = base.join("sess");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("summary.md"), "## S\n- a\n").unwrap();
+        std::fs::write(dir.join("citations.json"), "{\"1\":[2]}").unwrap();
+        snapshot_summary_files(&dir);
+        assert_eq!(std::fs::read_to_string(dir.join(GENERATED_SUMMARY)).unwrap(), "## S\n- a\n");
+        assert!(dir.join(GENERATED_CITATIONS).is_file());
+        std::fs::write(dir.join(GENERATED_SUMMARY), "MUTATED").unwrap();
+        snapshot_summary_files(&dir);
+        assert_eq!(std::fs::read_to_string(dir.join(GENERATED_SUMMARY)).unwrap(), "MUTATED");
+
+        let meta = SessionMeta {
+            app: "test".into(),
+            started_at: "2026-01-01T00:00:00Z".into(),
+            stopped_at: "2026-01-01T01:00:00Z".into(),
+            paused_s: 0.0,
+            tracks: vec![],
+            title: None,
+            meeting_app: None,
+            continues_from: None,
+            meeting_title: None,
+            tags: vec![],
+            transcript_edits: Default::default(),
+        };
+        write_meta(&dir, &meta).unwrap();
+        update_meta(&dir, |m| {
+            m.transcript_edits.insert(12_000, "edited".into());
+        })
+        .unwrap();
+        let raw = std::fs::read_to_string(dir.join("meta.json")).unwrap();
+        let back: SessionMeta = serde_json::from_str(&raw).unwrap();
+        assert_eq!(back.transcript_edits.get(&12_000).map(String::as_str), Some("edited"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn meta_json_without_transcript_edits_deserializes() {
+        let json = r#"{"app":"a","started_at":"s","stopped_at":"s","paused_s":0.0,"tracks":[],"title":null,"meeting_app":null,"continues_from":null,"meeting_title":null,"tags":[]}"#;
+        let m: SessionMeta = serde_json::from_str(json).unwrap();
+        assert!(m.transcript_edits.is_empty());
+    }
+
     #[test]
     fn normalize_tags_trims_dedupes_and_caps() {
         let tags = vec![
@@ -374,6 +570,7 @@ mod tests {
             continues_from: None,
             meeting_title: None,
             tags: Vec::new(),
+            transcript_edits: Default::default(),
             tracks: vec![
                 (TrackKind::Mic, TrackMeta {
                     file: "mic.opus".into(),

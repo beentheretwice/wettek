@@ -313,6 +313,7 @@ mod tests {
             continues_from: None,
             meeting_title: None,
                 tags: Vec::new(),
+            transcript_edits: Default::default(),
         };
 
         assert!(!matches_filters(Some(&meta), false, false, (0, 0), &Filters { transcribed: true, ..Default::default() }));

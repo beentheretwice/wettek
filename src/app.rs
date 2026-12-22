@@ -63,6 +63,17 @@ enum View {
     Detail(Box<DetailData>),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EditTarget {
+    SummaryLine(usize),
+    Turn(u64),
+}
+
+struct BlockEditor {
+    target: EditTarget,
+    buffer: String,
+}
+
 struct DetailPart {
     dir: PathBuf,
     meta: crate::session::SessionMeta,
@@ -92,6 +103,14 @@ struct DetailData {
     combined_summary: Option<String>,
     combined_citations: std::collections::HashMap<usize, Vec<u32>>,
     combined_utterances: Vec<Utterance>,
+    /// Immutable generated summary (summary.generated.md) for per-line revert.
+    gen_summary: Option<String>,
+    /// Immutable generated citations (citations.generated.json).
+    gen_citations: std::collections::HashMap<usize, Vec<u32>>,
+    /// Applied transcript turn edits (turn start-ms -> text).
+    turn_edits: std::collections::BTreeMap<u64, String>,
+    /// Original merged-turn texts (turn start-ms -> text) before user edits.
+    orig_turn_texts: std::collections::BTreeMap<u64, String>,
 }
 
 pub struct WettekApp {
@@ -136,6 +155,12 @@ pub struct WettekApp {
     follow_playback: bool,
     last_active_turn: Option<usize>,
     scroll_anim: Option<(f32, f32, std::time::Instant)>,
+    block_editor: Option<BlockEditor>,
+    editor_intent: Option<EditTarget>,
+    editor_commit: bool,
+    editor_cancel: bool,
+    editor_revert_line: Option<usize>,
+    editor_revert_turn: Option<u64>,
 
     jobs: HashMap<PathBuf, Job>,
     job_queue: Vec<PathBuf>,
@@ -318,6 +343,12 @@ impl WettekApp {
             follow_playback: true,
             last_active_turn: None,
             scroll_anim: None,
+            block_editor: None,
+            editor_intent: None,
+            editor_commit: false,
+            editor_cancel: false,
+            editor_revert_line: None,
+            editor_revert_turn: None,
             active_meeting: None,
             meeting_roster: Vec::new(),
             meeting_ended: false,
@@ -439,6 +470,24 @@ impl WettekApp {
         self.copy_dialog = false;
         self.view_full_meeting = false;
         self.turns_shown = 60;
+        self.block_editor = None;
+        self.editor_intent = None;
+        self.editor_commit = false;
+        self.editor_cancel = false;
+        self.editor_revert_line = None;
+        self.editor_revert_turn = None;
+        crate::session::snapshot_summary_files(&dir);
+        let gen_summary = std::fs::read_to_string(dir.join(crate::session::GENERATED_SUMMARY)).ok();
+        let gen_citations = crate::citations::load_named(&dir, crate::session::GENERATED_CITATIONS);
+        let turn_edits = meta
+            .as_ref()
+            .map(|m| m.transcript_edits.clone())
+            .unwrap_or_default();
+        let orig_turn_texts: std::collections::BTreeMap<u64, String> =
+            crate::transcript::merge_turns(&utterances, 2.0)
+                .iter()
+                .map(|t| (crate::session::turn_key(t.start), t.text.clone()))
+                .collect();
         let tasks = crate::tasks::for_session(&dir);
         let has_transcript = dir.join("transcript.md").is_file();
         let citations = crate::citations::load(&dir);
@@ -515,6 +564,10 @@ impl WettekApp {
             combined_summary,
             combined_citations,
             combined_utterances,
+            gen_summary,
+            gen_citations,
+            turn_edits,
+            orig_turn_texts,
         }));
         let _ = part_utterances;
     }
@@ -1246,6 +1299,7 @@ impl WettekApp {
                 Ok(_) => {
                     crate::session::clear_job_lock(&dir);
                     self.lock_steps.remove(&("joblock-step", dir.clone()));
+                    let _ = crate::session::update_meta(&dir, |m| m.transcript_edits.clear());
                     if matches!(&self.view, View::Detail(d) if d.dir == dir) {
                         self.open_detail(dir.clone());
                     }
@@ -2686,6 +2740,8 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
             };
             crate::transcript::merge_turns(active_utts, 2.0)
         };
+        let mut turns = turns;
+        crate::transcript::apply_turn_edits(&mut turns, &data.turn_edits);
         let mut part_dividers: std::collections::HashMap<usize, String> = std::collections::HashMap::new();
         if self.view_full_meeting && data.parts.len() > 1 {
             for (pi, part) in data.parts.iter().enumerate().skip(1) {
@@ -2997,19 +3053,57 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                 if in_tasks {
                                     if let Some(task) = data.tasks.get_mut(task_i) {
                                         task_i += 1;
-                                        let mut done = task.done;
-                                        let text = RichText::new(&task.text);
-                                        let text = if done { text.color(theme::cur().label_secondary) } else { text };
-                                        ui.allocate_ui_with_layout(
-                                            egui::vec2(text_w, 0.0),
-                                            egui::Layout::left_to_right(Align::Min),
-                                            |ui| {
-                                                if check_scoped(ui, done, |ui| ui.checkbox(&mut done, text)).changed() {
-                                                    task.done = done;
-                                                    tasks_changed = true;
-                                                }
-                                            },
+                                        let editing = matches!(
+                                            &self.block_editor,
+                                            Some(be) if be.target == EditTarget::SummaryLine(idx)
                                         );
+                                        if editing {
+                                            if let Some(be) = &mut self.block_editor {
+                                                let mut resp = ui.add(
+                                                    egui::TextEdit::singleline(&mut be.buffer)
+                                                        .desired_width((text_w - 32.0).max(60.0))
+                                                        .margin(egui::Margin::symmetric(6, 3)),
+                                                );
+                                                if !resp.has_focus() {
+                                                    resp.request_focus();
+                                                }
+                                                if resp.has_focus()
+                                                    && ui.input(|i| i.key_pressed(egui::Key::Escape))
+                                                {
+                                                    self.editor_cancel = true;
+                                                }
+                                                if resp.lost_focus()
+                                                    || (resp.has_focus()
+                                                        && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                                                {
+                                                    self.editor_commit = true;
+                                                }
+                                            }
+                                        } else {
+                                            let mut done = task.done;
+                                            let text_color = if done { theme::cur().label_secondary } else { theme::cur().label };
+                                            ui.allocate_ui_with_layout(
+                                                egui::vec2(text_w, 0.0),
+                                                egui::Layout::left_to_right(Align::Center),
+                                                |ui| {
+                                                    let mut toggled = done;
+                                                    if ui.checkbox(&mut toggled, "").changed() {
+                                                        done = toggled;
+                                                    }
+                                                    let lr = ui.add(
+                                                        egui::Label::new(RichText::new(&task.text).color(text_color))
+                                                            .sense(egui::Sense::click()),
+                                                    );
+                                                    if lr.clicked() {
+                                                        self.editor_intent = Some(EditTarget::SummaryLine(idx));
+                                                    }
+                                                },
+                                            );
+                                            if done != task.done {
+                                                task.done = done;
+                                                tasks_changed = true;
+                                            }
+                                        }
                                     }
                                 } else {
                                     let rt = if let Some(rest) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
@@ -3025,7 +3119,40 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                         egui::vec2(text_w, 0.0),
                                         eframe::egui::Layout::top_down(eframe::egui::Align::Min),
                                         |ui| {
-                                            ui.label(rt);
+                                            let editing = matches!(
+                                                &self.block_editor,
+                                                Some(be) if be.target == EditTarget::SummaryLine(idx)
+                                            );
+                                            if editing {
+                                                if let Some(be) = &mut self.block_editor {
+                                                    let mut resp = ui.add(
+                                                        egui::TextEdit::singleline(&mut be.buffer)
+                                                            .desired_width(text_w)
+                                                            .margin(egui::Margin::symmetric(6, 3)),
+                                                    );
+                                                    if !resp.has_focus() {
+                                                        resp.request_focus();
+                                                    }
+                                                    if resp.has_focus()
+                                                        && ui.input(|i| i.key_pressed(egui::Key::Escape))
+                                                    {
+                                                        self.editor_cancel = true;
+                                                    }
+                                                    if resp.lost_focus()
+                                                        || (resp.has_focus()
+                                                            && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                                                    {
+                                                        self.editor_commit = true;
+                                                    }
+                                                }
+                                            } else {
+                                                let lr = ui.add(
+                                                    egui::Label::new(rt).sense(egui::Sense::click()),
+                                                );
+                                                if lr.clicked() {
+                                                    self.editor_intent = Some(EditTarget::SummaryLine(idx));
+                                                }
+                                            }
                                         },
                                     );
                                 }
@@ -3041,7 +3168,33 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                     });
                                 }
                             });
-                            let _ = row;
+                            let row_rect = row.response.rect;
+                            let can_edit = data.parts.len() < 2;
+                            let editing = matches!(
+                                &self.block_editor,
+                                Some(be) if be.target == EditTarget::SummaryLine(idx)
+                            );
+                            if can_edit && !editing && pointer_in_visible(ui, row_rect) {
+                                let modified = data
+                                    .gen_summary
+                                    .as_ref()
+                                    .and_then(|g| crate::session::line_at(g, idx))
+                                    .is_some_and(|orig| orig != line);
+                                if modified {
+                                    let tip = crate::i18n::tr(
+                                        self.lang,
+                                        crate::i18n::T::TipRevertGenerated,
+                                    );
+                                    if revert_chip(
+                                        ui,
+                                        egui::Id::new(("sum-revert", idx)),
+                                        egui::pos2(row_rect.right() - 2.0, row_rect.bottom() - 2.0),
+                                        &tip,
+                                    ) {
+                                        self.editor_revert_line = Some(idx);
+                                    }
+                                }
+                            }
                         }
                         if data.citations.is_empty() && !self.sum_status.contains_key(&data.dir) {
                             if ui
@@ -3241,14 +3394,49 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                 let text_w = text_width_px(ui, &u.text, &egui::TextStyle::Body.resolve(ui.style())).min(content_max);
                                 let frame_w = (text_w + 2.0 * BUBBLE_PAD).min(bubble_w);
                                 let frame_left = if is_user { col_left + bubble_w - frame_w } else { col_left };
-                                ui.scope_builder(
+                                let turn_key = crate::session::turn_key(u.start);
+                                let bub = ui.scope_builder(
                                     egui::UiBuilder::new().max_rect(egui::Rect::from_min_max(
                                         egui::pos2(frame_left, ui.cursor().min.y),
                                         egui::pos2(frame_left + frame_w, pane_bottom),
                                     )),
                                     |ui| {
                                         bubble_frame(ui, frame_w, fill, stroke, |ui| {
-                                            if is_user {
+                                            let editing = matches!(
+                                                &self.block_editor,
+                                                Some(be) if be.target == EditTarget::Turn(turn_key)
+                                            );
+                                            if editing {
+                                                if let Some(be) = &mut self.block_editor {
+                                                    let lines = be.buffer.lines().count().clamp(2, 12) as f32;
+                                                    let row_h = ui.spacing().interact_size.y;
+                                                    let h = (lines * row_h * 1.15 + 10.0)
+                                                        .min(ui.ctx().content_rect().height() * 0.4)
+                                                        .max(row_h * 2.0);
+                                                    let mut resp = ui.add_sized(
+                                                        [content_max, h],
+                                                        egui::TextEdit::multiline(&mut be.buffer)
+                                                            .margin(egui::Margin::symmetric(6, 4))
+                                                            .desired_width(content_max),
+                                                    );
+                                                    if !resp.has_focus() {
+                                                        resp.request_focus();
+                                                    }
+                                                    if resp.has_focus()
+                                                        && ui.input(|i| i.key_pressed(egui::Key::Escape))
+                                                    {
+                                                        self.editor_cancel = true;
+                                                    }
+                                                    if resp.lost_focus()
+                                                        || (resp.has_focus()
+                                                            && ui.input(|i| {
+                                                                i.modifiers.ctrl && i.key_pressed(egui::Key::Enter)
+                                                            }))
+                                                    {
+                                                        self.editor_commit = true;
+                                                    }
+                                                }
+                                            } else if is_user {
                                                 highlighted_text(
                                                     ui,
                                                     &u.text,
@@ -3268,6 +3456,39 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                                         });
                                     },
                                 );
+                                let can_edit = data.parts.len() < 2;
+                                let editing_turn = matches!(
+                                    &self.block_editor,
+                                    Some(be) if be.target == EditTarget::Turn(turn_key)
+                                );
+                                if can_edit && !editing_turn {
+                                    let overlay = ui.interact(
+                                        bub.response.rect,
+                                        egui::Id::new(("turn-edit", turn_key)),
+                                        egui::Sense::click(),
+                                    );
+                                    if overlay.clicked() {
+                                        self.editor_intent = Some(EditTarget::Turn(turn_key));
+                                    }
+                                    let modified = data
+                                        .orig_turn_texts
+                                        .get(&turn_key)
+                                        .is_some_and(|orig| orig != &u.text);
+                                    if modified && pointer_in_visible(ui, bub.response.rect) {
+                                        let tip = crate::i18n::tr(
+                                            self.lang,
+                                            crate::i18n::T::TipRevertGenerated,
+                                        );
+                                        if revert_chip(
+                                            ui,
+                                            egui::Id::new(("turn-revert", turn_key)),
+                                            egui::pos2(bub.response.rect.right() - 4.0, bub.response.rect.bottom() - 4.0),
+                                            &tip,
+                                        ) {
+                                            self.editor_revert_turn = Some(turn_key);
+                                        }
+                                    }
+                                }
                         },
                     )
                     .response;
@@ -3331,10 +3552,58 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SummariesHeader));
                 }
             }
         }
+        self.process_editor(data);
         if back {
             self.stop_player();
         }
         back
+    }
+
+    fn process_editor(&mut self, data: &mut DetailData) {
+        if self.editor_cancel {
+            self.editor_cancel = false;
+            self.block_editor = None;
+        }
+        if self.editor_commit {
+            self.editor_commit = false;
+            if let Some(ed) = self.block_editor.take() {
+                commit_block_editor(data, &ed);
+            }
+        }
+        if let Some(target) = self.editor_intent.take() {
+            if let Some(ed) = self.block_editor.take() {
+                commit_block_editor(data, &ed);
+            }
+            let counts = crate::tasks::counts(&data.tasks);
+            if let Some(sess) = self.sessions.iter_mut().find(|x| x.dir == data.dir) {
+                sess.tasks = counts;
+            }
+            let buffer = match target {
+                EditTarget::SummaryLine(idx) => crate::session::line_at(
+                    data.summary.as_deref().unwrap_or(""),
+                    idx,
+                )
+                .unwrap_or("")
+                .to_string(),
+                EditTarget::Turn(key) => data
+                    .turn_edits
+                    .get(&key)
+                    .or(data.orig_turn_texts.get(&key))
+                    .cloned()
+                    .unwrap_or_default(),
+            };
+            self.block_editor = Some(BlockEditor { target, buffer });
+        }
+        if let Some(idx) = self.editor_revert_line.take() {
+            revert_summary_line(data, idx);
+            let counts = crate::tasks::counts(&data.tasks);
+            if let Some(sess) = self.sessions.iter_mut().find(|x| x.dir == data.dir) {
+                sess.tasks = counts;
+            }
+        }
+        if let Some(key) = self.editor_revert_turn.take() {
+            revert_turn(data, key);
+        }
     }
 
     fn stop_player(&mut self) {
@@ -4421,6 +4690,164 @@ fn tag_pills(ui: &mut egui::Ui, tags: &[String]) {
     if tags.len() > 3 {
         ui.label(RichText::new(format!("+{}", tags.len() - 3)).small().color(theme::cur().label_secondary));
     }
+}
+
+fn parsed_task_position(summary: &str, idx: usize) -> Option<usize> {
+    let mut pos = 0usize;
+    for &li in &crate::session::task_line_indices(summary) {
+        if li == idx {
+            return Some(pos);
+        }
+        if li > idx {
+            break;
+        }
+        let line = crate::session::line_at(summary, li).unwrap_or("").trim();
+        let rest = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")).unwrap_or("");
+        let item = rest.trim().trim_start_matches("[ ]").trim_start_matches("[x]").trim();
+        if !item.is_empty() && !item.eq_ignore_ascii_case("none") {
+            pos += 1;
+        }
+    }
+    None
+}
+
+fn sync_tasks_after_edit(data: &mut DetailData, task_pos: Option<usize>, prev_tasks: &[crate::tasks::TaskItem]) {
+    let Some(summary) = data.summary.clone() else { return };
+    data.tasks = crate::tasks::sync(crate::tasks::parse_action_items(&summary), prev_tasks);
+    if let Some(p) = task_pos {
+        let done = prev_tasks.get(p).map(|t| t.done).unwrap_or(false);
+        if let Some(t) = data.tasks.get_mut(p) {
+            t.done = done;
+        }
+    }
+    let _ = crate::tasks::save(&data.dir, &data.tasks);
+}
+
+fn commit_summary_line(data: &mut DetailData, idx: usize, new_line: &str) {
+    let Some(old_summary) = data.summary.clone() else { return };
+    let prev_tasks = data.tasks.clone();
+    let task_pos = parsed_task_position(&old_summary, idx);
+    let new_summary = crate::session::replace_summary_line(&old_summary, idx, new_line);
+    data.summary = Some(new_summary.clone());
+    std::fs::write(data.dir.join("summary.md"), &new_summary).ok();
+    data.citations.remove(&idx);
+    let _ = crate::citations::save(&data.dir, &data.citations);
+    sync_tasks_after_edit(data, task_pos, &prev_tasks);
+}
+
+fn revert_summary_line(data: &mut DetailData, idx: usize) {
+    let Some(gen_text) = data.gen_summary.clone() else { return };
+    let Some(orig) = crate::session::line_at(&gen_text, idx).map(str::to_string) else { return };
+    let prev_tasks = data.tasks.clone();
+    let task_pos = data.summary.as_ref().and_then(|s| parsed_task_position(s, idx));
+    let new_summary = crate::session::replace_summary_line(data.summary.as_deref().unwrap_or(""), idx, &orig);
+    data.summary = Some(new_summary);
+    std::fs::write(data.dir.join("summary.md"), data.summary.as_deref().unwrap_or("")).ok();
+    match data.gen_citations.get(&idx) {
+        Some(refs) => {
+            data.citations.insert(idx, refs.clone());
+        }
+        None => {
+            data.citations.remove(&idx);
+        }
+    }
+    let _ = crate::citations::save(&data.dir, &data.citations);
+    sync_tasks_after_edit(data, task_pos, &prev_tasks);
+}
+
+fn rebuild_transcript_md(data: &DetailData) {
+    let mut turns = crate::transcript::merge_turns(&data.utterances, 2.0);
+    crate::transcript::apply_turn_edits(&mut turns, &data.turn_edits);
+    let title = format!(
+        "Session {}",
+        data.dir
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default()
+    );
+    std::fs::write(
+        data.dir.join("transcript.md"),
+        crate::transcript::render_markdown(&turns, &title),
+    )
+    .ok();
+}
+
+fn commit_block_editor(data: &mut DetailData, ed: &BlockEditor) {
+    match ed.target {
+        EditTarget::SummaryLine(idx) => {
+            let new_line = ed.buffer.split('\n').next().unwrap_or("").trim_end().to_string();
+            if crate::session::line_at(data.summary.as_deref().unwrap_or(""), idx) == Some(new_line.as_str()) {
+                return;
+            }
+            commit_summary_line(data, idx, &new_line);
+        }
+        EditTarget::Turn(key) => {
+            let new_text = ed.buffer.trim_end().to_string();
+            let unchanged = data.turn_edits.get(&key).map(String::as_str) == Some(new_text.as_str());
+            let matches_orig = data.orig_turn_texts.get(&key).map(String::as_str) == Some(new_text.as_str());
+            if unchanged || (!data.turn_edits.contains_key(&key) && matches_orig) {
+                return;
+            }
+            data.turn_edits.insert(key, new_text.clone());
+            let _ = crate::session::update_meta(&data.dir, |m| {
+                m.transcript_edits.insert(key, new_text);
+            });
+            rebuild_transcript_md(data);
+        }
+    }
+}
+
+fn revert_turn(data: &mut DetailData, key: u64) {
+    if data.turn_edits.remove(&key).is_none() {
+        return;
+    }
+    let _ = crate::session::update_meta(&data.dir, |m| {
+        m.transcript_edits.remove(&key);
+    });
+    rebuild_transcript_md(data);
+}
+
+fn revert_chip(ui: &mut egui::Ui, id: egui::Id, anchor: egui::Pos2, tooltip: &str) -> bool {
+    let t = ui.ctx().animate_bool(id, true);
+    if t <= 0.02 {
+        return false;
+    }
+    let size = egui::vec2(crate::ui_theme::ITEM_CHIP, crate::ui_theme::ITEM_CHIP);
+    let rect = egui::Rect::from_min_size(egui::pos2(anchor.x - size.x, anchor.y - size.y), size);
+    let mut clicked = false;
+    let _ = ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+        ui.multiply_opacity(t);
+        let btn = egui::Button::new("")
+            .fill(theme::cur().bg_window)
+            .stroke(egui::Stroke::new(1.0, theme::cur().separator))
+            .min_size(size)
+            .corner_radius(egui::CornerRadius::same(crate::ui_theme::CARD_RADIUS));
+        let r = ui.add(btn).on_hover_text(tooltip);
+        clicked = r.clicked();
+        if ui.is_rect_visible(r.rect) {
+            let h = r.rect.height();
+            let c = r.rect.center();
+            let rad = h * 0.26;
+            let col = if r.hovered() { theme::cur().accent_text } else { theme::cur().label_secondary };
+            let stroke = egui::Stroke::new((h * 0.07).max(1.3), col);
+            let (a0, a1) = (crate::ui_theme::CHIP_ARC_START, crate::ui_theme::CHIP_ARC_END);
+            let pts: Vec<egui::Pos2> = (0..=12)
+                .map(|i| {
+                    let a = a0 + (a1 - a0) * i as f32 / 12.0;
+                    c + egui::vec2(a.cos(), a.sin()) * rad
+                })
+                .collect();
+            ui.painter().add(egui::Shape::line(pts, stroke));
+            let tip_at = c + egui::vec2(a0.cos(), a0.sin()) * rad;
+            let back = a0 + std::f32::consts::PI;
+            let wing = h * 0.11;
+            let p1 = tip_at + egui::vec2((back - 0.5).cos(), (back - 0.5).sin()) * wing;
+            let p2 = tip_at + egui::vec2((back + 0.5).cos(), (back + 0.5).sin()) * wing;
+            ui.painter().add(egui::Shape::line(vec![tip_at, p1], stroke));
+            ui.painter().add(egui::Shape::line(vec![tip_at, p2], stroke));
+        }
+    });
+    clicked
 }
 
 fn bubble_frame(

@@ -30,3 +30,5 @@ process tree (`proc::terminate_tree` via `taskkill /T /F`, bounded 3 s
 wait so suspended or stuck CTranslate2/OpenMP children never hang the
 worker), and clears the job row + `job.lock`. Queued jobs start as slots
 free. Files land as `transcript.md` + `transcript.json` in the session dir.
+
+Task text editing (2026-12-18): clicking a task's text (not its checkbox) opens the same single-line editor as other summary lines; the checkbox alone toggles done. Task order and done states survive text edits (synced by parsed position).

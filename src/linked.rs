@@ -214,6 +214,7 @@ mod tests {
                 meeting_app: Some(app.into()),
                 meeting_title: raw.map(str::to_string),
                 tags: Vec::new(),
+                transcript_edits: Default::default(),
                 continues_from: cont.map(str::to_string),
                 tracks: vec![(TrackKind::Mic, TrackMeta {
                     file: "mic.opus".into(),

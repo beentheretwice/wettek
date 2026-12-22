@@ -87,3 +87,9 @@ green `copied` hint; context menu copies `[mm:ss] Speaker: text` to clipboard.
 Tags: header shows `# tag` pills with `×` remove + `+ Étiquette`/`+ Tag` inline editor (comma-separated, Enter/Ajouter commits via `session::set_tags` into `meta.json` `tags`, max 12 tags × 32 chars, case-insensitive dedupe).
 
 Delete dialog: native `egui::Modal` (`Surface::Dialog` frame + `Role::Dialog` style + dimmed backdrop), compact 16dp radios, right-aligned `Supprimer` (accessible white-on-red `danger_button_bg` ≥4.5:1 across all themes) + `Annuler`.
+
+In-place editing (2026-12-18):
+- Click any transcript bubble text -> multiline editor in the bubble (auto-grows to 12 rows / 40% viewport max); commit on blur or Ctrl+Enter; Esc discards.
+- Click any summary line or Action-Items task text -> single-line editor; commit on blur or Enter; Esc discards.
+- Hovering a modified item shows a circular-arrow revert chip at the item's end; click restores the generated text for that item only.
+- Edits persist per item: transcript overlay in `meta.json` (`transcript_edits`, keyed by merged-turn start-ms); summary lines replaced in `summary.md` against the `summary.generated.md` snapshot. Citations of edited summary lines are dropped (restored on revert). Re-transcription clears transcript edits. Not available in the linked full-meeting view.

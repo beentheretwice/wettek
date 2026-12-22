@@ -44,6 +44,21 @@ pub struct Utterance {
     pub words: Vec<Word>,
 }
 
+
+/// Stable key for a merged transcript turn: its start time in milliseconds.
+pub fn turn_key(start_s: f64) -> u64 {
+    (start_s.max(0.0) * 1000.0).round() as u64
+}
+
+/// Overlay user edits (turn start-ms -> text) onto merged turns, in place.
+pub fn apply_turn_edits(turns: &mut [Utterance], edits: &std::collections::BTreeMap<u64, String>) {
+    for t in turns {
+        if let Some(edited) = edits.get(&turn_key(t.start)) {
+            t.text = edited.clone();
+        }
+    }
+}
+
 /// A labeled time span from diarization (seconds).
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SpeakerSpan {
@@ -144,6 +159,20 @@ mod tests {
         {"start": 4.0, "end": 6.0, "text": "Hi, glad to be here.", "words": []},
         {"start": 7.0, "end": 9.0, "text": "The deploy is done.", "words": []}
       ]}"#;
+
+
+    #[test]
+    fn apply_turn_edits_replaces_by_start_key() {
+        let mut turns = vec![
+            Utterance { start: 0.0, end: 1.0, speaker: "A".into(), text: "one".into(), words: vec![] },
+            Utterance { start: 5.0, end: 6.0, speaker: "B".into(), text: "two".into(), words: vec![] },
+        ];
+        let mut edits = std::collections::BTreeMap::new();
+        edits.insert(turn_key(5.0), "TWO edited".into());
+        apply_turn_edits(&mut turns, &edits);
+        assert_eq!(turns[0].text, "one");
+        assert_eq!(turns[1].text, "TWO edited");
+    }
 
     #[test]
     fn parse_track_json_ok() {
