@@ -1,0 +1,110 @@
+{
+  "wettek": {
+    "tasks": [
+      {
+        "id": 1,
+        "title": "Unify Vibe import under the task center",
+        "description": "Import from Vibe currently runs outside the jobs system (own status channel). Make it a first-class job in the Tasks card with progress, pause, cancel.",
+        "details": "Reuse the Job/JobState model in src/app.rs; import_session reports per-session progress; cancel stops between sessions (safe point).",
+        "testStrategy": "",
+        "status": "pending",
+        "dependencies": [],
+        "priority": "medium",
+        "subtasks": []
+      },
+      {
+        "id": 2,
+        "title": "Configurable transcription worker count",
+        "description": "MAX_PARALLEL is a hardcoded const (2). Expose in Settings (workers 1-4), persist in settings.json, use in the scheduler.",
+        "details": "",
+        "testStrategy": "",
+        "status": "pending",
+        "dependencies": [],
+        "priority": "medium",
+        "subtasks": []
+      },
+      {
+        "id": 3,
+        "title": "Voice enrollment for speaker naming",
+        "description": "Enroll known voices into a local embedding DB, match diarization clusters to names, rename UI for Speaker N, persist so future transcripts show real names.",
+        "details": "CAMPPlus embeddings already extracted in src/diarize; add a voices store under APPDATA, cosine match against cluster centroids, rename control in the detail view. Local only.",
+        "testStrategy": "Enroll a voice via CLI; verify transcript shows the enrolled name instead of Speaker N on a session with that voice; unit-test cosine matching against synthetic embeddings.",
+        "status": "in-progress",
+        "dependencies": [],
+        "priority": "high",
+        "subtasks": []
+      },
+      {
+        "id": 4,
+        "title": "Motion leftovers: exit transition and row fade-in",
+        "description": "Detail->List exit is instant (entry animates only); rows appear without stagger. Add exit animation and subtle staggered fade-in, gated on motion::animations_enabled.",
+        "details": "",
+        "testStrategy": "",
+        "status": "pending",
+        "dependencies": [],
+        "priority": "low",
+        "subtasks": []
+      },
+      {
+        "id": 5,
+        "title": "Keyboard-navigation audit",
+        "description": "Verify Tab order reaches every interactive control in both views with visible focus; add shortcuts or tooltips where gaps are found.",
+        "details": "",
+        "testStrategy": "",
+        "status": "pending",
+        "dependencies": [],
+        "priority": "low",
+        "subtasks": []
+      },
+      {
+        "id": 6,
+        "title": "Distribution bundle",
+        "description": "Portable zip: release exe + tools/ + vocab.txt; document first-run setup (pip install, get-models) in README quickstart.",
+        "details": "",
+        "testStrategy": "",
+        "status": "pending",
+        "dependencies": [],
+        "priority": "medium",
+        "subtasks": []
+      },
+      {
+        "id": 7,
+        "title": "Benchmark Qwen3-ASR 1.7B (sherpa-onnx int8) vs Nemotron 3.5",
+        "description": "Evaluate Qwen3-ASR 1.7B as an alternative/complement to Nemotron 3.5 for live ASR on the i5-1145G7. Source models only from officially vetted paths (k2-fsa sherpa-onnx Qwen3-ASR docs + prebuilt ONNX or official export), TOFU-pin SHA-256 into %LOCALAPPDATA%\\WettekNotes\\cache\\checksums.json. Must run behind the existing sherpa-onnx process boundary (audio in -> text out), never linked. RESULT (2026-12-24): REJECTED. 30s-slice A/B vs Nemotron 3.5 on public TED/AMI: ted-en 57.8 vs 53.4, ted-fr 59.4 vs 28.9 (disqualifying FR gap), ami 55.7 vs 85.4. int8 build decoder fails >~30-45s audio (60s -> garbage, full files -> OOM at 4-5GB). Artifacts: .pi/artifacts/qwen3-bench/RESULTS.md.",
+        "details": "1. Sync with t25/t28 over hc before any lane (CPU_IDLE protocol; ~30 min of saturated CPU expected).\n2. Download int8 ONNX weights from the official k2-fsa/sherpa-onnx release path per https://k2-fsa.github.io/sherpa/onnx/qwen3-asr/index.html; record TOFU checksums.\n3. Bench on the sanitized FR + EN fixtures (same set used for the Nemotron/Parakeet comparison): WER, RTF, peak RSS, 4-core saturation.\n4. Acceptance: become default or multilingual fallback only if it matches/beats Nemotron 3.5 on FR quality at RTF <= 1.0 and RSS <= 3 GB on this machine; whisper small stays as the safe fallback regardless until proven.\n5. Keep cargo test hermetic: any real-model test is #[ignore]d e2e. Update README/DESIGN.md engine tables with results. Never commit model weights.",
+        "testStrategy": "Ignored e2e bench test (cargo test -- --ignored) on the real fixtures comparing WER/RTF/RSS against recorded Nemotron 3.5 baselines; deterministic unit tests for any parsing/wiring.",
+        "status": "done",
+        "dependencies": [],
+        "priority": "medium",
+        "subtasks": []
+      },
+      {
+        "id": 8,
+        "title": "Dec-2026 local-model sweep (Qwen3-ASR / Rumble / Kyutai / Qwen3.5-4B)",
+        "description": "RESULT: 0/4 winners, criteria-gated rejections, nothing integrated. Qwen3-ASR 0.6B: TED-FR WER 59.4 vs Nemotron 28.9, >30-45s decoder cliff. Rumble-2-Flash 0.5B (Qwen3-ASR finetune): FR 57.3, cliff 60-75s. Kyutai stt-1b-en_fr: RTF>7.7 on 4-core CPU. Qwen3.5-4B: key-fact 78% vs Granite 96%, wrong language 3/8 FR, 4x slower. Incumbents (Nemotron 3.5 + Sortformer + Kimi/Granite) validated as best fit for this hardware as of Dec 2026.",
+        "details": "Full evidence: .pi/artifacts/research/2026-12-24-autonomous-bench.md + .pi/artifacts/qwen3-bench/. Revisit Kyutai only if hardware gains a GPU; Qwen3.5-4B RSS 3.1GB fits the 4GB gate if speed/language ever fixed.",
+        "testStrategy": "",
+        "status": "done",
+        "dependencies": [],
+        "priority": "low",
+        "subtasks": []
+      },
+      {
+        "id": 9,
+        "title": "Granite 4.2 3B map-reduce local summarizer prototype",
+        "description": "Owner-approved prototype: chunked map-reduce for long transcripts (threshold 6000 chars, ~4500-char chunks on line boundaries, 8-line overlap, global [n] preserved) plus a strict-JSON reduce deterministically assembled into TITLE + the four rubric headings (global bullet dedupe; plain 'none' for empty sections; 1 retry + free-text fallback). Loopback endpoints accept a dummy key so a local llama-server needs no API key. Hidden --summarize-dir helper for acceptance runs. Acceptance gate on sanitized 14K fixture syn-en-truncation-test via wettek's own pipeline against loopback Granite Q4_K_M (llama-server b13678, q8 KV, 4 threads): fmt=True, faith=True, facts=1.00, peak RSS <= 4 GB, zero non-loopback listeners. RESULT (2026-12-29): ACCEPTANCE PASS on syn-en-truncation-test, correctness-only run under external CPU contention (latencies contended-invalid). Round 2: valid_format=True (exact 4 headings, TITLE 'Capacity Review', citations valid, 0 repeated bullets), faithful=True (0 invented numbers), facts 4/4 (184G, Manchester, 0.000003, Friday), peak RSS 2764.9 MB (commit/pagefile 748.6 MB), server listened only on 127.0.0.1:18177 (zero non-loopback), elapsed 2638.6 s. Round 1 failed faithfulness (echoed [00:01] clock tokens + hallucinated date) and facts 2/4; fixed with strip_clock_markers, compact_map_notes, hardened MAP/REDUCE prompts and a neutral session folder name.",
+        "details": "Tooling + logs: .pi/artifacts/qwen3-bench/{acceptance_run.py,mock_reduce_test.py,acceptance_report.json}; model read-only from rpa\\models; server pinned llama.cpp b13678. Pending the final acceptance run: blocked 2026-12-29 by an owner Robocopy saturating CPU (runner waits for idle CPU per t28 GRANT_CPU). No UI surface change; feature-map/summarize.md updated. Commit only after PASS. Round reports: .pi/artifacts/qwen3-bench/ACCEPTANCE_REPORT.md, acceptance_report.json, ipx-capacity-review/summary.{md,reduceraw.txt}, attribution/config by RSS only: repack-on 4044 MB decimal > 4.0e9 gate vs -nr 2765 MB measured -> -nr.",
+        "testStrategy": "Unit tests (chunk boundaries/overlap/global numbers, JSON assembly/dedupe/empty sections, loopback dummy key), mock-server end-to-end (5 map calls + JSON reduce + headings), real acceptance via --summarize-dir against loopback llama-server.",
+        "status": "done",
+        "dependencies": [],
+        "priority": "high",
+        "subtasks": []
+      }
+    ],
+    "metadata": {
+      "created": "2026-12-07T14:58:00.087Z",
+      "updated": "2026-12-07T15:02:36.206Z",
+      "description": "wettek main line"
+    }
+  }
+}

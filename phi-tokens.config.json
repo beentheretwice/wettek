@@ -1,0 +1,5 @@
+{
+  "rsInclude": ["src"],
+  "excludeFiles": ["ui_theme.rs"],
+  "rsAllow": "^(0\\.382|0\\.618|1\\.618|96\\.0)$"
+}
