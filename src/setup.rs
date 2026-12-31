@@ -16,6 +16,7 @@ pub enum Missing {
     Runtime,
     Models,
     NativeAsr,
+    TinyAsr,
     Sortformer,
 }
 
@@ -24,15 +25,21 @@ pub struct Probes {
     pub python: bool,
     pub faster_whisper: bool,
     pub needs_whisper: bool,
+    pub needs_tinyasr: bool,
     pub runtime: bool,
     pub legacy_models: bool,
     pub native_asr: bool,
+    pub tiny_asr: bool,
     pub sortformer: bool,
 }
 
 pub fn missing(p: &Probes) -> Vec<Missing> {
     let mut v = Vec::new();
-    if !p.native_asr {
+    if p.needs_tinyasr {
+        if !p.tiny_asr {
+            v.push(Missing::TinyAsr);
+        }
+    } else if !p.native_asr {
         v.push(Missing::NativeAsr);
     }
     if !p.sortformer {
@@ -86,7 +93,7 @@ pub fn find_python() -> Option<String> {
         .map(|p| p.to_string_lossy().to_string())
 }
 
-pub fn probe_with(python_bin: Option<&str>, needs_whisper: bool) -> Probes {
+pub fn probe_with(python_bin: Option<&str>, needs_whisper: bool, needs_tinyasr: bool) -> Probes {
     let python = python_bin.is_some();
     let faster_whisper = match python_bin {
         Some(bin) => run_quiet(
@@ -100,8 +107,19 @@ pub fn probe_with(python_bin: Option<&str>, needs_whisper: bool) -> Probes {
     let legacy_models = dir.join("pyannote-segmentation-3-0.onnx").is_file()
         && dir.join("3dspeaker_campplus_en.onnx").is_file();
     let native_asr = crate::asr::models_present();
+    let tiny_asr = crate::tiny_asr::models_present();
     let sortformer = dir.join("nemotron3_diar_v3.mm-int8.onnx").is_file();
-    Probes { python, faster_whisper, needs_whisper, runtime, legacy_models, native_asr, sortformer }
+    Probes {
+        python,
+        faster_whisper,
+        needs_whisper,
+        needs_tinyasr,
+        runtime,
+        legacy_models,
+        native_asr,
+        tiny_asr,
+        sortformer,
+    }
 }
 
 pub fn winget_available() -> bool {
@@ -151,6 +169,14 @@ pub const NEMOTRON_FILES: &[(&str, &str)] = &[
 ];
 pub const NEMOTRON_ENCODER_DATA_ALIAS: &str = "encoder.int8.onnx.data";
 pub const SORTFORMER_URL: &str = "https://huggingface.co/ooobo/nemotron-3-diarization-onnx-int8/resolve/main/nemotron3_diar_v3.mm-int8.onnx";
+pub const TINYASR_BASE: &str = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models";
+pub const TINYASR_FILES: &[(&str, &str)] = &[
+    ("silero_vad.onnx.gz", "silero_vad.onnx"),
+    ("tinypar.tpar.gz", "tinypar.tpar"),
+    ("tinylid.bin.gz", "tinylid.bin"),
+    ("en-es-it-pt.tzf.gz", "en-es-it-pt.tzf"),
+    ("fr-de.tzf.gz", "fr-de.tzf"),
+];
 
 /// Where downloads land: the resolved models dir when present, else
 /// tools/models next to the exe (user-writable install layout).
@@ -185,6 +211,7 @@ pub enum SetupMsg {
     OrtRuntime,
     WingetInstall,
     NativeAsrModel { name: String },
+    TinyAsrModel { name: String },
     SortformerModel,
     Retry { name: String, attempt: u32 },
     Cached { name: String },
@@ -380,6 +407,15 @@ fn download_to(agent: &ureq::Agent, url: &str, dest: &Path, name: &str, tx: &Sen
     Ok(())
 }
 
+fn gunzip_to(src: &Path, dst: &Path) -> std::io::Result<()> {
+    let input = std::fs::File::open(src)?;
+    let mut decoder = flate2::read::GzDecoder::new(input);
+    let output = std::fs::File::create(dst)?;
+    let mut writer = std::io::BufWriter::new(output);
+    std::io::copy(&mut decoder, &mut writer)?;
+    writer.flush()
+}
+
 fn tar_extract(archive: &Path, dest: &Path) -> Result<()> {
     std::fs::create_dir_all(dest)?;
     let tar = PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()))
@@ -467,6 +503,7 @@ pub struct SetupPlan {
     pub runtime: bool,
     pub legacy_models: bool,
     pub native_asr: bool,
+    pub tiny_asr: bool,
     pub sortformer: bool,
 }
 
@@ -512,6 +549,27 @@ fn run_setup_inner(plan: SetupPlan, tx: &Sender<SetupEvent>) -> Result<()> {
                     link_or_copy(&dest, &alias)?;
                 }
             }
+        }
+    }
+
+    if plan.tiny_asr {
+        let dir = models_dir_target().join(crate::tiny_asr::DIR_NAME);
+        std::fs::create_dir_all(&dir)?;
+        let agent = http_agent();
+        for &(remote, local) in TINYASR_FILES {
+            let dest = dir.join(local);
+            if dest.is_file() {
+                continue;
+            }
+            let label = format!("tinyasr-{local}");
+            let _ = tx.send(SetupEvent::Step(SetupMsg::TinyAsrModel { name: label.clone() }));
+            let gz = dir.join(remote);
+            std::fs::remove_file(&gz).ok();
+            let url = format!("{TINYASR_BASE}/{remote}");
+            fetch_file(&agent, &url, &gz, &label, tx)?;
+            gunzip_to(&gz, &dest)
+                .map_err(|e| Error::Device(format!("tinyasr unpack {local}: {e}")))?;
+            std::fs::remove_file(&gz).ok();
         }
     }
 
@@ -630,11 +688,23 @@ mod tests {
             python: true,
             faster_whisper: true,
             needs_whisper: true,
+            needs_tinyasr: false,
             runtime: true,
             legacy_models: true,
             native_asr: true,
+            tiny_asr: true,
             sortformer: true,
         }
+    }
+
+    #[test]
+    fn tinyasr_engine_requires_tinyasr_models() {
+        let mut p = ready();
+        p.needs_tinyasr = true;
+        p.tiny_asr = false;
+        assert_eq!(missing(&p), vec![Missing::TinyAsr]);
+        p.tiny_asr = true;
+        assert!(missing(&p).is_empty());
     }
 
     #[test]
@@ -680,7 +750,7 @@ mod tests {
 
     #[test]
     fn model_urls_are_https() {
-        for u in [SEG_URL, EMB_URL, ORT_URL, NEMOTRON_BASE, SORTFORMER_URL] {
+        for u in [SEG_URL, EMB_URL, ORT_URL, NEMOTRON_BASE, SORTFORMER_URL, TINYASR_BASE] {
             assert!(u.starts_with("https://"));
         }
     }

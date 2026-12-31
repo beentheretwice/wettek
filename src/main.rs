@@ -4,6 +4,7 @@
 
 mod app;
 pub mod asr;
+pub mod tiny_asr;
 pub mod autostart;
 pub mod tray;
 pub mod bench;

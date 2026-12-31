@@ -60,4 +60,33 @@ foreach ($pair in $pairs) {
     }
 }
 
+$tiny = Join-Path $root "tinyasr"
+New-Item -ItemType Directory -Force $tiny | Out-Null
+$tinyBase = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models"
+$tinyFiles = @(
+    @("silero_vad.onnx.gz", "silero_vad.onnx"),
+    @("tinypar.tpar.gz", "tinypar.tpar"),
+    @("tinylid.bin.gz", "tinylid.bin"),
+    @("en-es-it-pt.tzf.gz", "en-es-it-pt.tzf"),
+    @("fr-de.tzf.gz", "fr-de.tzf")
+)
+Add-Type -AssemblyName System.IO.Compression
+foreach ($pair in $tinyFiles) {
+    $dst = Join-Path $tiny $pair[1]
+    if (Test-Path $dst) { continue }
+    $gz = Join-Path $tiny $pair[0]
+    & curl.exe -fL --retry 3 -o $gz "$tinyBase/$($pair[0])"
+    if ($LASTEXITCODE -ne 0) { throw "tinyasr download failed: $($pair[0])" }
+    $in = [System.IO.File]::OpenRead($gz)
+    $out = [System.IO.File]::Create($dst)
+    try {
+        $dec = New-Object System.IO.Compression.GZipStream($in, [System.IO.Compression.CompressionMode]::Decompress)
+        $dec.CopyTo($out)
+    } finally {
+        $out.Close()
+        $in.Close()
+    }
+    Remove-Item $gz -Force
+}
+
 Write-Output "models ready in $root"

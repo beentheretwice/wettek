@@ -52,10 +52,12 @@ speak/play audio → "Pause (Space)" / "Resume" → "Stop". Or
 - UIA name: `Stop`
 - UIA name: `REC` / `PAUSED` chip; painted dot (no text)
 
-When `asr_engine` is `nemotron`, recording spawns two non-blocking live
-ASR workers (one shared ONNX session across both tracks; 48 kHz -> 16 kHz
-resample + 560 ms chunks) writing `mic.partial.jsonl` / `system.partial.jsonl`
-atomically while capturing, so the detail view shows live text as you speak.
+When `asr_engine` is `nemotron` or `tinyasr`, recording spawns two
+non-blocking live ASR workers (Nemotron: one shared ONNX session across both
+tracks; TinyASR: one shared INT4 TinyASR model per track with Silero VAD and
+end-of-turn; 48 kHz -> 16 kHz resample + fixed 8960-sample frames for
+Sortformer) writing `mic.partial.jsonl` / `system.partial.jsonl` atomically
+while capturing, so the detail view shows live text as you speak.
 
 ## What Proves It Works
 Session dir `recordings/<ts>/` with `mic.opus`, `system.opus`, `meta.json`;

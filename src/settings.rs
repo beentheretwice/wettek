@@ -74,7 +74,7 @@ pub struct Settings {
     /// Python interpreter used for transcription; empty = auto-detect.
     #[serde(default)]
     pub python_path: String,
-    /// Offline ASR engine: "nemotron" (native Rust) | "whisper" (faster-whisper).
+    /// Offline ASR engine: "nemotron" (native Rust) | "tinyasr" (Telegram native Rust) | "whisper" (faster-whisper).
     #[serde(default = "default_asr_engine")]
     pub asr_engine: String,
     /// Spoken language hint for Nemotron ("auto" | "en" | "fr").
@@ -548,6 +548,8 @@ mod tests {
         assert_eq!(legacy.asr_engine, "nemotron");
         let whisper: Settings = serde_json::from_str(r#"{"asr_engine":"whisper"}"#).unwrap();
         assert_eq!(whisper.asr_engine, "whisper");
+        let tiny: Settings = serde_json::from_str(r#"{"asr_engine":"tinyasr"}"#).unwrap();
+        assert_eq!(tiny.asr_engine, "tinyasr");
     }
 
     #[test]

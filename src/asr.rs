@@ -12,8 +12,14 @@ use crate::transcript::{Segment, TrackTranscript, Word};
 pub const ENGINE_NAME: &str = "nemotron-3.5-int8";
 
 #[derive(Clone)]
+pub enum LiveAsrHandle {
+    Nemotron(NemotronHandle),
+    TinyAsr(crate::tiny_asr::TinyAsrLive),
+}
+
+#[derive(Clone)]
 pub struct LiveAsrSetup {
-    pub handle: NemotronHandle,
+    pub handle: LiveAsrHandle,
     pub language: Option<String>,
     pub bias: Option<String>,
 }
@@ -258,28 +264,14 @@ impl Resampler3To1 {
     }
 }
 
-pub struct LiveAsr {
-    nemotron: Nemotron,
-    resampler: Resampler3To1,
-    buf_16k: Vec<f32>,
-    diarizer: Option<parakeet_rs::sortformer::Sortformer>,
-    pub spans: Vec<(f64, f64, u32)>,
+struct LiveDiarizer {
+    inner: Option<parakeet_rs::sortformer::Sortformer>,
+    spans: Vec<(f64, f64, u32)>,
 }
 
-impl LiveAsr {
-    pub fn new(handle: &NemotronHandle, language: Option<&str>, bias: Option<&str>) -> Result<Self> {
-        let mut nemotron = Nemotron::from_shared(handle);
-        nemotron
-            .set_target_lang(target_lang(language))
-            .map_err(|e| Error::Device(format!("nemotron lang: {e}")))?;
-        if let Some(b) = bias {
-            let phrases = parse_hotwords(b);
-            let refs: Vec<&str> = phrases.iter().map(String::as_str).collect();
-            if !refs.is_empty() {
-                nemotron.set_hotwords(&refs, HOTWORD_ALPHA);
-            }
-        }
-        let diarizer = crate::diarize::find_models_dir()
+impl LiveDiarizer {
+    fn new() -> Self {
+        let inner = crate::diarize::find_models_dir()
             .map(|d| d.join("nemotron3_diar_v3.mm-int8.onnx"))
             .filter(|p| p.is_file())
             .and_then(|path| {
@@ -295,12 +287,63 @@ impl LiveAsr {
                 )
                 .ok()
             });
+        Self { inner, spans: Vec::new() }
+    }
+
+    fn feed(&mut self, frame: &[f32]) {
+        if let Some(sf) = &mut self.inner {
+            if let Ok(segs) = sf.feed(frame) {
+                for seg in segs {
+                    self.spans.push((
+                        seg.start as f64 / 16_000.0,
+                        seg.end as f64 / 16_000.0,
+                        seg.speaker_id as u32,
+                    ));
+                }
+            }
+        }
+    }
+
+    fn flush(&mut self) {
+        if let Some(sf) = &mut self.inner {
+            if let Ok(segs) = sf.flush() {
+                for seg in segs {
+                    self.spans.push((
+                        seg.start as f64 / 16_000.0,
+                        seg.end as f64 / 16_000.0,
+                        seg.speaker_id as u32,
+                    ));
+                }
+            }
+        }
+    }
+}
+
+pub struct LiveAsr {
+    nemotron: Nemotron,
+    resampler: Resampler3To1,
+    buf_16k: Vec<f32>,
+    diarizer: LiveDiarizer,
+}
+
+impl LiveAsr {
+    pub fn new(handle: &NemotronHandle, language: Option<&str>, bias: Option<&str>) -> Result<Self> {
+        let mut nemotron = Nemotron::from_shared(handle);
+        nemotron
+            .set_target_lang(target_lang(language))
+            .map_err(|e| Error::Device(format!("nemotron lang: {e}")))?;
+        if let Some(b) = bias {
+            let phrases = parse_hotwords(b);
+            let refs: Vec<&str> = phrases.iter().map(String::as_str).collect();
+            if !refs.is_empty() {
+                nemotron.set_hotwords(&refs, HOTWORD_ALPHA);
+            }
+        }
         Ok(Self {
             nemotron,
             resampler: Resampler3To1::default(),
             buf_16k: Vec::new(),
-            diarizer,
-            spans: Vec::new(),
+            diarizer: LiveDiarizer::new(),
         })
     }
 
@@ -318,17 +361,7 @@ impl LiveAsr {
             self.nemotron
                 .transcribe_chunk(&frame)
                 .map_err(|e| Error::Device(format!("nemotron live chunk: {e}")))?;
-            if let Some(sf) = &mut self.diarizer
-                && let Ok(segs) = sf.feed(&frame)
-            {
-                for seg in segs {
-                    self.spans.push((
-                        seg.start as f64 / 16_000.0,
-                        seg.end as f64 / 16_000.0,
-                        seg.speaker_id as u32,
-                    ));
-                }
-            }
+            self.diarizer.feed(&frame);
             changed = true;
         }
         Ok(changed.then(|| self.nemotron.get_transcript()))
@@ -343,30 +376,10 @@ impl LiveAsr {
             self.nemotron
                 .transcribe_chunk(&self.buf_16k)
                 .map_err(|e| Error::Device(format!("nemotron live tail: {e}")))?;
-            if let Some(sf) = &mut self.diarizer
-                && let Ok(segs) = sf.feed(&self.buf_16k)
-            {
-                for seg in segs {
-                    self.spans.push((
-                        seg.start as f64 / 16_000.0,
-                        seg.end as f64 / 16_000.0,
-                        seg.speaker_id as u32,
-                    ));
-                }
-            }
+            self.diarizer.feed(&self.buf_16k);
         }
-        if let Some(sf) = &mut self.diarizer
-            && let Ok(segs) = sf.flush()
-        {
-            for seg in segs {
-                self.spans.push((
-                    seg.start as f64 / 16_000.0,
-                    seg.end as f64 / 16_000.0,
-                    seg.speaker_id as u32,
-                ));
-            }
-        }
-        Ok((self.nemotron.get_transcript(), self.spans))
+        self.diarizer.flush();
+        Ok((self.nemotron.get_transcript(), self.diarizer.spans))
     }
 }
 
@@ -378,6 +391,23 @@ pub fn write_partial(dir: &Path, file: &str, text: &str) -> Result<()> {
 }
 
 pub fn run_live_worker(
+    dir: &Path,
+    partial_file: &str,
+    handle: &LiveAsrHandle,
+    language: Option<&str>,
+    bias: Option<&str>,
+    rx: &crossbeam_channel::Receiver<Vec<f32>>,
+    log: impl FnMut(String),
+) {
+    match handle {
+        LiveAsrHandle::Nemotron(h) => {
+            run_live_nemotron_worker(dir, partial_file, h, language, bias, rx, log)
+        }
+        LiveAsrHandle::TinyAsr(live) => run_live_tinyasr_worker(dir, partial_file, live, bias, rx, log),
+    }
+}
+
+fn run_live_nemotron_worker(
     dir: &Path,
     partial_file: &str,
     handle: &NemotronHandle,
@@ -402,9 +432,9 @@ pub fn run_live_worker(
                     if let Err(e) = write_partial(dir, partial_file, &text) {
                         log(format!("live partial write: {e}"));
                     }
-                    if asr.spans.len() > last_span_len {
-                        last_span_len = asr.spans.len();
-                        let _ = write_spans_partial(dir, &spans_file, &asr.spans);
+                    if asr.diarizer.spans.len() > last_span_len {
+                        last_span_len = asr.diarizer.spans.len();
+                        let _ = write_spans_partial(dir, &spans_file, &asr.diarizer.spans);
                     }
                 }
                 Ok(None) => {}
@@ -424,6 +454,76 @@ pub fn run_live_worker(
         }
         Err(e) => log(format!("live asr finish: {e}")),
     }
+}
+
+fn run_live_tinyasr_worker(
+    dir: &Path,
+    partial_file: &str,
+    live: &crate::tiny_asr::TinyAsrLive,
+    bias: Option<&str>,
+    rx: &crossbeam_channel::Receiver<Vec<f32>>,
+    mut log: impl FnMut(String),
+) {
+    let mut asr = match crate::tiny_asr::LiveRecognizer::new(&live.models, Some(&live.language), bias) {
+        Ok(a) => a,
+        Err(e) => {
+            log(format!("live asr init failed: {e}"));
+            return;
+        }
+    };
+    let mut resampler = Resampler3To1::default();
+    let mut buf_16k: Vec<f32> = Vec::new();
+    let mut diarizer = LiveDiarizer::new();
+    let spans_file = partial_file.replace(".partial.jsonl", ".spans.partial.jsonl");
+    let mut last_span_len = 0usize;
+    let mut last_text = String::new();
+    let frame_len = 8960usize;
+    loop {
+        match rx.recv_timeout(Duration::from_millis(500)) {
+            Ok(chunk) => {
+                let next = resampler.push(&chunk);
+                if next.is_empty() {
+                    continue;
+                }
+                buf_16k.extend_from_slice(&next);
+                while buf_16k.len() >= frame_len {
+                    let rest = buf_16k.split_off(frame_len);
+                    let frame = std::mem::replace(&mut buf_16k, rest);
+                    diarizer.feed(&frame);
+                }
+                if asr.push_16k(&next) {
+                    let text = asr.text().to_string();
+                    if text != last_text {
+                        last_text = text;
+                        if let Err(e) = write_partial(dir, partial_file, &last_text) {
+                            log(format!("live partial write: {e}"));
+                        }
+                    }
+                }
+                if diarizer.spans.len() > last_span_len {
+                    last_span_len = diarizer.spans.len();
+                    let _ = write_spans_partial(dir, &spans_file, &diarizer.spans);
+                }
+            }
+            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
+            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    let tail = resampler.finish();
+    if !tail.is_empty() {
+        buf_16k.extend_from_slice(&tail);
+        asr.push_16k(&tail);
+    }
+    if !buf_16k.is_empty() {
+        if buf_16k.len() < frame_len {
+            buf_16k.resize(frame_len, 0.0);
+        }
+        diarizer.feed(&buf_16k);
+    }
+    diarizer.flush();
+    let text = asr.finish();
+    let _ = write_partial(dir, partial_file, &text);
+    let _ = write_spans_partial(dir, &spans_file, &diarizer.spans);
 }
 
 fn write_spans_partial(dir: &Path, file: &str, spans: &[(f64, f64, u32)]) -> Result<()> {

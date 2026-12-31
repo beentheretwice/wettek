@@ -21,9 +21,13 @@ settings.json and closes the dialog:
   (Teams, Meet)`
 - **Transcription**: `Transcription engine` combo (`Nemotron 3.5 (live
   streaming, EN/FR)` default — prewarmed at startup for instant Start + live
-  560 ms cache-aware streaming while recording; falls back to
-  `faster-whisper (Python)` if models are missing), `Transcription
-  vocabulary` (multiline bias / hotwords)
+  560 ms cache-aware streaming while recording; `TinyASR (Telegram, ~35 MB
+  per pack, 75 languages)` — native Rust INT4 Zipformer, prewarmed live
+  streaming + offline full-context with Silero VAD, tinylid language
+  detection and tinypar paragraphs from `tools/models/tinyasr/`, prewarming
+  the EN or FR pack; falls back to Nemotron then `faster-whisper (Python)`
+  if the selected engine's models are missing), `Transcription vocabulary`
+  (multiline bias / hotwords; TinyASR uses it as context phrases)
 - **Summaries (LLM)** (provider-neutral header): `API format` combo
   (`OpenAI-compatible` / `Anthropic (Messages API)`); choosing Anthropic
   switches the `Base URL` placeholder to `https://api.anthropic.com` and
@@ -58,6 +62,12 @@ generated title with zero clicks (verified live: silent test session titled
 (`kimi-coding`) — verified by a successful `summarize`. Toggling the language
 flips every label immediately and survives relaunch; auto-detect follows the
 OS UI language when `language` is `auto`.
-Whisper performance (visible when engine = Whisper): model combo (`small` default, `base`/`medium`/`large-v3-turbo`/`distil-*.en`), CPU threads (`0` = auto physical cores), beam size (`1` = greedy, `5` = default), batch size (`1` = sequential chunks, `>1` = `BatchedInferencePipeline`), and `Auto-tune for this PC…`/`Optimiser pour ce PC…` button. Auto-tune runs `tools/tune_whisper.py` in the background on synthetic EN/FR SAPI speech (disabled while transcriptions run), picks the fastest config within 2% WER drift and 25% RAM budget, and fills the three fields for review before Save.
+TinyASR (visible when engine = TinyASR): models live in `tools/models/tinyasr/`
+(`en-es-it-pt.tzf`, `fr-de.tzf`, `silero_vad.onnx`, `tinylid.bin`,
+`tinypar.tpar`); the first-run setup downloads them from Hugging Face
+`TelegramMessenger/TinyASR` when TinyASR is selected, and the engine uses
+`language_target` (auto falls back to tinylid offline; live uses the UI
+language when auto). The live worker writes the same `*.partial.jsonl`
+stream as Nemotron. Whisper performance (visible when engine = Whisper): model combo (`small` default, `base`/`medium`/`large-v3-turbo`/`distil-*.en`), CPU threads (`0` = auto physical cores), beam size (`1` = greedy, `5` = default), batch size (`1` = sequential chunks, `>1` = `BatchedInferencePipeline`), and `Auto-tune for this PC…`/`Optimiser pour ce PC…` button. Auto-tune runs `tools/tune_whisper.py` in the background on synthetic EN/FR SAPI speech (disabled while transcriptions run), picks the fastest config within 2% WER drift and 25% RAM budget, and fills the three fields for review before Save.
 LLM profiles (Summaries): named connection profiles (`llm_profiles`, `active_llm_profile`; legacy `llm_*` migrates to default profile `kimi`). Dropdown lists saved profiles only; `Modifier` and `+ Ajouter` open a dedicated modal form (`llm-profile-editor-modal`: name, API format, base URL, model, API key, `Créer`/`Enregistrer` + `Annuler`); `Supprimer` removes the active profile (disabled when only 1 remains). A compact read-only summary card below the selector shows the active profile's name, format, endpoint, model, and key status. Active profile mirrors into `llm_api_format`/`llm_base_url`/`llm_model`/`llm_api_key` on switch and Save.
 Settings chrome: `egui::Window` uses native `Surface::Window` + `Surface::WindowTitleBar` + inner `Role::Dialog` style (warm `#FFFFC5` + `#E0D58A` border in Default pastel, native Win11 light/dark otherwise); active LLM profile summary card uses `bg_card` + `separator` hairline + `CARD_RADIUS`.

@@ -375,7 +375,12 @@ pub fn transcribe_session_auto(
         .open(&log_path)
         .ok();
     let mut log_file = log_file;
-    let engine_label = if opts.asr_engine == "nemotron" && crate::asr::models_present() {
+    let tiny_ready = opts.asr_engine == "tinyasr" && crate::tiny_asr::ready_for(opts.language.as_deref());
+    let use_tinyasr = tiny_ready;
+    let use_nemotron = !use_tinyasr && opts.asr_engine != "whisper" && crate::asr::models_present();
+    let engine_label = if use_tinyasr {
+        crate::tiny_asr::ENGINE_NAME
+    } else if use_nemotron {
         crate::asr::ENGINE_NAME
     } else {
         "faster-whisper"
@@ -474,16 +479,26 @@ pub fn transcribe_session(
     let meta: SessionMeta = serde_json::from_str(&meta_raw)
         .map_err(|e| Error::Device(format!("corrupt meta.json: {e}")))?;
 
-    let use_nemotron = opts.asr_engine == "nemotron" && crate::asr::models_present();
+    let tiny_ready = opts.asr_engine == "tinyasr" && crate::tiny_asr::ready_for(opts.language.as_deref());
+    let use_tinyasr = tiny_ready;
+    let use_nemotron = !use_tinyasr && opts.asr_engine != "whisper" && crate::asr::models_present();
+    if opts.asr_engine == "tinyasr" && !use_tinyasr {
+        log("tinyasr models missing — falling back".to_string());
+    }
     if opts.asr_engine == "nemotron" && !use_nemotron {
         log("nemotron models missing — falling back to faster-whisper".to_string());
     }
+    let mut tiny_pool = if use_tinyasr {
+        Some(crate::tiny_asr::Pool::new(if opts.cpu_threads > 0 { opts.cpu_threads as usize } else { 4 })?)
+    } else {
+        None
+    };
     let nemotron_handle = if use_nemotron {
         Some(crate::asr::load_handle()?)
     } else {
         None
     };
-    let script = if use_nemotron { None } else { Some(find_worker_script()?) };
+    let script = if use_tinyasr || use_nemotron { None } else { Some(find_worker_script()?) };
     let python = opts
         .python
         .clone()
@@ -507,10 +522,43 @@ pub fn transcribe_session(
             "transcribing {} ({:.0}s, model {})…",
             kind.label(),
             tmeta.duration_s,
-            if use_nemotron { crate::asr::ENGINE_NAME } else { &opts.model }
+            if use_tinyasr {
+                crate::tiny_asr::ENGINE_NAME
+            } else if use_nemotron {
+                crate::asr::ENGINE_NAME
+            } else {
+                &opts.model
+            }
         ));
         let partial = dir.join(format!("{}.partial.jsonl", kind.label()));
-        if let Some(handle) = &nemotron_handle {
+        if use_tinyasr {
+            let (name, pron) = opts
+                .user_name
+                .as_ref()
+                .map(|(n, p)| (n.as_str(), p.as_str()))
+                .unwrap_or(("", ""));
+            let bias = load_vocab_bias(opts.vocab_text.as_deref().unwrap_or(""), name, pron);
+            let hw_count = bias.as_deref().map(|b| crate::asr::parse_hotwords(b).len()).unwrap_or(0);
+            log(format!(
+                "track={} lang={} hotwords={hw_count}",
+                kind.label(),
+                opts.language.as_deref().unwrap_or("auto")
+            ));
+            let samples = decode_to_16k(&audio, &work)?;
+            let pool = tiny_pool.as_mut().expect("tinyasr pool checked above");
+            let tt = pool.transcribe(
+                &samples,
+                opts.language.as_deref(),
+                bias.as_deref(),
+                opts.cancel.clone(),
+                |secs| opts.emit(dir, TranscribeProgress::AsrProgress { secs }),
+            )?;
+            if opts.is_cancelled() {
+                return Err(Error::Device("cancelled".into()));
+            }
+            fs::remove_file(&partial).ok();
+            parsed.insert(*kind, tt);
+        } else if let Some(handle) = &nemotron_handle {
             let (name, pron) = opts
                 .user_name
                 .as_ref()
@@ -575,7 +623,14 @@ pub fn transcribe_session(
     let md_path = dir.join("transcript.md");
     fs::write(&md_path, transcript::render_markdown(&merged, &title))?;
     let json_path = dir.join("transcript.json");
-    let tf = TranscriptFile { session: title, model: opts.model.clone(), utterances: merged };
+    let model_label = if use_tinyasr {
+        crate::tiny_asr::ENGINE_NAME.to_string()
+    } else if use_nemotron {
+        crate::asr::ENGINE_NAME.to_string()
+    } else {
+        opts.model.clone()
+    };
+    let tf = TranscriptFile { session: title, model: model_label, utterances: merged };
     fs::write(&json_path, serde_json::to_string_pretty(&tf).map_err(|e| Error::Device(e.to_string()))?)?;
     log(format!("wrote {} and {}", md_path.display(), json_path.display()));
     Ok((md_path, json_path))

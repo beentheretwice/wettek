@@ -116,7 +116,7 @@ struct DetailData {
 pub struct WettekApp {
     recorder: Recorder,
     root: PathBuf,
-    prewarmed_asr: Arc<std::sync::Mutex<Option<parakeet_rs::NemotronHandle>>>,
+    prewarmed_asr: Arc<std::sync::Mutex<Option<crate::asr::LiveAsrHandle>>>,
 
     mics: Vec<DeviceInfo>,
     systems: Vec<DeviceInfo>,
@@ -244,16 +244,14 @@ impl WettekApp {
         let library_filter = settings.library_filter.clone();
         let library_tag = settings.library_tag.clone();
         let prewarmed_asr = Arc::new(std::sync::Mutex::new(None));
-        if !test_instance && settings.asr_engine == "nemotron" && crate::asr::models_present() {
-            let slot = prewarmed_asr.clone();
-            std::thread::spawn(move || {
-                if let Ok(handle) = crate::asr::load_live_handle() {
-                    match slot.lock() {
-                        Ok(mut g) => *g = Some(handle),
-                        Err(e) => *e.into_inner() = Some(handle),
-                    }
-                }
-            });
+        let prewarm_ready = (settings.asr_engine == "nemotron" && crate::asr::models_present())
+            || (settings.asr_engine == "tinyasr" && crate::tiny_asr::models_present());
+        if !test_instance && prewarm_ready {
+            spawn_prewarm_asr(
+                prewarmed_asr.clone(),
+                settings.asr_engine.clone(),
+                tiny_live_hint(&settings),
+            );
         }
         let recording_active = Arc::new(AtomicBool::new(false));
         let recorder = Recorder::new();
@@ -597,6 +595,7 @@ impl WettekApp {
             runtime: missing.contains(&crate::setup::Missing::Runtime),
             legacy_models: missing.contains(&crate::setup::Missing::Models),
             native_asr: missing.contains(&crate::setup::Missing::NativeAsr),
+            tiny_asr: missing.contains(&crate::setup::Missing::TinyAsr),
             sortformer: missing.contains(&crate::setup::Missing::Sortformer),
         };
         let (tx, rx) = std::sync::mpsc::channel();
@@ -609,38 +608,66 @@ impl WettekApp {
     }
 
     fn live_asr_setup(&self) -> Option<crate::asr::LiveAsrSetup> {
-        if self.settings.asr_engine != "nemotron" || !crate::asr::models_present() {
-            return None;
-        }
-        let handle = match self.prewarmed_asr.lock() {
-            Ok(g) => g.clone(),
-            Err(e) => e.into_inner().clone(),
-        }?;
         let bias = crate::transcribe::load_vocab_bias(
             self.settings.vocab_prompt.as_str(),
             &self.settings.user_name,
             &self.settings.user_name_pronunciation,
         );
-        Some(crate::asr::LiveAsrSetup {
-            handle,
-            language: Some(self.settings.language_target.clone()),
-            bias,
-        })
+        match self.settings.asr_engine.as_str() {
+            "nemotron" if crate::asr::models_present() => {
+                let handle = match self.prewarmed_asr.lock() {
+                    Ok(g) => g.clone(),
+                    Err(e) => e.into_inner().clone(),
+                }?;
+                match handle {
+                    crate::asr::LiveAsrHandle::Nemotron(h) => Some(crate::asr::LiveAsrSetup {
+                        handle: crate::asr::LiveAsrHandle::Nemotron(h),
+                        language: Some(self.settings.language_target.clone()),
+                        bias,
+                    }),
+                    _ => None,
+                }
+            }
+            "tinyasr" => {
+                let hint = tiny_live_hint(&self.settings);
+                if !crate::tiny_asr::ready_for(hint.as_deref()) {
+                    return None;
+                }
+                let want = crate::tiny_asr::hint_code(hint.as_deref());
+                let prewarmed = match self.prewarmed_asr.lock() {
+                    Ok(g) => g.clone(),
+                    Err(e) => e.into_inner().clone(),
+                };
+                let live = match prewarmed {
+                    Some(crate::asr::LiveAsrHandle::TinyAsr(live))
+                        if tiny_live_matches(&live, want.as_deref()) =>
+                    {
+                        live
+                    }
+                    _ => crate::tiny_asr::load_live(hint.as_deref(), 2).ok()?,
+                };
+                Some(crate::asr::LiveAsrSetup {
+                    handle: crate::asr::LiveAsrHandle::TinyAsr(live),
+                    language: None,
+                    bias,
+                })
+            }
+            _ => None,
+        }
     }
 
     fn prewarm_asr(&self) {
-        if self.settings.asr_engine != "nemotron" || !crate::asr::models_present() {
-            return;
+        match self.prewarmed_asr.lock() {
+            Ok(mut g) => *g = None,
+            Err(e) => *e.into_inner() = None,
         }
-        let slot = self.prewarmed_asr.clone();
-        std::thread::spawn(move || {
-            if let Ok(handle) = crate::asr::load_live_handle() {
-                match slot.lock() {
-                    Ok(mut g) => *g = Some(handle),
-                    Err(e) => *e.into_inner() = Some(handle),
-                }
-            }
-        });
+        if matches!(self.settings.asr_engine.as_str(), "nemotron" | "tinyasr") {
+            spawn_prewarm_asr(
+                self.prewarmed_asr.clone(),
+                self.settings.asr_engine.clone(),
+                tiny_live_hint(&self.settings),
+            );
+        }
     }
 
     fn recheck_setup(&mut self) {
@@ -995,6 +1022,7 @@ impl WettekApp {
                         Missing::Runtime => T::SetupMissingRuntime,
                         Missing::Models => T::SetupMissingModels,
                         Missing::NativeAsr => T::SetupMissingNativeAsr,
+                        Missing::TinyAsr => T::SetupMissingTinyAsr,
                         Missing::Sortformer => T::SetupMissingSortformer,
                     };
                     ui.label(format!("• {}", crate::i18n::tr(lang, key)));
@@ -1928,6 +1956,8 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionTranscr
                                     let cur_engine = self.settings.asr_engine.clone();
                                     let engine_label = if cur_engine == "whisper" {
                                         crate::i18n::tr(lang, crate::i18n::T::AsrEngineWhisper)
+                                    } else if cur_engine == "tinyasr" {
+                                        crate::i18n::tr(lang, crate::i18n::T::AsrEngineTinyAsr)
                                     } else {
                                         crate::i18n::tr(lang, crate::i18n::T::AsrEngineNemotron)
                                     };
@@ -1938,11 +1968,12 @@ settings_header(ui, crate::i18n::tr(lang, crate::i18n::T::SettingsSectionTranscr
                                             .show_ui(ui, |ui| {
                                                 for (code, key) in [
                                                     ("nemotron", crate::i18n::T::AsrEngineNemotron),
+                                                    ("tinyasr", crate::i18n::T::AsrEngineTinyAsr),
                                                     ("whisper", crate::i18n::T::AsrEngineWhisper),
                                                 ] {
                                                     if ui.selectable_label(cur_engine == code, crate::i18n::tr(lang, key)).clicked() {
                                                         self.settings.asr_engine = code.to_string();
-                                                        if code == "nemotron" {
+                                                        if code == "nemotron" || code == "tinyasr" {
                                                             self.prewarm_asr();
                                                         }
                                                     }
@@ -4748,12 +4779,61 @@ impl SetupUi {
     }
 }
 
+fn tiny_live_hint(settings: &crate::settings::Settings) -> Option<String> {
+    let raw = settings.language_target.trim();
+    if !raw.is_empty() && !raw.eq_ignore_ascii_case("auto") {
+        return Some(raw.to_string());
+    }
+    Some(match crate::i18n::resolve(&settings.language) {
+        crate::i18n::Lang::Fr => "fr".to_string(),
+        crate::i18n::Lang::En => "en".to_string(),
+    })
+}
+
+fn tiny_live_matches(live: &crate::tiny_asr::TinyAsrLive, want: Option<&str>) -> bool {
+    match want {
+        Some(code) => live
+            .language
+            .split(['-', '_'])
+            .next()
+            .is_some_and(|part| part.eq_ignore_ascii_case(code)),
+        None => true,
+    }
+}
+
+fn spawn_prewarm_asr(
+    slot: Arc<std::sync::Mutex<Option<crate::asr::LiveAsrHandle>>>,
+    engine: String,
+    hint: Option<String>,
+) {
+    std::thread::spawn(move || {
+        let handle = match engine.as_str() {
+            "nemotron" if crate::asr::models_present() => crate::asr::load_live_handle()
+                .ok()
+                .map(crate::asr::LiveAsrHandle::Nemotron),
+            "tinyasr" if crate::tiny_asr::models_present() => hint
+                .as_deref()
+                .and_then(|h| crate::tiny_asr::load_live(Some(h), 2).ok())
+                .map(crate::asr::LiveAsrHandle::TinyAsr),
+            _ => None,
+        };
+        if let Some(handle) = handle {
+            match slot.lock() {
+                Ok(mut g) => *g = Some(handle),
+                Err(e) => *e.into_inner() = Some(handle),
+            }
+        }
+    });
+}
+
 fn spawn_setup_probe() -> std::sync::mpsc::Receiver<(Option<String>, crate::setup::Probes)> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let py = crate::setup::find_python();
-        let needs_whisper = crate::settings::Settings::load().asr_engine == "whisper";
-        let probes = crate::setup::probe_with(py.as_deref(), needs_whisper);
+        let engine = crate::settings::Settings::load().asr_engine;
+        let needs_whisper = engine == "whisper";
+        let needs_tinyasr = engine == "tinyasr";
+        let probes = crate::setup::probe_with(py.as_deref(), needs_whisper, needs_tinyasr);
         let _ = tx.send((py, probes));
     });
     rx
@@ -5215,6 +5295,9 @@ fn setup_msg_text(lang: crate::i18n::Lang, msg: &crate::setup::SetupMsg) -> Stri
         M::OrtRuntime => crate::i18n::tr(lang, T::SetupMsgOrt).to_string(),
         M::NativeAsrModel { name } => {
             format!("{} ({name})", crate::i18n::tr(lang, T::SetupMsgNativeAsr))
+        }
+        M::TinyAsrModel { name } => {
+            format!("{} ({name})", crate::i18n::tr(lang, T::SetupMsgTinyAsr))
         }
         M::SortformerModel => crate::i18n::tr(lang, T::SetupMsgSortformer).to_string(),
         M::WingetInstall => crate::i18n::tr(lang, T::SetupMsgWinget).to_string(),

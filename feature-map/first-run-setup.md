@@ -20,6 +20,13 @@ tout est prêt". `Re-check` re-probes; `Later` dismisses until next launch.
   as `encoder.onnx` / `encoder.onnx.data` for `parakeet-rs` plus a
   same-inode NTFS hard-link `encoder.int8.onnx.data` so ONNX Runtime's
   graph-internal external-data path validation succeeds).
+- **TinyASR speech models (Telegram, ~75 MB compressed, EN/FR packs)**:
+  only required when Settings -> Transcription -> engine is `tinyasr`;
+  probed via `tiny_asr::models_present()`; downloaded from Hugging Face
+  `TelegramMessenger/TinyASR` (`models/*.gz`, Apache-2.0) into
+  `tools/models/tinyasr/` and gunzipped in place: `silero_vad.onnx`,
+  `tinypar.tpar`, `tinylid.bin`, `en-es-it-pt.tzf`, `fr-de.tzf` (the
+  Nemotron 3.5 model is not required for this engine).
 - **Speaker diarization model (Nemotron-3 Sortformer INT8, ~110 MB)**:
   probed at `tools/models/nemotron3_diar_v3.mm-int8.onnx`; downloaded from
   Hugging Face `ooobo/nemotron-3-diarization-onnx-int8` (derived from NVIDIA
